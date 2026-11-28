@@ -1,12 +1,12 @@
-# Staged opt-in, NOT selected by clusters/home/infrastructure/zabbix-kustomization.yaml.
-# Before activation: review the Wiki proposal, prepare native SAML/RBAC through
-# private port-forward, add the generated SOPS Secret to resources, and qualify
-# the dedicated Access application/tunnel. Never reuse the shared tunnel ID.
+# Selected by the existing Zabbix Flux owner after activation PR approval.
+# Native SAML/RBAC needs attended configuration through private port-forward.
+# DNS is a separate owner-controlled gate; never reuse the shared tunnel ID.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: zabbix
 resources:
   - ../zabbix
+  - ../../secrets/zabbix-access.enc.yaml
 configMapGenerator:
   - name: zabbix-frontend-nginx
     behavior: merge

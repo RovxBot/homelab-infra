@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -139,8 +140,12 @@ class AccessContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 access.build(self.owner, cert)
 
-    def test_overlay_is_staged_and_keeps_frontend_on_loopback(self):
-        self.assertEqual(yaml.safe_load((ROOT / 'clusters/home/infrastructure/zabbix-kustomization.yaml').read_text())['spec']['path'], './infra/zabbix')
+    def test_activation_uses_encrypted_bundle_and_keeps_frontend_on_loopback(self):
+        flux = yaml.safe_load((ROOT / 'clusters/home/infrastructure/zabbix-kustomization.yaml').read_text())
+        self.assertEqual(flux['spec']['path'], './infra/zabbix-access')
+        self.assertEqual(flux['spec']['decryption'], {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
+        overlay = yaml.safe_load((ROOT / 'infra/zabbix-access/kustomization.yaml').read_text())
+        self.assertEqual(overlay['resources'], ['../zabbix', '../../secrets/zabbix-access.enc.yaml'])
         self.assertNotIn('zabbix-access', (ROOT / 'infra/cloudflared/config.yaml').read_text())
         config = (ROOT / 'infra/zabbix-access/nginx.conf').read_text()
         self.assertIn('listen 127.0.0.1:8080;', config)
@@ -152,6 +157,26 @@ class AccessContract(unittest.TestCase):
         params = (ROOT / 'infra/zabbix-access/fastcgi_params').read_text()
         self.assertIn('HTTPS $zabbix_https', params)
         self.assertNotIn('$http_x_forwarded', params)
+
+    def test_owner_bundle_has_only_encrypted_data_and_expected_sops_recipient(self):
+        # Inspect structure only. Never decrypt or include payloads in failures.
+        bundle = yaml.safe_load((ROOT / 'secrets/zabbix-access.enc.yaml').read_text())
+        self.assertEqual(set(bundle), {'apiVersion', 'kind', 'metadata', 'type', 'stringData', 'sops'})
+        self.assertEqual((bundle['apiVersion'], bundle['kind'], bundle['type']), ('v1', 'Secret', 'Opaque'))
+        self.assertEqual(bundle['metadata'], {'name': 'zabbix-access', 'namespace': 'zabbix'})
+        self.assertEqual(set(bundle['stringData']), {'config.yaml', 'credentials.json', 'idp.crt', 'native-plan.json'})
+        encrypted = re.compile(r'^ENC\[AES256_GCM,data:[A-Za-z0-9+/=]+,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:str\]$')
+        self.assertTrue(all(isinstance(v, str) and encrypted.fullmatch(v)
+                            for v in bundle['stringData'].values()), 'All bundle values must be encrypted')
+        sops = bundle['sops']
+        self.assertEqual(sops['encrypted_regex'], '^(data|stringData)$')
+        self.assertTrue(bool(encrypted.fullmatch(sops['mac'])), 'SOPS MAC must be encrypted')
+        self.assertTrue(bool(sops['lastmodified'] and sops['version']), 'SOPS metadata must be present')
+        recipient = yaml.safe_load((ROOT / '.sops.yaml').read_text())['creation_rules'][0]['age']
+        self.assertEqual(len(sops['age']), 1)
+        self.assertTrue(sops['age'][0]['recipient'] == recipient, 'Use the repository age recipient')
+        self.assertTrue(sops['age'][0]['enc'].startswith('-----BEGIN AGE ENCRYPTED FILE-----\n'))
+        self.assertFalse(any(sops.get(k) for k in ('kms', 'gcp_kms', 'azure_kv', 'hc_vault', 'pgp')))
 
     def test_certificate_and_tunnel_credentials_are_separate_projections(self):
         patch = yaml.safe_load((ROOT / 'infra/zabbix-access/frontend.yaml').read_text())
