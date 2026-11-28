@@ -7,7 +7,7 @@ spec:
   interval: 10m
   timeout: 35m
   wait: true
-  path: ./infra/zabbix
+  path: ./infra/zabbix-access
   prune: true
   deletionPolicy: Orphan
   sourceRef:

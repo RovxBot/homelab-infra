@@ -1,0 +1,259 @@
+{
+  "qualificationDate": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "workstream": "https://github.com/RovxBot/homelab-infra/issues/2346",
+  "status": "verified local PR preparation only; activation not merged; no production acceptance",
+  "sourceBaseCommit": "bd7ca8a6d16f3af1e09167484557b12c3c52a3f6",
+  "render": {
+    "before": 18,
+    "after": 19,
+    "unchangedExistingObjects": 16,
+    "changed": [
+      [
+        "apps/v1",
+        "Deployment",
+        "zabbix",
+        "zabbix-frontend"
+      ],
+      [
+        "v1",
+        "ConfigMap",
+        "zabbix",
+        "zabbix-frontend-nginx-<generated>"
+      ]
+    ],
+    "added": [
+      [
+        "v1",
+        "Secret",
+        "zabbix",
+        "zabbix-access"
+      ]
+    ],
+    "removed": [],
+    "normalization": "Only generated frontend NGINX ConfigMap name and its references; all object fields compared",
+    "existingFrontend": "Unchanged after removing only three SSO env entries, two mounts, two volumes and cloudflared",
+    "fluxEntrypoint": "Only zabbix.spec.path changes: ./infra/zabbix -> ./infra/zabbix-access"
+  },
+  "secretReferences": "All namespace-specific references and projected/env keys resolve; access Secret mandatory; native plan not mounted",
+  "restrictedPSA": "Static v1.34 manifest controls verified for all deployments; live admission not run",
+  "containersChecked": 4,
+  "images": [
+    {
+      "deployment": "zabbix-frontend",
+      "container": "frontend",
+      "image": "zabbix/zabbix-web-nginx-pgsql:ubuntu-8.0.0@sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec"
+    },
+    {
+      "deployment": "zabbix-frontend",
+      "container": "cloudflared",
+      "image": "cloudflare/cloudflared@sha256:e613aadbc2d9511785d2e67a86b0c8ac18dd63a3f9af0d06faf04cbfdcb35f2d"
+    },
+    {
+      "deployment": "zabbix-postgres",
+      "container": "postgres",
+      "image": "postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7"
+    },
+    {
+      "deployment": "zabbix-server",
+      "container": "server",
+      "image": "zabbix/zabbix-server-pgsql:ubuntu-8.0.0@sha256:1bbfd3fec8fa61ab1dc9bd048b0e46935724d09de315d825300274632d3af5a7"
+    }
+  ],
+  "resourceDelta": {
+    "limits": {
+      "cpu": "500m",
+      "memory": "256Mi"
+    },
+    "requests": {
+      "cpu": "50m",
+      "memory": "128Mi"
+    }
+  },
+  "originalBundle": "Preserved byte-for-byte; local 0600; structural inspection only, no decryption",
+  "ownerPrerequisites": {
+    "status": "owner-reported complete; account state not independently inspected",
+    "completed": [
+      "Entra enterprise application created",
+      "Three Entra security groups created and assigned",
+      "SAML claims and response/assertion SHA-256 signing configured",
+      "Base64 signing certificate downloaded",
+      "Dedicated locally managed Cloudflare Tunnel created",
+      "Whole-host Cloudflare Access application configured with the three Entra group Object IDs",
+      "Bundle generated with merged build_access_bundle.py; existing file preserved"
+    ]
+  },
+  "bundleChecks": {
+    "status": "verified without decryption",
+    "secret": "zabbix/zabbix-access",
+    "keys": [
+      "config.yaml",
+      "credentials.json",
+      "idp.crt",
+      "native-plan.json"
+    ],
+    "encryption": "All four values and SOPS MAC have AES256_GCM encrypted envelopes; age recipient matches .sops.yaml",
+    "limits": "Envelope structure and MAC presence only; cryptographic MAC integrity, actual config values, signing certificate and native plan contents not checked without decryption",
+    "fileMode": "0600 locally; Git tracks the regular file as 100644"
+  },
+  "checks": {
+    "zabbixContracts": {
+      "status": "verified",
+      "command": "python3 -m unittest discover -s scripts/tests -p 'test_zabbix*.py'",
+      "passed": 29
+    },
+    "pythonSyntax": {
+      "status": "verified",
+      "command": "python3 -m py_compile scripts/tests/test_zabbix_access.py"
+    },
+    "render": {
+      "status": "verified",
+      "tool": "kustomize 5.5.0",
+      "command": "kustomize build --load-restrictor LoadRestrictionsNone <root>",
+      "roots": [
+        "current-main/infra/zabbix",
+        "infra/zabbix-access",
+        "current-main/clusters/home",
+        "clusters/home"
+      ],
+      "comparison": "Exact parsed object comparison; generated frontend ConfigMap name/reference normalized only. Existing Deployment unchanged after removing the authorised additions."
+    },
+    "schema": {
+      "status": "verified",
+      "tool": "kubeconform 0.6.7",
+      "kubernetesVersion": "1.34.1",
+      "valid": 17,
+      "invalid": 0,
+      "errors": 0,
+      "skipped": 2,
+      "method": "Removed top-level sops metadata only for structural schema validation; all ciphertext values retained, no decryption. Direct encrypted render is not a Kubernetes API payload. Flux removes SOPS metadata at decryption. HelmRelease/OCIRepository CRDs skipped by ignore-missing-schemas."
+    },
+    "workloadCEL": {
+      "status": "verified",
+      "tool": "Kyverno CLI v1.20.0 f666af06e9bd310c7e730f1523c0430e90371a89",
+      "command": "kyverno apply infra/kyverno-policies/policies/workloads.yaml --resource <encrypted activation render>",
+      "rules": 7,
+      "pass": 21,
+      "fail": 0,
+      "warn": 0,
+      "error": 0,
+      "skip": 0,
+      "limits": "Offline CREATE evaluation only; live admission/UPDATE behavior not exercised"
+    },
+    "secretReferences": {
+      "status": "verified",
+      "command": "python3 scripts/ci/check_secret_refs.py <encrypted activation render>",
+      "extra": "Namespace-specific references, projected keys, environment keys and mandatory access projections independently checked without decrypting; native-plan.json not mounted"
+    },
+    "ciSelection": {
+      "status": "verified",
+      "result": "Actual changed paths select manifests, test_zabbix*.py and the existing clusters/home Gatus alert contract; no CI selector changes"
+    },
+    "diffWhitespace": {
+      "status": "verified",
+      "command": "git diff --check"
+    },
+    "liveTests": {
+      "status": "not run",
+      "reason": "Production access, owner DNS, native configuration and live acceptance are outside PR preparation"
+    },
+    "hostedCI": {
+      "status": "not run locally; no polling",
+      "reason": "Runs on PR; results left for independent review"
+    },
+    "gatusAlertContract": {
+      "status": "verified",
+      "command": "python3 -m unittest discover -s scripts/tests -p 'test_gatus_alert_config.py'",
+      "passed": 9,
+      "reason": "Selected by the existing clusters/home change classifier"
+    }
+  },
+  "preserved": [
+    "Namespace including restricted PSA v1.34 labels",
+    "Existing database/server deployments and their credentials",
+    "50Gi PVC, dedicated Retain StorageClass and Longhorn parameters",
+    "Kubernetes collectors, RBAC and current monitoring configuration",
+    "Existing image pins, resource reservations and container probes",
+    "Shared Cloudflare tunnel and its routes",
+    "Private port-forward and both IPv4 loopback-only frontend listeners",
+    "Cilium policyEnforcementMode=never; Kyverno CEL/PSA controls and exceptions; Gatus, Upptime, Kubescape and Kyverno"
+  ],
+  "frontendAfterActivation": {
+    "requests": {
+      "cpu": "200m",
+      "memory": "384Mi"
+    },
+    "limits": {
+      "cpu": "1000m",
+      "memory": "768Mi"
+    },
+    "newPods": 0,
+    "newStorage": 0,
+    "strategy": "Recreate; brief frontend interruption expected; connector readiness gates the whole Pod"
+  },
+  "acceptanceGates": [
+    {
+      "gate": "Current cluster placement and capacity review (before merge)",
+      "status": "not run"
+    },
+    {
+      "gate": "Live connector readiness",
+      "status": "not run"
+    },
+    {
+      "gate": "Attended native SAML/JIT/RBAC configuration with Internal break-glass and effective rules verified",
+      "status": "not run"
+    },
+    {
+      "gate": "Owner-only DNS decision (separate from deployment; after pre-DNS gates)",
+      "status": "not run"
+    },
+    {
+      "gate": "Browser authentication and ACS flow",
+      "status": "not run"
+    },
+    {
+      "gate": "Assigned and unassigned user tests",
+      "status": "not run"
+    },
+    {
+      "gate": "Group overlap and downgrade",
+      "status": "not run"
+    },
+    {
+      "gate": "Session revocation and emergency containment",
+      "status": "not run"
+    },
+    {
+      "gate": "Certificate rotation and old-key rejection",
+      "status": "not run"
+    },
+    {
+      "gate": "Direct-origin access refusal",
+      "status": "not run"
+    },
+    {
+      "gate": "Existing monitoring and database continuity",
+      "status": "not run"
+    },
+    {
+      "gate": "Unattended Kubernetes API token lifecycle",
+      "status": "not run"
+    }
+  ],
+  "limitations": [
+    "No cluster, Cloudflare or Entra account inspected or mutated",
+    "Prior disposable native tests in PR 2353 were reviewed, not rerun or promoted to live acceptance",
+    "JIT changes occur on a fresh assertion; immediate targeted native revocation without an assertion is unqualified",
+    "Pinned certificate NotAfter is not enforced by the native Toolkit; owner rotation and retired-key rejection remain gates",
+    "Backup/isolated restore, historical/build capacity and broader metric accuracy remain open under the parent work"
+  ],
+  "wiki": {
+    "page": "Zabbix",
+    "relatedPage": "Cloudflare Tunnel",
+    "status": "Updated unpublished proposal outside GitOps repo; full diff in activation PR for security review; no Wiki push",
+    "priorProposalCommit": "82e507d",
+    "procedure": "Attended owner-only extraction of native-plan.json; safe typed reference resolution; existing-object checks; readback of all effective rules; Internal recovery before/after; DNS separate"
+  },
+  "rollback": "Owner contains only dedicated external access/tunnel/DNS if necessary; reviewed Git revert restores ./infra/zabbix and removes connector configuration. Native database-held auth must be rolled back separately through tested private Internal UI/API. Preserve DB/PVC/namespace/users/audit/history/monitoring/shared tunnel; no production mutation in this task."
+}
