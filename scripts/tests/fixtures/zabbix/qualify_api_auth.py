@@ -79,6 +79,12 @@ def launch(stack, log, argv, env=None):
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=10)
+        # The shepherd may exit before native worker children. Reap only the
+        # process group created by this launcher, including those descendants.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     stack.callback(stop)
     return process
 
