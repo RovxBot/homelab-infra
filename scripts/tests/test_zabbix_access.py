@@ -6,9 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.parse
 import urllib.request
 import uuid
@@ -19,6 +21,45 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('access', ROOT / 'scripts/zabbix/build_access_bundle.py')
 access = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(access)
+
+NATIVE_FIXTURE_ENV = ('ZABBIX_NATIVE_FIXTURE_URL', 'ZABBIX_NATIVE_FIXTURE_USERNAME',
+                      'ZABBIX_NATIVE_FIXTURE_PASSWORD', 'ZABBIX_NATIVE_FIXTURE_DISPOSABLE')
+
+
+def native_fixture_config(environ):
+    # Check before any network request; never include environment values in errors.
+    for name in NATIVE_FIXTURE_ENV:
+        if not environ.get(name, '').strip():
+            raise ValueError('Required disposable fixture environment variable: ' + name)
+    if environ['ZABBIX_NATIVE_FIXTURE_DISPOSABLE'] != '1':
+        raise ValueError('Native fixture requires explicit disposable-instance opt-in')
+    url = environ['ZABBIX_NATIVE_FIXTURE_URL']
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        allowed = ((parsed.scheme, parsed.hostname, parsed.path)
+                   == ('http', '127.0.0.1', '/api_jsonrpc.php')
+                   and parsed.port is not None and not (
+                       parsed.username or parsed.password or parsed.query or parsed.fragment)
+                   and not any(c.isspace() for c in url))
+    except ValueError:
+        allowed = False
+    if not allowed:
+        raise ValueError('Native fixture requires a plain loopback URL with an explicit port')
+    # The fixture initializer renames its seeded administrator before serving HTTP.
+    # A production port-forward must not be usable with a production account.
+    if not re.fullmatch(r'Disposable-RBAC-Owner-[0-9a-f]{32}',
+                        environ['ZABBIX_NATIVE_FIXTURE_USERNAME']):
+        raise ValueError('Native fixture requires an initializer-created disposable account')
+    return (url, environ['ZABBIX_NATIVE_FIXTURE_USERNAME'], environ['ZABBIX_NATIVE_FIXTURE_PASSWORD'])
+
+
+class NativeFixtureAPIError(AssertionError):
+    """Fixed messages only: native responses can contain credential input."""
+
+
+class NoFixtureRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise NativeFixtureAPIError('Native fixture redirects are forbidden')
 
 
 class AccessContract(unittest.TestCase):
@@ -35,7 +76,7 @@ class AccessContract(unittest.TestCase):
                      'cloudflare': {'team_name': 'unit-fixture', 'audience': 'a' * 64,
                                     'tunnel_credentials': {'AccountTag': 'b' * 32,
                                         'TunnelID': str(uuid.uuid4()),
-                                        'TunnelSecret': base64.b64encode(b'x' * 32).decode()}}}
+                                        'TunnelSecret': base64.b64encode(secrets.token_bytes(32)).decode()}}}
         cls.inventory = json.loads((ROOT / 'scripts/tests/fixtures/zabbix/modules-8.0.0.json').read_text())['modules']
         cls.roles = access.roles(cls.inventory)
         cls.bundle = access.build(cls.owner, cls.cert, cls.inventory)
@@ -236,13 +277,84 @@ class AccessContract(unittest.TestCase):
         self.assertEqual(sidecar['securityContext']['capabilities']['drop'], ['ALL'])
 
 
-@unittest.skipUnless(os.environ.get('ZABBIX_NATIVE_FIXTURE_URL'),
+class NativeFixtureSafetyContract(unittest.TestCase):
+    def setUp(self):
+        self.environ = dict(zip(NATIVE_FIXTURE_ENV, (
+            'http://127.0.0.1:28089/api_jsonrpc.php',
+            'Disposable-RBAC-Owner-' + uuid.uuid4().hex, secrets.token_urlsafe(32), '1')))
+
+    def test_missing_or_empty_fixture_settings_have_no_defaults(self):
+        for name in NATIVE_FIXTURE_ENV:
+            for value in (None, '', ' '):
+                env = self.environ.copy()
+                if value is None:
+                    env.pop(name)
+                else:
+                    env[name] = value
+                with self.subTest(name=name, missing=value is None), \
+                        patch.dict(os.environ, env, clear=True), \
+                        patch('urllib.request.build_opener') as opener:
+                    with self.assertRaisesRegex(ValueError, name):
+                        NativeAccessContract().test_native_effective_roles_modules_and_host_scope()
+                    opener.assert_not_called()
+
+    def test_disposable_opt_in_and_initializer_account_are_required(self):
+        for name, value in (('ZABBIX_NATIVE_FIXTURE_DISPOSABLE', '0'),
+                            ('ZABBIX_NATIVE_FIXTURE_USERNAME', uuid.uuid4().hex)):
+            env = self.environ | {name: value}
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                native_fixture_config(env)
+
+    def test_nonlocal_and_credentialed_urls_fail_without_echoing_values(self):
+        marker = secrets.token_urlsafe(32)
+        for url in ('https://127.0.0.1:28089/api_jsonrpc.php',
+                    'http://example.invalid:28089/api_jsonrpc.php',
+                    'http://127.0.0.1/api_jsonrpc.php',
+                    'http://127.0.0.1:bad/api_jsonrpc.php',
+                    'http://' + marker + '@127.0.0.1:28089/api_jsonrpc.php',
+                    'http://127.0.0.1:28089/api_jsonrpc.php?' + marker):
+            with self.assertRaises(ValueError) as error:
+                native_fixture_config(self.environ | {'ZABBIX_NATIVE_FIXTURE_URL': url})
+            self.assertTrue(marker not in str(error.exception), 'Errors must not echo credential input')
+
+    def test_api_and_transport_errors_never_echo_credentials(self):
+        marker = secrets.token_urlsafe(32)
+        fixture = NativeAccessContract()
+        fixture.url = self.environ['ZABBIX_NATIVE_FIXTURE_URL']
+        with patch('urllib.request.build_opener') as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = json.dumps({'error': {'data': marker}}).encode()
+            with self.assertRaises(NativeFixtureAPIError) as error:
+                fixture.call('user.login', {'password': marker})
+            self.assertTrue(marker not in str(error.exception), 'API errors must omit response content')
+            opener.return_value.open.side_effect = OSError(marker)
+            with self.assertRaises(NativeFixtureAPIError) as error:
+                fixture.call('user.login', {'password': marker})
+            self.assertTrue(marker not in str(error.exception), 'Transport errors must omit response content')
+            handlers = opener.call_args.args
+            self.assertEqual(handlers[0].proxies, {})
+            self.assertIsInstance(handlers[1], NoFixtureRedirects)
+
+    def test_redirects_are_refused(self):
+        with self.assertRaisesRegex(NativeFixtureAPIError, 'redirects are forbidden'):
+            NoFixtureRedirects().redirect_request(None, None, 302, '', {}, 'http://example.invalid/')
+
+
+@unittest.skipUnless(any(os.environ.get(name) for name in NATIVE_FIXTURE_ENV),
                      'Opt-in: disposable native 8.0.0 fixture only')
 class NativeAccessContract(unittest.TestCase):
     """Attended local qualification; never target a production port-forward.
 
-    Run against a clean, disposable database with stock fixture credentials:
+    Initialize a clean disposable schema with a random temporary admin password
+    and a unique Disposable-RBAC-Owner-<uuid hex> administrator username before
+    serving HTTP. Pass both only through environment variables; never use a
+    production account, print credentials or retain them in test evidence.
+    fixtures/zabbix/run_native.py performs this initialization and cleanup using
+    extracted pinned images; no credential arguments or files are needed.
+    Required environment (no credential defaults):
     ZABBIX_NATIVE_FIXTURE_URL=http://127.0.0.1:<port>/api_jsonrpc.php
+    ZABBIX_NATIVE_FIXTURE_USERNAME, ZABBIX_NATIVE_FIXTURE_PASSWORD
+    ZABBIX_NATIVE_FIXTURE_DISPOSABLE=1
     python3 -m unittest discover -s scripts/tests -p test_zabbix_access.py
     """
 
@@ -251,21 +363,28 @@ class NativeAccessContract(unittest.TestCase):
             'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}).encode(),
             headers={'Content-Type': 'application/json',
                      **({'Authorization': 'Bearer ' + token} if token else {})})
-        with urllib.request.urlopen(request, timeout=20) as response:
-            result = json.load(response)
+        # Ignore workstation proxies and never forward credentials on redirects.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoFixtureRedirects())
+        try:
+            with opener.open(request, timeout=20) as response:
+                result = json.load(response)
+        except (OSError, ValueError):
+            raise NativeFixtureAPIError('Native fixture transport or response failed') from None
+        if not isinstance(result, dict):
+            raise NativeFixtureAPIError('Native fixture API response failed')
         if 'error' in result:
-            raise AssertionError((method, result['error']))
+            error = result['error']
+            if isinstance(error, dict) and str(error.get('data', '')).startswith('No permissions to call'):
+                raise NativeFixtureAPIError('Native fixture API permission denied')
+            raise NativeFixtureAPIError('Native fixture API request failed')
+        if 'result' not in result:
+            raise NativeFixtureAPIError('Native fixture API response failed')
         return result['result']
 
     def test_native_effective_roles_modules_and_host_scope(self):
-        self.url = os.environ['ZABBIX_NATIVE_FIXTURE_URL']
-        parsed = urllib.parse.urlsplit(self.url)
-        self.assertEqual((parsed.scheme, parsed.hostname, parsed.path),
-                         ('http', '127.0.0.1', '/api_jsonrpc.php'))
-        self.assertIsNotNone(parsed.port)
-        self.assertFalse(parsed.username or parsed.password or parsed.query or parsed.fragment)
+        self.url, username, password = native_fixture_config(os.environ)
         self.assertEqual(self.call('apiinfo.version', {}), '8.0.0')
-        admin = self.call('user.login', {'username': 'Admin', 'password': 'zabbix'})
+        admin = self.call('user.login', {'username': username, 'password': password})
         prefix = 'Disposable-RBAC-' + uuid.uuid4().hex[:12]
         cleanup = []
         try:
@@ -328,6 +447,7 @@ class NativeAccessContract(unittest.TestCase):
                 cleanup.append(('host.delete', [host_id]))
                 hosts[scope] = host_id
             for kind in roles:
+                user_password = secrets.token_urlsafe(32)
                 group = {'name': prefix + '-SAML-' + kind, 'gui_access': 0, 'hostgroup_rights': [
                     {'id': groups[r['id'].removeprefix('@hostgroup.')], 'permission': r['permission']}
                     for r in access.hostgroup_rights(kind)]}
@@ -340,15 +460,15 @@ class NativeAccessContract(unittest.TestCase):
                                   groups['Kubernetes']: 2 if kind == 'viewer' else 3})
                 self.assertEqual(readback['templategroup_rights'], [])
                 uid = self.call('user.create', {'username': prefix + '-' + kind,
-                    'passwd': 'Disposable-Only-8.0-Fixture!', 'roleid': role_ids[kind],
+                    'passwd': user_password, 'roleid': role_ids[kind],
                     'usrgrps': [{'usrgrpid': gid}]}, admin)['userids'][0]
                 cleanup.append(('user.delete', [uid]))
                 token = self.call('user.login', {'username': prefix + '-' + kind,
-                                                'password': 'Disposable-Only-8.0-Fixture!'})
+                                                'password': user_password})
                 try:
-                    with self.assertRaises(AssertionError) as denied:
+                    with self.assertRaises(NativeFixtureAPIError) as denied:
                         self.call('host.get', {'output': ['hostid']}, token)
-                    self.assertIn('No permissions to call', str(denied.exception))
+                    self.assertEqual(str(denied.exception), 'Native fixture API permission denied')
                     # Fixture-only API enablement isolates the native host filter
                     # from the API-deny gate already verified above. Always reset.
                     self.call('role.update', {'roleid': role_ids[kind], 'rules': {'api.access': 1}}, admin)
