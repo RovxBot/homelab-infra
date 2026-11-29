@@ -12,6 +12,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: kubelet-resource-canary
+        homelab.cooked.beer/owner: sam
     spec:
       serviceAccountName: kubelet-resource-canary
       automountServiceAccountToken: false

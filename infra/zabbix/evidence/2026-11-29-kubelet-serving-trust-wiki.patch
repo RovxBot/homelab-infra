@@ -1,8 +1,7 @@
 diff --git a/Monitoring-and-Alerts.md b/Monitoring-and-Alerts.md
-index 847c98e..03d6df1 100644
 --- a/Monitoring-and-Alerts.md
 +++ b/Monitoring-and-Alerts.md
-@@ -78,0 +79,14 @@ For recovery failure or short-success flapping, follow the [Gatus recovery runbo
+@@ -83,0 +84,13 @@
 +## Direct kubelet resource collection — review only
 +
 +[PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357) retains qualification tooling only. Do not import its disposable Metrics Server usage experiment. Accurate historical utilisation remains blocked on the [serving-certificate canary](Talos-Linux#kubelet-serving-trust--proposed-canary-not-deployed), direct authentication/authorization and collector correctness. Existing Metrics Server, Zabbix, Gatus, Cilium, Longhorn and workloads remain unchanged.
@@ -16,12 +15,10 @@ index 847c98e..03d6df1 100644
 +Applying the earlier disposable PostgreSQL row-cost measurements to this smaller candidate predicts approximately **198–214 MiB/day** of history inserts and **1.25–1.34 GiB** retained history under the proposed retention policy, plus approximately **0.25 GiB** of trends using an unmeasured 160-byte planning assumption. These are estimates, excluding WAL, bloat, existing monitoring, metadata/churn, lost-object retention, backups and Longhorn replication. They are not storage/headroom approval.
 +
 +Before accepting a collector, measure direct payload bytes/series, process-tree CPU/RSS/PSS, kubelet scrape time, TokenReview/SAR load, Zabbix queues/cache/preprocessing/VPS and PostgreSQL history/WAL growth. Qualify both Talos versions, real projected-token rotation, and certificate renewal. Retain at least seven representative days and controlled existing-quota build peaks before capacity or N-1 conclusions. Preserve all existing template/host/item identities and history; review additive import and rollback separately.
-+
 diff --git a/Talos-Linux.md b/Talos-Linux.md
-index 07d24e2..7311793 100644
 --- a/Talos-Linux.md
 +++ b/Talos-Linux.md
-@@ -56,0 +57,53 @@ A node reinstall or disk replacement may require hardware-specific installation
+@@ -70,0 +71,249 @@
 +## Kubelet serving trust — proposed canary, not deployed
 +
 +This section is a **review draft** for [certificate review PR #2358](https://github.com/RovxBot/homelab-infra/pull/2358) following [qualification-only PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357). No certificate infrastructure or collector is accepted for production. Retained [review evidence and limits](https://github.com/RovxBot/homelab-infra/blob/codex/kubelet-serving-trust-review/infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-review.json) distinguish authenticated inspection, offline tests and unexecuted production gates. Publish an accepted-state update only after review and verified rollout.
@@ -49,29 +46,225 @@ index 07d24e2..7311793 100644
 +
 +No published repository or GitHub Go-package advisory entries were returned for either project on the review date. This is not a vulnerability-free assessment: the release's successful vulnerability workflow is historical, fresh image/transitive scanning and image-signature verification were not performed, and workflow success alone does not prove an empty SARIF report. Recheck advisories, exact image digest, signature and dependencies before any future deployment. Prefer a maintained upstream that passes the required identity/SAN controls; do not introduce a local certificate controller.
 +
-+### Single-node canary gates
++### Owner-attended single-node procedure (not authorized to run)
 +
-+**ChatGPT review and owner approval are required before any Talos configuration change, production CSR approval, or approver deployment.** The proposal starts with worker `metal8` (Talos 1.13.3), conditional on a fresh workload and storage baseline. No approver is included. A later 1.12.8 worker requires a separate serial gate; the first canary does not authorize an eight-node rollout.
++**This PR prepares a procedure only. Talos changes, individual CSR approval and canary activation still require separate owner authorization.** Pre-review this procedure and the exact code commit with ChatGPT before scheduling the session. During the session the owner and authorized Talos/Kubernetes operator must attend synchronously, with a designated rollback operator watching health and elapsed time. The owner must authorize the **actual individual CSR** after inspection. Asynchronous ChatGPT response time is outside the live window; if additional review is needed, abort and roll back before requesting it. No blanket approval, selector approval, controller or batch loop is permitted. Both approver rejection decisions above remain in force.
 +
-+1. Record the approved code commit, node identity, maintenance window, operator and rollback owner. Preserve an exact, current, complete protected machine configuration and functioning Talos recovery access. Validate that its only proposed semantic change is `serverTLSBootstrap=true`. An offline validation of the complete `metal8` candidate passed; server-side dry-run and live behavior are not yet qualified.
-+2. Check Node readiness/pressure, workload readiness and restarts, Cilium/kube-proxy, Metrics Server samples for every node, existing Zabbix/Gatus checks, and Longhorn healthy three-replica placements with no rebuild. Confirm the existing independently verified recovery point. Stop on any unhealthy baseline. Do not drain, reboot, relocate replicas, delete storage or adjust networking.
-+3. In the approved window, have the authorized operator perform a private dry-run and then the single-node change using `no-reboot` mode. Reject any reboot requirement or unrelated delta. Expect kubelet service reconciliation and a possible brief serving-TLS interruption until issuance; agree a maximum two-minute interruption beforehand. This can temporarily affect that node's Metrics Server/exec/logs connections. If a zero-gap requirement applies, do not start without a separately qualified approach. Never bypass TLS to cover the gap.
-+4. Inspect the one resulting CSR. Verify API-stamped requester `system:node:metal8`, membership in `system:nodes`, exact common name and organization, signer, PKCS#10 signature, serving-only usages, and every IP/DNS SAN against **both** protected owner inventory and the current Node addresses. No wildcard, unrelated IP/name, URI or email SANs. Record Node UID independently: CSR `spec.uid` is an authenticator UID and is not the Node UID. Confirm the existing kubelet client identity and expected request timing; investigate unexpected requests rather than approving them.
-+5. Present the exact CSR name/UID/request fingerprint, SAN verification result and expiry policy to ChatGPT and the owner. Only the owner-authorized operator may approve that individual reviewed request after rechecking identity/resource version and conditions. No selectors, blanket loops, auto-approver or shortened cluster-wide signing lifetime. If issuance exceeds the agreed window, roll back.
-+6. Verify the issued leaf's chain against the current signing CA obtained over authenticated Talos access, endpoint IP SAN, server-auth purpose, validity and CSR public key. Confirm the kubelet actually presents that issued leaf. The proposed projected CA matched that signing CA during inspection; recheck the complete CA bundle before the test. The recovery kubeconfig contains old and current CAs, so comparing only the first certificate is insufficient. Unauthenticated network certificates cannot establish a trust anchor.
-+7. Through a separately reviewed Flux change, activate only the new canary resources. The [staged fixture](https://github.com/RovxBot/homelab-infra/tree/codex/kubelet-serving-trust-review/ops/kubelet-serving-trust/canary) is currently unreferenced by production and its Job is suspended. Its dedicated service account receives only `get nodes/metrics` for `metal8`, with a one-hour Pod-bound projected token and no automatic token mount. Confirm TokenReview's accepted audience. Credentials remain in the projected volume and never enter arguments, evidence, history or logs.
-+8. Require verified direct `https://<approved-node-IP>:10250/metrics/resource` success, fresh source timestamps, `resource_scrape_error=0`, then 403 for `/pods` and `/stats/summary` and 401 for anonymous/invalid/expired/wrong-audience credentials. Verify no effective `nodes/proxy`, other-node metrics, object listing, Secret or CSR rights. Use authorized operator permission checks for other nodes while their serving TLS remains unqualified; a TLS failure is not an authorization-denial result. Test another trusted node's actual 403 when one is available. No TLS skip, redirect, proxy or HTTP fallback.
-+9. The supplied 90-second Job proves only a bounded transport/auth/source-shape read. Separately review a longer same-Pod test to observe actual projected-token replacement and successful rereading without credential copies. Collect counter pairs at a 60-second interval and qualify CPU rates, resets/restarts and sample gaps in native Zabbix before any monitoring import. Require observed certificate request, approval, signing and installation at real renewal before claiming unattended rotation. Do not force production expiry or delete PKI to accelerate the test. Until a maintained approver qualifies, renewal remains individually reviewed/manual.
++Start with worker `metal8` (Talos 1.13.3) only. A 1.12.8 worker and any wider rollout require separate review. The suspended Job is not part of this issuance window and must remain outside production Flux until a later approved GitOps change.
 +
-+`nodes/metrics` authorizes the kubelet's metrics subpaths generally; Kubernetes RBAC cannot limit it to `/metrics/resource`. The client fixes the path, and `resourceNames` limits which node it can read. The canary grants no inventory permissions and does not reuse the existing Zabbix API-health identity.
++#### Stage everything before the clock starts
++
++Use an authorized protected workstation, Bash, Python 3 with PyYAML, jq, OpenSSL and a Talos 1.13-compatible `talosctl`. Set `CANARY_PRIVATE` to an owner-approved encrypted directory **outside every Git checkout**, `TALOSCONFIG` and `KUBECONFIG` to protected credential files, `TALOS_CONTEXT`, `KUBE_CONTEXT`, `TALOS_ENDPOINT` and `NODE_IP` from independent protected inventory, and `REPO` to the reviewed checkout. Select GNU `timeout` (`gtimeout` on macOS) as `TIMEOUT_BIN`. Stop if any prerequisite is missing; never use maintenance/insecure access, shell tracing or shared terminal recording.
++
++```bash
++set -euo pipefail
++umask 077
++: "${CANARY_PRIVATE:?}" "${TALOSCONFIG:?}" "${KUBECONFIG:?}"
++: "${TALOS_CONTEXT:?}" "${KUBE_CONTEXT:?}" "${TALOS_ENDPOINT:?}"
++: "${NODE_IP:?}" "${REPO:?}" "${TIMEOUT_BIN:?}"
++command -v "$TIMEOUT_BIN" >/dev/null
++mkdir -p "$CANARY_PRIVATE"
++chmod 700 "$CANARY_PRIVATE"
++export CANARY_PRIVATE
++k() { kubectl --kubeconfig "$KUBECONFIG" --context "$KUBE_CONTEXT" --request-timeout=5s "$@"; }
++tl() { "$TIMEOUT_BIN" 10s talosctl --talosconfig "$TALOSCONFIG" --context "$TALOS_CONTEXT" --endpoints "$TALOS_ENDPOINT" --nodes "$NODE_IP" "$@"; }
++k get node metal8 -o json > "$CANARY_PRIVATE/node-before.json"
++tl get machineconfig v1alpha1 -o yaml > "$CANARY_PRIVATE/live-resource.yaml"
++python3 - <<'STAGE'
++import base64, os
++from pathlib import Path
++import yaml
++p = Path(os.environ['CANARY_PRIVATE'])
++docs = list(yaml.safe_load_all((p/'live-resource.yaml').read_text()))
++assert len(docs) == 1
++cfg = docs[0]['spec']
++assert cfg['machine']['type'] == 'worker' and cfg['cluster']['ca']['crt']
++assert 'serverTLSBootstrap' not in cfg['machine']['kubelet'].get('extraConfig', {})
++(p/'rollback.yaml').write_text(yaml.safe_dump(cfg))
++(p/'signing-ca.pem').write_bytes(base64.b64decode(cfg['cluster']['ca']['crt'], validate=True))
++STAGE
++talosctl machineconfig patch "$CANARY_PRIVATE/rollback.yaml" \
++  --patch "@$REPO/ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml" \
++  --output "$CANARY_PRIVATE/candidate.yaml"
++python3 - <<'COMPARE'
++import copy, os
++from pathlib import Path
++import yaml
++p = Path(os.environ['CANARY_PRIVATE'])
++a = yaml.safe_load((p/'rollback.yaml').read_text())
++b = yaml.safe_load((p/'candidate.yaml').read_text())
++expected = copy.deepcopy(a)
++expected['machine']['kubelet'].setdefault('extraConfig', {})['serverTLSBootstrap'] = True
++assert b == expected, 'Unrelated machine configuration change'
++COMPARE
++talosctl validate --config "$CANARY_PRIVATE/rollback.yaml" --mode metal > "$CANARY_PRIVATE/rollback-validation.txt" 2>&1
++talosctl validate --config "$CANARY_PRIVATE/candidate.yaml" --mode metal > "$CANARY_PRIVATE/candidate-validation.txt" 2>&1
++tl apply-config --file "$CANARY_PRIVATE/candidate.yaml" --mode no-reboot --dry-run > "$CANARY_PRIVATE/dry-run.txt" 2>&1
++k get csr -o json > "$CANARY_PRIVATE/csrs-before.json"
++jq -e '[.items[] | select(.spec.signerName == "kubernetes.io/kubelet-serving" and
++  (.status.conditions // [] | length) == 0 and (.status.certificate // "") == "")] | length == 0' \
++  "$CANARY_PRIVATE/csrs-before.json" >/dev/null
++k -n zabbix get configmap kube-root-ca.crt -o json | jq -er '.data["ca.crt"]' > "$CANARY_PRIVATE/projected-ca.pem"
++```
++
++These are future operator commands, not completed validation. Inspect the private dry-run: only the approved field may change, with no reboot. Re-read the live config immediately before starting and compare its complete `.spec` semantically to `rollback.yaml`; drift requires restaging and review. Check the complete projected CA bundle against the authenticated current signing CA by comparing the DER SHA-256 of **every certificate** (not just the first recovery-kubeconfig CA). Stop on an unexpected root, missing signer or mismatch. Keep signing private keys inside the protected complete configuration; never extract them.
++
++The owner must pre-stage `owner-inventory.json` from the private Talos/hardware inventory and known kubelet client identity, independently of the Node API and future CSR. Record `nodeName` (`metal8`), Node `nodeUID`, exact approved `IPs` and `DNSNames`, API requester `requesterUID` (which can be empty and is **not** Node UID), exact `groups`, `extra`, exact `usages`, expected `expirationSeconds` (including an explicitly reviewed absent/null request), and a maximum issued lifetime consistent with the verified signer policy. For the expected key algorithm, serving usages must be exactly `digital signature` + `server auth`, adding only `key encipherment` for RSA. No client-auth or CA usage. Verify expected key type/strength in advance. Do not infer ownership from DNS lookup, a subnet regex, or the CSR itself.
++
++Compare **all** owner-approved DNS/IP SANs with the independently fetched current Node addresses; the exact planned SAN sets must agree with both sources and contain the direct probe IP. Example executable inventory gate:
++
++```bash
++jq -e --arg ip "$NODE_IP" --slurpfile i "$CANARY_PRIVATE/owner-inventory.json" '
++  ($i[0].IPs | index($ip)) != null and
++  .metadata.name == "metal8" and .metadata.name == $i[0].nodeName and .metadata.uid == $i[0].nodeUID and
++  (([.status.addresses[] | select(.type == "InternalIP" or .type == "ExternalIP") | .address] | sort) == ($i[0].IPs | sort)) and
++  (([.status.addresses[] | select(.type == "Hostname" or .type == "InternalDNS" or .type == "ExternalDNS") | .address] | sort) == ($i[0].DNSNames | sort))
++' "$CANARY_PRIVATE/node-before.json" >/dev/null
++```
++
++Record the approved commit, rendered-fixture hash, owner/operator/rollback operator, exact node/IP/UID, config hashes, inventory provenance, CA fingerprints and review decision privately. Establish a fresh baseline for **all** nodes' readiness/pressure and Metrics API timestamps; `metal8` Pod readiness/restarts and affected workloads; Cilium/kube-proxy; existing Zabbix/Gatus; and every Longhorn volume/replica on `metal8`, including three healthy replicas, no rebuild and a verified off-cluster recovery point. The independent review's partial volume listing is not this baseline. Stage the existing protected recovery procedure and test authenticated recovery access from a second terminal. Do not drain, reboot, move replicas, delete storage or change networking.
++
++#### Fixed interruption budget and no-go rule
++
++The **120-second maximum includes rollback and recovery verification**, starting conservatively before submitting the Talos change, even if monitoring has not yet detected a gap. Review and actual-CSR owner authorization must finish by **T+30s**; signing, installation and baseline monitoring recovery must finish by **T+60s**. At either missed cutoff, stop approval work and immediately execute rollback. Reserve **60 seconds** for rollback plus recovery checks; an earlier health/identity failure triggers immediate rollback. A command timeout is an unknown result, not proof that the write did not happen.
++
++**Rollback/recovery duration is currently unqualified. Do not start** until retained evidence from an applicable controlled qualification establishes that the prepared no-reboot restore **and** recovery checks fit the reserved 60 seconds, including command timeouts. A dry-run alone cannot establish that bound. Rehearse the read-only CSR inspection/owner handoff before the session. If individual verification cannot fit 30 seconds, review a different schedule/approach before starting; do not compress review, extend the clock mid-run, or assume rollback will fit. No zero-gap or two-minute recovery guarantee is claimed by this PR.
++
++Start a monotonic clock in a private file shared by both terminals. The rollback operator watches it continuously and announces the cutoffs; no background auto-approval or unattended write is installed.
++
++```bash
++date -u +%Y-%m-%dT%H:%M:%SZ > "$CANARY_PRIVATE/start-utc"
++python3 -c 'import time; print(time.monotonic())' > "$CANARY_PRIVATE/start-monotonic"
++before() { python3 - "$CANARY_PRIVATE/start-monotonic" "$1" <<'CLOCK'
++import sys, time
++from pathlib import Path
++raise SystemExit(0 if time.monotonic() - float(Path(sys.argv[1]).read_text()) < float(sys.argv[2]) else 1)
++CLOCK
++}
++# Only after separate live authorization and every preflight gate:
++tl apply-config --file "$CANARY_PRIVATE/candidate.yaml" --mode no-reboot > "$CANARY_PRIVATE/apply.txt" 2>&1
++```
++
++#### Verify and authorize exactly one actual CSR
++
++Inspect the new serving requests in the private terminal; require exactly one request for `metal8`, created after clock start, absent from the saved UID inventory, and no unexpected pending serving backlog. Do not auto-select/approve by label or name prefix. Set `CSR_NAME` to that one observed name; no shell loop. An unexpected second request, old request, signer or requester is a stop condition.
++
++```bash
++: "${CSR_NAME:?individually observed CSR name}"
++k get csr -o json > "$CANARY_PRIVATE/csrs-now.json"
++jq -e --arg name "$CSR_NAME" --slurpfile old "$CANARY_PRIVATE/csrs-before.json" \
++  --rawfile start "$CANARY_PRIVATE/start-utc" '
++  [.items[] | select(.spec.signerName == "kubernetes.io/kubelet-serving" and
++    (.status.conditions // [] | length) == 0 and (.status.certificate // "") == "")] as $pending |
++  ($pending | length) == 1 and $pending[0].metadata.name == $name and
++  $pending[0].spec.username == "system:node:metal8" and
++  ($pending[0].metadata.creationTimestamp | fromdateiso8601) >= ($start | rtrimstr("\n") | fromdateiso8601) and
++  ($old[0].items | all(.metadata.uid != $pending[0].metadata.uid))
++' "$CANARY_PRIVATE/csrs-now.json" >/dev/null
++k get csr "$CSR_NAME" -o json > "$CANARY_PRIVATE/csr-reviewed.json"
++jq -e --slurpfile i "$CANARY_PRIVATE/owner-inventory.json" '
++  .apiVersion == "certificates.k8s.io/v1" and .kind == "CertificateSigningRequest" and
++  .metadata.uid != null and .metadata.resourceVersion != null and .metadata.deletionTimestamp == null and
++  .spec.signerName == "kubernetes.io/kubelet-serving" and .spec.username == "system:node:metal8" and
++  (.spec.uid // "") == $i[0].requesterUID and (.spec.groups | sort) == ($i[0].groups | sort) and
++  (.spec.groups | index("system:nodes")) != null and (.spec.extra // {}) == $i[0].extra and
++  (.spec.usages | sort) == ($i[0].usages | sort) and
++  (.spec.expirationSeconds // null) == $i[0].expirationSeconds and
++  (.status.conditions // [] | length) == 0 and (.status.certificate // "") == ""
++' "$CANARY_PRIVATE/csr-reviewed.json" >/dev/null
++python3 - <<'DECODE'
++import base64, os
++from pathlib import Path
++import json
++p = Path(os.environ['CANARY_PRIVATE'])
++c = json.loads((p/'csr-reviewed.json').read_text())
++(p/'request.pem').write_bytes(base64.b64decode(c['spec']['request'], validate=True))
++DECODE
++openssl req -in "$CANARY_PRIVATE/request.pem" -noout -verify
++openssl req -in "$CANARY_PRIVATE/request.pem" -noout -subject -nameopt RFC2253 -text > "$CANARY_PRIVATE/request-inspection.txt"
++openssl req -in "$CANARY_PRIVATE/request.pem" -outform DER | openssl dgst -sha256 > "$CANARY_PRIVATE/request-sha256.txt"
++openssl req -in "$CANARY_PRIVATE/request.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 > "$CANARY_PRIVATE/request-key-sha256.txt"
++```
++
++Owner and operator inspect the entire decoded PKCS#10 in the protected terminal: valid self-signature; subject **only** CN `system:node:metal8` and organization exactly `[system:nodes]`; approved key algorithm/strength; exact DNS/IP SAN sets equal to `owner-inventory.json` **and** current Node addresses. Reject duplicate/wildcard/unrelated SANs, URI, email, other GeneralName types, CA requests and unexpected extensions/attributes. Check expected kubelet client provenance and request timing. Node API identity alone does not prove the protected inventory. Keep decoded request and raw identity details private.
++
++Present the actual **name, object UID, resourceVersion, DER request SHA-256, public-key SHA-256, exact verified SAN sets and expiry decision** to the attending owner. Record the owner's explicit authorization for that tuple privately. Approval must not proceed if authorization, verification or the clock gate fails. A pre-approved procedure is not approval of this request.
++
++Immediately re-fetch the Node and CSR. Compare Node UID/addresses to the baseline, and compare CSR name/UID/resourceVersion/deletionTimestamp, **entire spec** and status to the reviewed snapshot. Any change requires fresh review within the original budget or rollback; do not just approve a replacement resource. Preserve the reviewed object UID/resourceVersion in the approval PUT so a race fails with a conflict:
++
++```bash
++k get node metal8 -o json > "$CANARY_PRIVATE/node-now.json"
++cmp <(jq -S '[.metadata.uid,.status.addresses]' "$CANARY_PRIVATE/node-before.json") \
++     <(jq -S '[.metadata.uid,.status.addresses]' "$CANARY_PRIVATE/node-now.json")
++k get csr "$CSR_NAME" -o json > "$CANARY_PRIVATE/csr-now.json"
++cmp <(jq -S '[.metadata.name,.metadata.uid,.metadata.resourceVersion,.metadata.deletionTimestamp,.spec,.status]' "$CANARY_PRIVATE/csr-reviewed.json") \
++     <(jq -S '[.metadata.name,.metadata.uid,.metadata.resourceVersion,.metadata.deletionTimestamp,.spec,.status]' "$CANARY_PRIVATE/csr-now.json")
++# Run only after recording the attending owner's authorization of this exact tuple.
++jq --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
++  .status.conditions = [{type:"Approved",status:"True",reason:"OwnerAttendedCanary",
++    message:"Individual protected identity and SAN review recorded",lastUpdateTime:$now,lastTransitionTime:$now}]
++' "$CANARY_PRIVATE/csr-reviewed.json" > "$CANARY_PRIVATE/approval.json"
++before 30
++k replace --raw "/apis/certificates.k8s.io/v1/certificatesigningrequests/$CSR_NAME/approval" \
++  -f "$CANARY_PRIVATE/approval.json" > "$CANARY_PRIVATE/approval-result.json"
++```
++
++An approval timeout/conflict is a stop condition; inspect its actual outcome without retrying or extending the deadline. Do not approve another CSR. Approval is a security-sensitive API write by the separately authorized operator, not a command executed during PR preparation.
++
++#### Verify issuance and close the interruption window
++
++By T+60s, fetch the **same CSR UID** with its certificate and no Denied/Failed condition. Decode `.status.certificate` privately. Verify its chain with `openssl verify -CAfile "$CANARY_PRIVATE/signing-ca.pem" -purpose sslserver -verify_ip "$NODE_IP" "$CANARY_PRIVATE/issued.pem"`; inspect the full leaf subject, SANs, key usages, non-CA constraint, validity and maximum reviewed lifetime. Compare its DER public-key SHA-256 with `request-key-sha256.txt`. Connect using `openssl s_client -connect "$NODE_IP:10250" -CAfile "$CANARY_PRIVATE/signing-ca.pem" -verify_return_error -verify_ip "$NODE_IP" -showcerts </dev/null` (bounded by the staged timeout wrapper), and require the presented leaf's DER SHA-256 to equal the approved issued leaf. Receiving a signed certificate is not proof of installation. No token or TLS bypass belongs in this check.
++
++Run these commands only inside the same authorized window; a missing certificate or changed UID stops verification and starts rollback. Inspect the leaf fields and maximum lifetime in the private terminal before accepting them.
++
++```bash
++before 60
++k get csr "$CSR_NAME" -o json > "$CANARY_PRIVATE/csr-issued.json"
++python3 - <<'ISSUED'
++import base64, json, os
++from pathlib import Path
++p = Path(os.environ['CANARY_PRIVATE'])
++a = json.loads((p/'csr-reviewed.json').read_text())
++b = json.loads((p/'csr-issued.json').read_text())
++assert b['metadata']['uid'] == a['metadata']['uid'] and b['spec'] == a['spec']
++assert any(c['type'] == 'Approved' and c['status'] == 'True' for c in b['status']['conditions'])
++assert not any(c['type'] in ('Denied', 'Failed') for c in b['status']['conditions'])
++assert b['status']['certificate']
++(p/'issued.pem').write_bytes(base64.b64decode(b['status']['certificate'], validate=True))
++ISSUED
++openssl verify -CAfile "$CANARY_PRIVATE/signing-ca.pem" -purpose sslserver -verify_ip "$NODE_IP" "$CANARY_PRIVATE/issued.pem"
++openssl x509 -in "$CANARY_PRIVATE/issued.pem" -noout -text > "$CANARY_PRIVATE/issued-inspection.txt"
++openssl x509 -in "$CANARY_PRIVATE/issued.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 > "$CANARY_PRIVATE/issued-key-sha256.txt"
++cmp "$CANARY_PRIVATE/request-key-sha256.txt" "$CANARY_PRIVATE/issued-key-sha256.txt"
++"$TIMEOUT_BIN" 5s openssl s_client -connect "$NODE_IP:10250" \
++  -CAfile "$CANARY_PRIVATE/signing-ca.pem" -verify_return_error -verify_ip "$NODE_IP" \
++  -showcerts </dev/null > "$CANARY_PRIVATE/presented-chain.pem" 2> "$CANARY_PRIVATE/presented-verify.txt"
++openssl x509 -in "$CANARY_PRIVATE/presented-chain.pem" -outform DER | openssl dgst -sha256 > "$CANARY_PRIVATE/presented-sha256.txt"
++openssl x509 -in "$CANARY_PRIVATE/issued.pem" -outform DER | openssl dgst -sha256 > "$CANARY_PRIVATE/issued-sha256.txt"
++cmp "$CANARY_PRIVATE/presented-sha256.txt" "$CANARY_PRIVATE/issued-sha256.txt"
++before 60
++```
++
++Confirm all-node Metrics API coverage and fresh `metal8` samples, original workload readiness/restarts, Node readiness/pressure, networking and Longhorn placements against the saved baseline. Check `before 60` after verification. Missing evidence, delayed installation or degraded health requires immediate rollback, even if signing succeeded. Retain actual apply/CSR/approval/sign/install/recovery timestamps and interruption duration privately; publish only sanitized outcomes. Stop at T+120s if recovery has not been confirmed and invoke the pre-staged protected incident/recovery path; this is a failed bounded canary, not an acceptable overrun.
++
++#### Later collection gate (separate change and window)
++
++Only after reviewed issuance acceptance, use a **separately reviewed Flux PR** to introduce the dedicated account/RBAC/ConfigMap/Job and deliberately unsuspend it. The [fixture](https://github.com/RovxBot/homelab-infra/tree/codex/kubelet-serving-trust-review/ops/kubelet-serving-trust/canary) remains suspended and unreferenced in this PR. Pre-stage that later PR's exact revert and revocation path before activation; do not add an imperative `kubectl apply` shortcut here.
++
++The account receives only `get nodes/metrics` for `metal8`, a one-hour Pod-bound projected token, no automatic token mount and no inventory/CSR rights. Confirm TokenReview's accepted audience and the complete projected CA bundle. Credentials stay in the projected volume. Require verified direct `/metrics/resource`, fresh source timestamps and `resource_scrape_error=0`, 403 for `/pods` and `/stats/summary`, and 401 for anonymous/invalid/expired/wrong-audience credentials. Check effective denial of `nodes/proxy`, other-node metrics, listing, Secrets and CSRs. Use operator permission checks while other nodes' TLS remains unqualified; a TLS error is not a 403. Require an actual other-node 403 once a trusted endpoint exists.
++
++The 90-second Job proves bounded TLS/auth/source shape only. Actual projected-token replacement in the same Pod, 60-second CPU counter pairs/resets/gaps in native Zabbix, and real certificate renewal remain separately reviewed gates. No forced expiry, PKI deletion, global signing-duration change, CA rotation or unattended-renewal acceptance. Until a maintained approver qualifies, renewal remains individually reviewed/manual. Kubernetes RBAC grants metrics subpaths generally; it cannot restrict `nodes/metrics` to `/metrics/resource`.
 +
 +### Explicit rollback
 +
-+Stop on any CSR mismatch, TLS/authentication failure, source freshness failure, unexpected workload restart, Node pressure/NotReady, Cilium disruption, Longhorn replica degradation, or interruption beyond the approved limit. Keep the other seven nodes untouched.
++For the issuance window, **Talos restoration takes priority**: no collector has been activated, so do not spend the recovery reserve waiting for Flux or removing Kubernetes objects. From the already-open authenticated recovery terminal, restore only `metal8` using the pre-staged exact complete configuration:
 +
-+First stop the new collection and revert its Flux composition/binding so its credential loses the metrics grant; retain sanitized evidence, then remove only the canary's new Job/account/role/binding/ConfigMap through GitOps. Never delete existing Zabbix objects, IDs/history, PostgreSQL/PVCs or accepted monitoring credentials.
++```bash
++tl apply-config --file "$CANARY_PRIVATE/rollback.yaml" --mode no-reboot > "$CANARY_PRIVATE/restore.txt" 2>&1
++```
 +
-+The authorized Talos operator then restores the exact protected pre-change node configuration using `no-reboot` mode, reverting the added bootstrap field while preserving every existing kubelet option. Do not delete kubelet PKI files, client certificates or issued serving material. Verify the old serving behavior, Node/workload health, all-node Metrics API coverage, Cilium and three healthy Longhorn replicas against the saved baseline. This rollback has not been exercised; unexpected restoration failure requires the existing protected recovery procedure, not a forced reboot or storage repair.
++The rollback operator invokes this immediately on a stop condition or missed cutoff, whether or not the original apply returned successfully. Verify live configuration semantically equals `rollback.yaml`, and confirm the saved serving behavior, fresh all-node Metrics API samples, Node/workload health, Cilium/kube-proxy and three healthy Longhorn replicas by T+120s. The restored setting may leave already issued serving material in use; restoring configuration is **not** certificate revocation or a promise to restore the old leaf. If behavior differs or health is not recovered, record failure and use the pre-staged protected recovery procedure. Do not force reboot, delete kubelet PKI/client credentials, drain nodes or repair storage as part of this canary.
 +
-+Stopping an approver or deleting a CSR does not revoke an already issued certificate. Any unexpected issuance requires a separate security assessment; do not initiate a cluster CA rotation as routine canary cleanup. After an accepted deployment, refresh encrypted recovery material using the protected repository procedure and publish observed results here. Keep all private configuration and recovery material out of the public Wiki.
++If collection is activated in a later approved window, stop it and revoke its metrics grant using that change's prepared Flux revert; capture sanitized evidence, then remove only its new Job/account/role/binding/ConfigMap through GitOps. Preserve existing Zabbix IDs/history, PostgreSQL/PVCs and monitoring credentials. A collection rollback must not delay a concurrent Talos health recovery.
 +
++Deleting a CSR or stopping an approver does not revoke an issued certificate. Record the exact pending/approved/issued object outcome privately; leave unapproved requests unapproved and assess any unexpected issuance separately. Keep the other seven nodes untouched. No rollback timing or live operation was exercised for this preparation PR. After accepted deployment, refresh protected encrypted recovery material and publish only observed facts here.

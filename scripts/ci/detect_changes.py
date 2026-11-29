@@ -59,6 +59,12 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/zabbix/build_access_bundle.py',
         'scripts/tests/test_zabbix_kubernetes.py',
         'scripts/tests/test_zabbix_access.py',
+        'scripts/tests/test_zabbix_kubelet_resource.py',
+        'ops/kubelet-serving-trust/canary/access.yaml',
+        'ops/kubelet-serving-trust/canary/job.yaml',
+        'ops/kubelet-serving-trust/canary/kustomization.yaml',
+        'ops/kubelet-serving-trust/canary/probe.py',
+        'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
         'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz',
         'scripts/tests/fixtures/zabbix/SOURCE.json',
         'scripts/tests/fixtures/zabbix/COPYING',
@@ -123,7 +129,8 @@ def script_test_patterns(paths: list[str], *, full: bool,
         return ['test_*.py']
     owners = {
         ('infra/zabbix/', 'infra/zabbix-access/', 'secrets/zabbix-access.enc.yaml',
-         'secrets/zabbix-kubernetes-tls.enc.yaml'): ['test_zabbix*.py'],
+         'secrets/zabbix-kubernetes-tls.enc.yaml',
+         'ops/kubelet-serving-trust/canary/'): ['test_zabbix*.py'],
         ('apps/koito/',): ['test_koito*.py'],
         ('infra/observability/', 'infra/pod-report/'):
             ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_native_publisher.py', 'test_security_admission_observer.py'],
@@ -154,7 +161,7 @@ def classify_changes(paths: list[str], *, full: bool = False,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
         "manifests": full or any(
-            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/security-collector/acceptance/"))
+            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/security-collector/acceptance/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS
             or Path(path).name in KUSTOMIZE_FILENAMES

@@ -1,7 +1,7 @@
 {
   "date": "2026-11-29",
   "timezone": "Australia/Adelaide",
-  "status": "review prepared; production certificate and collection qualification blocked on ChatGPT review and owner approval",
+  "status": "review follow-up prepared and locally validated; no live execution authorized",
   "relatedQualificationPR": "https://github.com/RovxBot/homelab-infra/pull/2357",
   "productionWrites": "none; no Talos apply/patch, CSR approval, approver or canary deployment, RBAC grant, or monitoring import",
   "protectedReview": {
@@ -145,7 +145,7 @@
     "privileges": "Dedicated kubelet-resource-canary SA, automount=false, one-hour Pod-bound projected token, get nodes/metrics resourceNames=[metal8]. No token Secret, nodes/proxy, inventory, or CSR permissions.",
     "trust": "Projected kube-root-ca.crt confirmed equal to protected current signing CA; client verifies CA, validity and IP SAN before opening the credential file. TokenReview uses default API audience, to be confirmed in canary.",
     "probe": "Fixed /metrics/resource plus /pods and /stats/summary negative controls; anonymous request; no redirects/proxies; 2MiB payload cap; timestamps, node sample presence and resource_scrape_error checked. Only counts/status/fingerprint/timing emitted.",
-    "rollback": "Disable only this collector, revoke its ClusterRoleBinding via reviewed Flux revert, remove the new Job/SA/ConfigMap/Role only after evidence capture. For Talos restore the exact pre-change protected metal8 configuration in no-reboot mode; keep other nodes untouched, preserve all kubelet PKI, client credentials, Longhorn data and workloads. Confirm previous kubelet serving behavior and existing monitoring. Deleting a CSR does not revoke an issued cert.",
+    "rollback": "Issuance window: restore only metal8 from the exact pre-staged complete protected config in no-reboot mode immediately on a stop/cutoff; do not wait for Flux cleanup because no collector is active. Confirm config and saved health/monitoring by T+120s; issued material may persist and restoration does not revoke it. A later separately approved collector window uses its prepared Flux revert to revoke only canary collection rights. Preserve PKI, client credentials, workloads and Longhorn data.",
     "stopConditions": [
       "CSR identity/SAN/signature mismatch or unexpected pending backlog",
       "dry-run requires reboot or changes any other field",
@@ -156,7 +156,23 @@
     "productionPositiveTLSAuthenticatedCollection": "not run; gated",
     "productionNegativeAuthorization": "not run; gated",
     "projectedTokenActualRotation": "not run; gated",
-    "servingCertificateActualRenewal": "not run; gated"
+    "servingCertificateActualRenewal": "not run; gated",
+    "attendedProcedure": {
+      "status": "prepared; not run; security-sensitive Wiki diff remains unpublished",
+      "review": "Pre-review procedure and exact commit with ChatGPT before the window; owner and authorized operator attend synchronously and individually verify/authorize the actual CSR. Additional asynchronous review requires rollback first.",
+      "protectedStaging": "Before starting: stage current complete config, exact one-field candidate, complete rollback, authenticated second-terminal access, private dry-run, verified full CA bundle and independent owner node/SAN/client-identity inventory. No protected config was restaged or retained by this preparation update.",
+      "identityBinding": "Exact Node UID and DNS/IP inventory; API requester username/UID/groups/extra, signer, exact usages/expiry, PKCS#10 subject/signature/key/SANs; actual CSR name/object UID/resourceVersion/request DER and key SHA-256. Re-fetch Node and entire CSR spec/status; approve using UID/resourceVersion-bound approval PUT only after actual owner authorization.",
+      "clock": {
+        "start": "monotonic, before Talos apply submission",
+        "individualReviewAndAuthorizationCutoffSeconds": 30,
+        "issuanceInstallationAndRecoveryCutoffSeconds": 60,
+        "reservedRollbackAndRecoverySeconds": 60,
+        "totalInterruptionLimitSeconds": 120
+      },
+      "timingGate": "not run; no-go until applicable controlled qualification proves no-reboot restore plus recovery verification fits the reserved 60 seconds, including command timeouts. Dry-run alone is insufficient. Missing either cutoff means immediate rollback; T+120 recovery failure invokes protected incident/recovery procedure.",
+      "sanInventoryVerification": "not run against fresh protected/live inventory; executable Node/IP/DNS consistency gate and exact actual-CSR SAN comparison required before individual approval",
+      "liveApprovalAndActivation": "not run; prohibited by current task"
+    }
   },
   "resourceReassessment": {
     "status": "planning estimate for direct-source candidate, not final collector acceptance; do not reuse discarded experiment measurements as direct-source measurements",
@@ -222,13 +238,22 @@
   },
   "validation": {
     "offlineMetal8Candidate": "verified with installed talosctl validate --mode metal; not a server-side apply or deployed-version binary execution",
-    "focusedTLSAndManifestTests": "9 tests passed",
-    "render": "kubectl kustomize ops/kubelet-serving-trust/canary passed",
-    "syntax": "Python compile passed",
+    "focusedTLSAndManifestTests": "verified: 9 passed; complete selected Zabbix suite ran 48 tests with 2 opt-in disposable native API tests skipped (46 passed)",
+    "render": "verified: Kustomize v5.5.0 rendered five canary resources",
+    "syntax": "verified: changed Python sources compile and workflow YAML parses",
     "productionDirectCollection": "not run",
     "productionWrites": "none",
-    "hostedCI": "pending after push",
-    "diffCheck": "passed"
+    "hostedCI": "not run locally; pending after push",
+    "diffCheck": "verified",
+    "ciSelectorTests": "verified: 51 passed",
+    "productionGraphUnitTests": "verified: 25 passed",
+    "retainedRootUnitTests": "verified: 30 passed",
+    "schema": "verified: kubeconform v0.6.7, strict Kubernetes 1.34.0 schema; 5 valid, 0 skipped/errors",
+    "workloadCEL": "verified: Kyverno v1.20.0 explicit workloads.yaml: 6 pass, 0 fail/warn/error/skip; missing-owner negative control rejected; empty directory-policy invocation rejected by no-pass guard",
+    "productionIsolation": "verified: retained for CI rendering, outside all 27 production Flux owners; Job remains suspended",
+    "procedureOffline": "verified: Wiki patch applies to existing page base; Bash blocks parse and embedded Python compiles; synthetic Node/CSR identity, backlog and replay checks pass. No live qualification.",
+    "protectedConfigStagingAndSANInventory": "not run; mandatory operator preflight before any future clock start",
+    "boundedRollbackRecovery": "not run; live execution no-go until qualified"
   },
   "sources": [
     "https://docs.siderolabs.com/talos/v1.12/reference/configuration/v1alpha1/config#kubelet",
@@ -250,11 +275,18 @@
   ],
   "sourceSHA256": {
     "ops/kubelet-serving-trust/canary/access.yaml": "f67e48f8b678523a20d503cbd70399d4d082fea79471ac2ff2b43e272814e993",
-    "ops/kubelet-serving-trust/canary/job.yaml": "f1693e86b990e37ef74578de40c7ef0b0704172333aeb841bb366c8fa9fa1bd9",
+    "ops/kubelet-serving-trust/canary/job.yaml": "0f9afcd98cd1d88d55b125aef8e5287efd2167173eafe72fac726cf08a0119b2",
     "ops/kubelet-serving-trust/canary/kustomization.yaml": "d88bb13c008fed96474edb997be3ed467114a670d395ed0c5dd5c01644e2cdd0",
     "ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml": "9193f31052599f16c0b9b65b0d8251031bff7ac5764ca459b9af5e0b248e39e5",
     "ops/kubelet-serving-trust/canary/probe.py": "282056a592f92ea00b4d8be15febfe32de850e3aebe35e989938951dd6b47385",
-    "scripts/tests/test_zabbix_kubelet_resource.py": "3a0ded7bf89f4bc9fd24319fd2576fda8f5e413f184a23b2da5abaf209c37098"
+    "scripts/tests/test_zabbix_kubelet_resource.py": "3a0ded7bf89f4bc9fd24319fd2576fda8f5e413f184a23b2da5abaf209c37098",
+    ".github/workflows/ci.yml": "f5193f9e70536143bde4972730b80acf5e71f01a7b9082778d67fc769d3a8b10",
+    "scripts/ci/detect_changes.py": "a57e481d7bec71834f79239998ce026d88308530bb682777d7e5551dce59fbd5",
+    "scripts/ci/tests/test_detect_changes.py": "17e34b913a755dca8166c50ebb5847cfcec7d01f37a4ab80a74329cb12700fd7",
+    "scripts/ci/kustomize_inputs.py": "5d0e234b6b884d71b4d3bcedcd753818991e6a408d1be202738c20f0105c32d6",
+    "scripts/ci/check_production_graph.py": "10df9a50e4b1daf8446904a9cf47db552d0464373e4395292aebac5a6cbf0f43",
+    "scripts/ci/tests/test_production_graph.py": "7328b98388ffc8a4f8a5cd229b3c110fba16bd4aef0be36249fe629a391fdf53",
+    "infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-wiki.patch": "a4312c0fb01ec49a2114b8cf186e6a008b24e7e2688b0702f1a0e6d81492b2fa"
   },
   "documentation": {
     "status": "unpublished security-sensitive review diff",
@@ -264,5 +296,13 @@
     ],
     "patch": "infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-wiki.patch",
     "gate": "AGENTS.md: For security-sensitive or architectural decisions requiring review, present a Wiki diff for approval first."
+  },
+  "ciCoverage": {
+    "status": "verified locally; hosted CI pending",
+    "selection": "Every current canary input and test_zabbix_kubelet_resource.py explicitly map to test_zabbix*.py. Canary prefix also selects unit and manifest validation for future inputs without relying on Kustomize-root discovery.",
+    "regressions": "Independent exact-path inventory, complete discovered owner test IDs, isolated changes and real Git add/delete selection; production graph rejects missing isolated render, direct ownership and copied/composed canary identities.",
+    "manifestGate": "Required retained render; strict Kubernetes 1.34 schema; explicit workloads.yaml CEL input with no-pass failure; production isolation from 27 Flux owners.",
+    "qualificationFix": "Added required homelab owner label to suspended Job pod template. No policy or exception changes.",
+    "cliLimit": "Kyverno v1.20.0 directory input skipped CEL policies in local execution; canary gate names workloads.yaml explicitly and fails when no policies pass. Full governance VAP evaluation has an unrelated offline request.namespace error on cluster-scoped resources; canary CEL qualification is scoped to the applicable workload policies, not a claim of full admission equivalence."
   }
 }
