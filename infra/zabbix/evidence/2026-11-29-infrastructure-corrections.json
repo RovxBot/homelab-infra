@@ -1,0 +1,255 @@
+{
+  "status": "focused corrections qualified locally; awaiting independent review and exact-head CI",
+  "observedAt": "2026-11-29T10:05:02.506438+00:00",
+  "pullRequest": "https://github.com/RovxBot/homelab-infra/pull/2360",
+  "reviewedHead": "2feac274ed61cc5ae333ab87de507484a95d9f4c",
+  "corrections": {
+    "emptyCollections": "Native parsing accepts absent series as an empty collection. Pinned KSM also omits HELP/TYPE for empty custom-resource collections. Empty SystemBackup archives become zero and open the archive-specific problem while unrelated state samples continue.",
+    "expectedCronJobs": "Four fixed dependent presence items/triggers exist before LLD discovery and stay enabled after discovered items are disabled. Empty selection is absence; native parse failure is not converted to absence.",
+    "telemetry": "Native Prometheus parsing precedes finite nonnegative integer counter validation. Require LIST/WATCH success coverage for Node and CronJob plus aggregate custom-resource success counts >=9. Missing error series are zero only after that qualification. Missing/malformed families or samples fail collection.",
+    "recovery": "Require >=3 recent zero error-rate samples per method, no negative rates, latest rates within 90 seconds, fresh state/self telemetry, nondecreasing raw error counters and unchanged process start over the three-minute recovery window. Rate nodata/negative/increasing errors and restart/reset confidence loss open the source problem. No remediation."
+  },
+  "identity": {
+    "allExistingInfrastructureUuidIdentityPairsRetained": 78,
+    "addedUuidIdentityPairs": 11,
+    "existingItemsRetained": 36,
+    "seedHistoryRetained": true,
+    "eightNodeHostsRetained": true,
+    "additiveReimport": true
+  },
+  "focusedChecks": [
+    {
+      "command": "python3 -m unittest discover -s scripts/tests -p 'test_zabbix_infrastructure.py'",
+      "passed": 11,
+      "skipped": 0
+    },
+    {
+      "command": "python3 -m unittest discover -s scripts/tests -p 'test_zabbix_kubernetes.py'",
+      "passed": 18,
+      "skipped": 1
+    },
+    {
+      "command": "git diff --check",
+      "result": "passed"
+    },
+    {
+      "command": "python3 scripts/tests/fixtures/zabbix/qualify_infrastructure.py --corrections-only --report /tmp/zabbix-infrastructure-corrections.json",
+      "result": "16 focused native cases passed"
+    }
+  ],
+  "inputSha256": {
+    "scripts/zabbix/build_infrastructure_profile.py": "5902b5cd16d0a9a1815e234afbcb682038de9de72665c9338901604c3380cbbc",
+    "scripts/tests/test_zabbix_infrastructure.py": "a7f7b72b05bf8f2757b24420fc0a5b40512a92b5332943fab0d4b4915da96db6",
+    "scripts/tests/fixtures/zabbix/infrastructure_sources.py": "55cd1fe76b42e20222664e255fba56865691bdecb1cab5051e662d39fd64cc25",
+    "scripts/tests/fixtures/zabbix/qualify_infrastructure.py": "98249daf30790ff9ebd961bfadf2bf5a77ea690d8a2834346ff0a6df64893983",
+    "infra/zabbix/infrastructure/collector-values.yaml": "8f776c98c46ab9f3db721369bea2ea4623daa6bb5afd554d2016201fe2f34b2b",
+    "infra/zabbix/kubernetes/collectors.yaml": "407c22d4c204ecbddfe3d9297f5942dcf6eb5188a9a6916618fa9396d2670a7f"
+  },
+  "protectedContracts": "No manifests, permissions, projected credentials, TLS settings, image pins, resource reservations, storage or Longhorn clone/source safety guard changed from the reviewed head.",
+  "productionActions": "None. No rollout/import, storage or backup remediation, certificate canary, merge or Wiki publication.",
+  "limits": [
+    "Disposable pinned native 8.0.0 / KSM 2.18 qualification only; not production or unattended acceptance. Exact production export imported before fixture timing acceleration.",
+    "Focused run selects review corrections and source/target dependencies. Nine unchanged baseline failure cases remain in the default full fixture and are not included in this 16-case result.",
+    "KSM aggregates all custom-resource informers under *unstructured.Unstructured. The success-count floor is aggregate coverage, not proof of per-GVK cache freshness or completeness. A silent cache/controller stall without reported errors remains unqualified.",
+    "Recent sample windows can contain pre-problem samples; recovery is not a universal three post-failure-poll hold. Production timing and the one-hour LLD expiry wall time were not measured; the fixture uses immediate disable for the persistence test.",
+    "Native state and backup timestamps do not prove source snapshot freshness, application consistency or restore capability. Fixture resource measurements are not production capacity acceptance."
+  ],
+  "native": {
+    "status": "verified",
+    "nativeVersion": "8.0.0",
+    "ksmVersion": "2.18.0",
+    "caseSelection": "review corrections",
+    "timing": "Disposable only: 5-second polls; 25/15/12-second problem/recovery/freshness windows. Exact export imported before acceleration. Production timing not measured.",
+    "discoveryTiming": "Production retains one-hour LLD disable and 30-day history retention. Fixture uses immediate disable to qualify persistent fixed presence items after LLD loss.",
+    "identity": {
+      "existingItemsRetained": 36,
+      "seedHistoryRetained": true,
+      "eightNodeHostsRetained": true,
+      "additiveReimport": true
+    },
+    "cases": [
+      {
+        "case": "expected-cronjob-absent-at-first-import",
+        "fixedItemExistedBeforeDiscovery": true,
+        "recovered": true
+      },
+      {
+        "case": "empty-archives",
+        "unrelatedStateContinued": true,
+        "recovered": true
+      },
+      {
+        "case": "empty-optional-flux",
+        "unrelatedStateContinued": true,
+        "recovered": true
+      },
+      {
+        "case": "expected-cronjob-deleted-past-lld-disable",
+        "fixedItemRemainedEnabled": true,
+        "recovered": true
+      },
+      {
+        "case": "backup-target-dependency",
+        "onlyParentOpened": true,
+        "recovered": true
+      },
+      {
+        "case": "cached-state-watch-error-dependency",
+        "cachedHttpContinued": true,
+        "childSuppressed": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-build-only",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-missing-list",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-missing-watch",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-missing-resource",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-malformed-counter",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-malformed-error",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "telemetry-nonfinite-counter",
+        "cachedHttpContinued": true,
+        "ratesStopped": true,
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "missing-dependent-rate-with-fresh-master",
+        "childRecoveryBlocked": true,
+        "recovered": true
+      },
+      {
+        "case": "counter-reset",
+        "resetInvalidatedRecoveryWindow": true,
+        "negativeRateNotStored": true,
+        "recovered": true
+      },
+      {
+        "case": "pinned-exporter-restart",
+        "processIdentityChanged": true,
+        "recovered": true
+      }
+    ],
+    "nativeParserCases": [
+      "infra.state.metrics:empty",
+      "infra.state.metrics:html",
+      "infra.ksm.telemetry:empty",
+      "infra.ksm.telemetry:html"
+    ],
+    "retainedHostItemCount": 604,
+    "enabledInfrastructureNumericItems": 566,
+    "nominalAddedVPS": 9.433333333333334,
+    "remainingProblems": [],
+    "problemEvents": 73,
+    "numericHistoryMeasurement": {
+      "elapsedSeconds": 776.15,
+      "startingRows": 4530,
+      "endingRows": 90667
+    },
+    "syntheticCohort": {
+      "fluxObjects": 59,
+      "volumes": 47,
+      "nodes": 8,
+      "disks": 8,
+      "backupCronJobs": 4
+    },
+    "images": {
+      "server": "zabbix/zabbix-server-pgsql:ubuntu-8.0.0@sha256:1bbfd3fec8fa61ab1dc9bd048b0e46935724d09de315d825300274632d3af5a7",
+      "web": "zabbix/zabbix-web-nginx-pgsql:ubuntu-8.0.0@sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec",
+      "db": "postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7",
+      "ksm": "registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.18.0@sha256:1545919b72e3ae035454fc054131e8d0f14b42ef6fc5b2ad5c751cafa6b2130e",
+      "fixture": "python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"
+    },
+    "resourceSnapshots": {
+      "baseline": {
+        "observedAt": "2026-11-29T09:50:24.457687+00:00",
+        "containers": [
+          {
+            "Name": "ksm",
+            "CPUPerc": "1.78%",
+            "MemUsage": "23MiB / 7.654GiB"
+          },
+          {
+            "Name": "server",
+            "CPUPerc": "1.65%",
+            "MemUsage": "150.9MiB / 7.654GiB"
+          },
+          {
+            "Name": "web",
+            "CPUPerc": "0.01%",
+            "MemUsage": "69.82MiB / 7.654GiB"
+          },
+          {
+            "Name": "db",
+            "CPUPerc": "2.08%",
+            "MemUsage": "160.8MiB / 7.654GiB"
+          }
+        ],
+        "databaseBytes": 89216691
+      },
+      "normal": {
+        "observedAt": "2026-11-29T09:51:10.658561+00:00",
+        "containers": [
+          {
+            "Name": "ksm",
+            "CPUPerc": "3.08%",
+            "MemUsage": "25.6MiB / 7.654GiB"
+          },
+          {
+            "Name": "server",
+            "CPUPerc": "0.53%",
+            "MemUsage": "247.3MiB / 7.654GiB"
+          },
+          {
+            "Name": "web",
+            "CPUPerc": "0.01%",
+            "MemUsage": "77.63MiB / 7.654GiB"
+          },
+          {
+            "Name": "db",
+            "CPUPerc": "0.03%",
+            "MemUsage": "189.3MiB / 7.654GiB"
+          }
+        ],
+        "databaseBytes": 98023091
+      }
+    },
+    "databaseBytes": 111859379
+  },
+  "nextGate": "Independent review and exact-head GitHub Actions; stop without merge, rollout or Wiki publication."
+}

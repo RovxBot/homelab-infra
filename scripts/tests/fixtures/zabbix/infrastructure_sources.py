@@ -7,9 +7,11 @@ URLs, errors, Secret references, annotations and application data.
 import datetime
 import http.server
 import json
+import os
 from pathlib import Path
 import ssl
 import time
+import urllib.request
 from urllib.parse import urlparse, parse_qs
 
 KINDS=[('kustomize.toolkit.fluxcd.io','v1','Kustomization','kustomizations'),
@@ -62,7 +64,9 @@ def objects(group,version,kind,mode):
             status={'state':'Ready'};spec={'volumeBackupPolicy':'always'}
             if mode in ['archive-incomplete','target-and-archive']: status['state']='Error';meta['creationTimestamp']=timestamp(now-90000)
         values.append({'apiVersion':group+'/'+version,'kind':kind,'metadata':meta,'spec':spec,'status':status})
-    if mode=='missing-flux' and group.endswith('fluxcd.io'):
+    if ((mode=='missing-flux' and group.endswith('fluxcd.io')) or
+        (mode=='empty-optional-flux' and kind in ['OCIRepository','HelmRepository']) or
+        (mode=='empty-archives' and kind=='SystemBackup')):
         return []
     return values
 
@@ -74,6 +78,7 @@ def core(kind,mode):
     result=[];now=time.time()
     for ns,name in [('longhorn-system','longhorn-latest-backup-retention'),('longhorn-system','default-weekly-system-backup'),
                     ('gitea','gitea-cold-backup'),('immich','restic-immich-photos')]:
+        if mode=='missing-cronjob' and name=='default-weekly-system-backup':continue
         failed=mode in ['retention-failed','combined'] and name=='longhorn-latest-backup-retention'
         result.append({'apiVersion':'batch/v1','kind':'CronJob','metadata':{'namespace':ns,'name':name,'uid':name},
                        'spec':{'schedule':'0 5 * * 0','suspend':False,'concurrencyPolicy':'Forbid'},
@@ -85,6 +90,28 @@ def core(kind,mode):
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
+        # Disposable fault injection only. Production still polls KSM directly.
+        if self.path=='/telemetry':
+            ctx=ssl.create_default_context(cafile='/fixture/tls.crt')
+            with urllib.request.urlopen('https://'+os.environ['INFRA_FIXTURE_PREFIX']+'-ksm:8081/metrics',context=ctx,timeout=10) as r:
+                lines=r.read().decode().splitlines()
+            scenario=json.loads(Path('/fixture/control.json').read_text()).get('telemetry','healthy')
+            if scenario=='build-only':lines=[s for s in lines if s.startswith('kube_state_metrics_build_info')]
+            if scenario in ['missing-list','missing-watch']:
+                lines=[s for s in lines if not s.startswith('kube_state_metrics_'+scenario.removeprefix('missing-')+'_total')]
+            if scenario=='missing-resource':
+                lines=[s for s in lines if not (s.startswith('kube_state_metrics_watch_total') and 'CronJob' in s)]
+            if scenario=='malformed-counter':
+                lines=[s.rsplit(' ',1)[0]+' broken' if s.startswith('kube_state_metrics_watch_total') else s for s in lines]
+            if scenario=='malformed-error':
+                lines.append('kube_state_metrics_watch_total{resource="*v1.Node",result="error"} broken')
+            if scenario=='nonfinite-counter':
+                lines=[s.rsplit(' ',1)[0]+' NaN' if s.startswith('kube_state_metrics_list_total') else s for s in lines]
+            if scenario=='reset-errors':
+                lines=[s.rsplit(' ',1)[0]+' 0' if s.startswith(('kube_state_metrics_list_total','kube_state_metrics_watch_total')) and 'result="error"' in s else s for s in lines]
+            body=('\n'.join(lines)+'\n').encode()
+            self.send_response(200);self.send_header('Content-Type','text/plain')
+            self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body);return
         if self.headers.get('Authorization') != 'Bearer disposable-fixture-only':
             self.send_error(401);return
         mode=json.loads(Path('/fixture/control.json').read_text())['mode']

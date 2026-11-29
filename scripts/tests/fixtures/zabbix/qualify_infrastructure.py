@@ -92,7 +92,8 @@ def inner():
     new=template('Homelab Infrastructure state by HTTP')
     api('host.update',{'hostid':host,'templates':[{'templateid':old},{'templateid':new}],
                       'macros':[{'macro':k,'value':'https://'+prefix+'-ksm:'+port+'/metrics'} for k,port in
-                                [('{$KUBE.STATE.METRICS.URL}','8080'),('{$INFRA.STATE.URL}','8080'),('{$INFRA.TELEMETRY.URL}','8081')]]})
+                                [('{$KUBE.STATE.METRICS.URL}','8080'),('{$INFRA.STATE.URL}','8080')]]+
+                               [{'macro':'{$INFRA.TELEMETRY.URL}','value':'https://'+prefix+'-fixture:8443/telemetry'}]})
     import_data(candidate)
     current=items()
     assert {k:v['itemid'] for k,v in old_items.items()}=={k:current[k]['itemid'] for k in old_items}
@@ -101,18 +102,28 @@ def inner():
     # Scale only timing windows, not thresholds or policies, in this fixture.
     def accelerate(x):
         if isinstance(x,dict):
-            return {k:('5s' if k=='delay' and v=='1m' else accelerate(v)) for k,v in x.items()}
+            return {k:('5s' if k=='delay' and v=='1m' else 'DISABLE_IMMEDIATELY' if k=='enabled_lifetime_type' and v=='DISABLE_AFTER' else accelerate(v)) for k,v in x.items()}
         if isinstance(x,list):return [accelerate(v) for v in x]
         if isinstance(x,str):return x.replace(',5m',',25s').replace(',3m',',15s').replace(',90s',',12s').replace(',1h',',60s').replace('>=60','>=12')
         return x
     import_data(accelerate(candidate))
     def problems():return api('problem.get',{'hostids':[host],'output':['eventid','name','severity','r_eventid'],'recent':False})
     def names():return [p['name'] for p in problems()]
+    def control(**changes):
+        data=json.loads((work/'control.json').read_text());data.update(changes)
+        pending=work/'control.next';pending.write_text(json.dumps(data));pending.replace(work/'control.json')
     def mode(name):
-        (work/'control.json').write_text(json.dumps({'mode':name}));print('Fixture phase:',name,flush=True)
+        control(mode=name);print('Fixture phase:',name,flush=True)
     def await_value(key,expected):return wait(lambda:items().get(key,{}).get('lastvalue')==expected)
     def await_problem(text):return wait(lambda:any(text in n for n in names()),timeout=100)
     def recovered():wait(lambda:not names(),timeout=100)
+    samples=[]
+    presence='infra.backup.job.present["longhorn-system/default-weekly-system-backup"]'
+    missing_job='default-weekly-system-backup: Expected CronJob missing'
+    await_value(presence,'0');await_problem(missing_job)
+    assert 'infra.backup.job.success["longhorn-system/default-weekly-system-backup"]' not in items()
+    mode('healthy');await_value(presence,'1');recovered()
+    samples.append({'case':'expected-cronjob-absent-at-first-import','fixedItemExistedBeforeDiscovery':True,'recovered':True})
     await_value('infra.volume.healthy["volume-0"]','1')
     wait(lambda:len([k for k in items() if k.startswith('infra.flux.ready[')])==59)
     # Allow one clean recovery window to establish native rate history.
@@ -123,8 +134,7 @@ def inner():
     measured_start=time.monotonic()
     numeric_ids=[i['itemid'] for k,i in items().items() if k.startswith('infra.') and k not in ['infra.state.metrics','infra.ksm.telemetry']]
     start_rows=int(api('history.get',{'history':0,'itemids':numeric_ids,'countOutput':True}))
-    samples=[]
-    for phase,text,key,value in [
+    baseline_cases=[
         ('faulted','volume-0: Faulted','infra.volume.faulted["volume-0"]','1'),
         ('degraded','volume-0: Degraded','infra.volume.degraded["volume-0"]','1'),
         ('generation','generation not reconciled','infra.flux.generation["Kustomization/flux-system/kustomization-0"]','2'),
@@ -134,7 +144,8 @@ def inner():
         ('future-backup','volume-0: Backup absent','infra.volume.last_backup["volume-0"]',None),
         ('missing-field','volume-0: Volume health fields missing','infra.volume.healthy["volume-0"]',None),
         ('disk-full','disk-0: Below physical','infra.storage.disk.available["node-0/disk-0"]','100000000000'),
-    ]:
+    ]
+    for phase,text,key,value in ([] if os.environ.get('INFRA_FIXTURE_CORRECTIONS_ONLY') else baseline_cases):
         mode(phase)
         if value:await_value(key,value)
         await_problem(text)
@@ -146,6 +157,27 @@ def inner():
         if phase=='missing-field':await_value(key,'1')
         recovered()
         samples.append({'case':phase,'problems':[{'name':p['name'],'severity':p['severity'],'eventid':p['eventid']} for p in opened],'recovered':True})
+    # Empty collections have family metadata but no series. Their absence must
+    # not discard unrelated samples or mask the backup-specific problem.
+    for phase in ['empty-archives','empty-optional-flux']:
+        before=int(items()['infra.volume.healthy["volume-0"]']['lastclock'])
+        mode(phase)
+        if phase=='empty-archives':
+            await_value('infra.backup.archive.ready','0');await_problem('archive missing or incomplete')
+            assert len(names())==1,names()
+        else:
+            time.sleep(20);assert not names(),names()
+        assert int(items()['infra.volume.healthy["volume-0"]']['lastclock'])>before
+        mode('healthy');recovered()
+        samples.append({'case':phase,'unrelatedStateContinued':True,'recovered':True})
+    mode('missing-cronjob');await_value(presence,'0');await_problem(missing_job)
+    # Fixture-only immediate LLD disable: the fixed presence item remains enabled
+    # and the event remains open after the discovered job has been disabled.
+    lost='infra.backup.job.success["longhorn-system/default-weekly-system-backup"]'
+    wait(lambda:items()[lost]['status']=='1',timeout=120)
+    assert items()[presence]['status']=='0' and any(missing_job in n for n in names())
+    mode('healthy');await_value(presence,'1');recovered()
+    samples.append({'case':'expected-cronjob-deleted-past-lld-disable','fixedItemRemainedEnabled':True,'recovered':True})
     # Backup target is the native parent for archive completion.
     mode('target-down');await_problem('Backup target unavailable')
     mode('target-and-archive');time.sleep(20)
@@ -161,6 +193,59 @@ def inner():
     assert not any('volume-0: Faulted' in n for n in names()),names()
     mode('healthy');recovered()
     samples.append({'case':'cached-state-watch-error-dependency','cachedHttpContinued':True,'childSuppressed':True,'recovered':True})
+    # Malformed/missing telemetry must never become a clean zero. Existing child
+    # events stay open while their own state heals and cached HTTP keeps moving.
+    for scenario in ['build-only','missing-list','missing-watch','missing-resource','malformed-counter','malformed-error','nonfinite-counter']:
+        mode('faulted');await_problem('volume-0: Faulted')
+        old_rates={k:int(items()[k]['lastclock']) for k in ['infra.ksm.list.errors','infra.ksm.watch.errors']}
+        before=int(items()['infra.state.metrics']['lastclock'])
+        control(telemetry=scenario);print('Telemetry phase:',scenario,flush=True)
+        wait(lambda:items()['infra.ksm.telemetry']['state']=='1')
+        time.sleep(14)
+        # Capture clocks after the last in-flight valid poll, then prove they stop.
+        stopped={k:int(items()[k]['lastclock']) for k in old_rates}
+        mode('healthy');await_value('infra.volume.faulted["volume-0"]','0')
+        time.sleep(20)
+        assert any('volume-0: Faulted' in n for n in names()),names()
+        assert stopped=={k:int(items()[k]['lastclock']) for k in stopped}
+        assert int(items()['infra.state.metrics']['lastclock'])>before
+        await_problem('State telemetry unavailable')
+        control(telemetry='healthy')
+        wait(lambda:all(int(items()[k]['lastclock'])>stopped[k] for k in stopped))
+        recovered()
+        samples.append({'case':'telemetry-'+scenario,'cachedHttpContinued':True,'ratesStopped':True,'childRecoveryBlocked':True,'recovered':True})
+    # A fresh master cannot substitute for fresh valid dependent rate samples.
+    mode('faulted');await_problem('volume-0: Faulted')
+    rate=api('item.get',{'templateids':[new],'filter':{'key_':'infra.ksm.watch.errors'}})[0]
+    api('item.update',{'itemid':rate['itemid'],'preprocessing':[{'type':12,'params':'$.missing','error_handler':0,'error_handler_params':''},
+                                                            {'type':10,'params':'','error_handler':0,'error_handler_params':''}]})
+    wait(lambda:items()['infra.ksm.watch.errors']['state']=='1');time.sleep(14)
+    before=int(items()['infra.ksm.telemetry']['lastclock'])
+    mode('healthy');await_value('infra.volume.faulted["volume-0"]','0');time.sleep(20)
+    assert int(items()['infra.ksm.telemetry']['lastclock'])>before
+    assert any('volume-0: Faulted' in n for n in names()),names()
+    await_problem('State telemetry unavailable')
+    import_data(accelerate(candidate));recovered()
+    samples.append({'case':'missing-dependent-rate-with-fresh-master','childRecoveryBlocked':True,'recovered':True})
+    # Seed real errors, then reset counters without a process identity change.
+    mode('source-error');await_problem('State telemetry unavailable')
+    wait(lambda:float(items()['infra.ksm.watch.counter']['lastvalue'])>0)
+    mode('healthy');recovered() # Let earlier positive error-rate samples expire.
+    control(telemetry='reset-errors')
+    await_value('infra.ksm.watch.counter','0')
+    await_problem('State telemetry unavailable')
+    recovered()
+    rate_item=items()['infra.ksm.watch.errors']
+    assert float(rate_item['lastvalue'])==0
+    assert all(float(h['value'])>=0 for h in api('history.get',{'history':0,'itemids':[rate_item['itemid']]}))
+    samples.append({'case':'counter-reset','resetInvalidatedRecoveryWindow':True,'negativeRateNotStored':True,'recovered':True})
+    control(telemetry='healthy');recovered()
+    # Restart the actual pinned exporter; keep the native template and history.
+    old_start=items()['infra.ksm.started']['lastvalue']
+    (work/'restart-request').touch();wait(lambda:(work/'restart-done').exists())
+    wait(lambda:items()['infra.ksm.started']['lastvalue']!=old_start)
+    await_problem('State telemetry unavailable');recovered()
+    samples.append({'case':'pinned-exporter-restart','processIdentityChanged':True,'recovered':True})
     # Native server item.test validates actual Prometheus parser and failures.
     ctx=ssl.create_default_context(cafile='/fixture/tls.crt')
     def body(port):
@@ -180,7 +265,7 @@ def inner():
             header=receive(13);return json.loads(receive(struct.unpack('<Q',header[5:])[0]))
     parser_cases=[]
     # Exact exported regular item preprocessing, no Python replacement parser.
-    types={'MATCHES_REGEX':14,'PROMETHEUS_PATTERN':22,'PROMETHEUS_TO_JSON':23,'CHANGE_PER_SECOND':10}
+    types={'MATCHES_REGEX':14,'PROMETHEUS_PATTERN':22,'PROMETHEUS_TO_JSON':23,'CHANGE_PER_SECOND':10,'JAVASCRIPT':21,'JSONPATH':12}
     masters=[i for i in candidate['zabbix_export']['templates'][0]['items'] if i['type']=='HTTP_AGENT']
     for source in masters:
         steps=[{'type':types[s['type']],'params':'\n'.join(s.get('parameters',[])),'error_handler':0,'error_handler_params':''} for s in source['preprocessing']]
@@ -192,7 +277,9 @@ def inner():
     count=len(items())
     events=api('event.get',{'hostids':[host],'output':['eventid','name','value','clock'],'filter':{'value':1},'selectRelatedObject':['priority']})
     result={'status':'verified','nativeVersion':'8.0.0','ksmVersion':'2.18.0',
+            'caseSelection':'review corrections' if os.environ.get('INFRA_FIXTURE_CORRECTIONS_ONLY') else 'all',
             'timing':'Disposable only: 5-second polls; 25/15/12-second problem/recovery/freshness windows. Exact export imported before acceleration. Production timing not measured.',
+            'discoveryTiming':'Production retains one-hour LLD disable and 30-day history retention. Fixture uses immediate disable to qualify persistent fixed presence items after LLD loss.',
             'identity':{'existingItemsRetained':len(old_items),'seedHistoryRetained':True,'eightNodeHostsRetained':True,'additiveReimport':True},
             'cases':samples,'nativeParserCases':parser_cases,'retainedHostItemCount':count,
             'enabledInfrastructureNumericItems':sum(i['key_'].startswith('infra.') and i['status']=='0' and i['key_'] not in ['infra.state.metrics','infra.ksm.telemetry'] for i in items().values()),
@@ -205,7 +292,7 @@ def inner():
     print('Native infrastructure cases passed.',flush=True)
 
 
-def host(report):
+def host(report,corrections_only=False):
     import yaml
     sys.path.insert(0,str(ROOT/'scripts/zabbix'))
     import build_infrastructure_profile as profile
@@ -221,7 +308,7 @@ def host(report):
         (work/'config.yaml').write_text(yaml.safe_dump(values['customResourceState']['config'],sort_keys=False))
         (work/'template.json').write_text(json.dumps(profile.build()))
         (work/'baseline.json').write_text(json.dumps(inventory.build(gzip.decompress((ROOT/'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz').read_bytes()))[0]))
-        (work/'control.json').write_text('{"mode":"healthy"}')
+        (work/'control.json').write_text('{"mode":"missing-cronjob"}')
         (work/'web.yaml').write_text('tls_server_config:\n  cert_file: /fixture/tls.crt\n  key_file: /fixture/tls.key\n')
         (work/'kubeconfig').write_text(yaml.safe_dump({'apiVersion':'v1','kind':'Config','clusters':[{'name':'fixture','cluster':{'server':'https://'+prefix+'-fixture:8443','certificate-authority':'/fixture/tls.crt'}}],
            'contexts':[{'name':'fixture','context':{'cluster':'fixture','user':'fixture'}}],'current-context':'fixture','users':[{'name':'fixture','user':{'token':'disposable-fixture-only'}}]}))
@@ -241,13 +328,16 @@ def host(report):
             run('server',[*common,'-e','ZBX_ENABLEGLOBALSCRIPTS=0','-e','ZBX_CACHEUPDATEFREQUENCY=5','-v',str(work/'tls.crt')+':/var/lib/zabbix/ssl/ssl_ca/fixture.crt:ro',PINS['server']])
             run('web',[*common,'-e','ZBX_SERVER_HOST='+prefix+'-server',PINS['web']])
             mounts=['-v',directory+':/fixture','-v',str(ROOT)+':/repo:ro']
-            run('fixture',[*mounts,PINS['fixture'],'python','/repo/scripts/tests/fixtures/zabbix/infrastructure_sources.py'])
+            run('fixture',[*mounts,'-e','INFRA_FIXTURE_PREFIX='+prefix,PINS['fixture'],'python','/repo/scripts/tests/fixtures/zabbix/infrastructure_sources.py'])
             time.sleep(2)
             run('ksm',['-v',directory+':/fixture:ro',PINS['ksm'],'--kubeconfig=/fixture/kubeconfig','--resources=cronjobs,nodes',
                        '--custom-resource-state-config-file=/fixture/config.yaml','--tls-config=/fixture/web.yaml'])
-            process=subprocess.Popen(['docker','exec','-e','INFRA_FIXTURE_PREFIX='+prefix,prefix+'-fixture','python','/repo/scripts/tests/fixtures/zabbix/qualify_infrastructure.py','--inside'])
+            process=subprocess.Popen(['docker','exec','-e','INFRA_FIXTURE_PREFIX='+prefix,'-e','INFRA_FIXTURE_CORRECTIONS_ONLY='+('1' if corrections_only else ''),prefix+'-fixture','python','/repo/scripts/tests/fixtures/zabbix/qualify_infrastructure.py','--inside'])
             snapshots={}
             while process.poll() is None:
+                if (work/'restart-request').exists() and not (work/'restart-done').exists():
+                    command(['docker','restart',prefix+'-ksm'])
+                    (work/'restart-done').touch()
                 for stage in ('baseline','normal'):
                     if (work/(stage+'-marker')).exists() and stage not in snapshots:
                         stats=command(['docker','stats','--no-stream','--format','{{json .}}',*[prefix+'-'+n for n in ['ksm','server','web','db']]])
@@ -269,7 +359,8 @@ def host(report):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--report',type=Path);parser.add_argument('--inside',action='store_true')
+    parser.add_argument('--corrections-only',action='store_true',help='Skip the nine unchanged baseline failure cases; retain import/identity, review corrections and source/target dependencies.')
     args=parser.parse_args()
     if args.inside:inner()
-    elif args.report:host(args.report)
+    elif args.report:host(args.report,args.corrections_only)
     else:parser.error('--report is required')

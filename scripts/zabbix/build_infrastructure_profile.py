@@ -14,6 +14,42 @@ NAME = 'Homelab Infrastructure state by HTTP'
 MASTER = 'infra.state.metrics'
 FLUX_KINDS = ['Kustomization','HelmRelease','GitRepository','OCIRepository','HelmRepository']
 SOURCE_PROBLEM = 'Infrastructure: State telemetry unavailable or incomplete'
+BACKUP_JOBS = [('longhorn-system','longhorn-latest-backup-retention'),
+               ('longhorn-system','default-weekly-system-backup'),
+               ('gitea','gitea-cold-backup'),('immich','restic-immich-photos')]
+
+# KSM 2.18 groups all nine CR informers under *unstructured.Unstructured.
+# Successful LIST/WATCH counters exist even for empty collections; error series
+# are lazy and may legitimately be absent. Parse with Zabbix before qualifying.
+QUALIFY_TELEMETRY = r'''
+var rows = JSON.parse(value), totals = {}, seen = {}, started;
+for (var i = 0; i < rows.length; i++) {
+    var row = rows[i], n = Number(row.value);
+    if (row.name === 'process_start_time_seconds') {
+        if (!isFinite(n) || n <= 0 || started !== undefined) throw 'Invalid process start';
+        started = n;
+    }
+    var method = row.name === 'kube_state_metrics_list_total' ? 'list' :
+                 row.name === 'kube_state_metrics_watch_total' ? 'watch' : '';
+    if (!method) continue;
+    var labels = row.labels || {}, resource = labels.resource, result = labels.result;
+    if (!resource || (result !== 'success' && result !== 'error') ||
+        !isFinite(n) || n < 0 || Math.floor(n) !== n) throw 'Invalid informer counter';
+    var key = method + '/' + resource + '/' + result;
+    if (seen[key] !== undefined) throw 'Duplicate informer counter';
+    seen[key] = n;
+    totals[method] = (totals[method] || 0) + (result === 'error' ? n : 0);
+}
+var required = {'*v1.Node': 1, '*v1.CronJob': 1, '*unstructured.Unstructured': 9};
+for (var method in {list: 1, watch: 1}) {
+    for (var resource in required) {
+        var n = seen[method + '/' + resource + '/success'];
+        if (n === undefined || n < required[resource]) throw 'Missing successful informer coverage';
+    }
+}
+if (started === undefined) throw 'Missing process start';
+return JSON.stringify({list: totals.list, watch: totals.watch, started: started});
+'''.strip()
 
 
 def uid(name):
@@ -27,7 +63,13 @@ def path(key):
 def fresh(key):
     return (f'count({path(key)},3m)>=3 and nodata({path(key)},90s)=0 and nodata({path(MASTER)},90s)=0 '
             f'and nodata({path("infra.ksm.telemetry")},90s)=0 '
-            f'and max({path("infra.ksm.list.errors")},3m)=0 and max({path("infra.ksm.watch.errors")},3m)=0')
+            f'and nodata({path("infra.ksm.started")},90s)=0 and changecount({path("infra.ksm.started")},3m)=0 and '
+            + ' and '.join(f'count({path("infra.ksm."+method+".errors")},3m)>=3 '
+                           f'and nodata({path("infra.ksm."+method+".errors")},90s)=0 '
+                           f'and min({path("infra.ksm."+method+".errors")},3m)>=0 '
+                           f'and max({path("infra.ksm."+method+".errors")},3m)=0 '
+                           f'and monoinc({path("infra.ksm."+method+".counter")},3m)=1'
+                           for method in ('list','watch')))
 
 
 def dependency(name, expression):
@@ -36,7 +78,12 @@ def dependency(name, expression):
 
 SOURCE_EXPR = (f'nodata({path(MASTER)},5m)=1 or nodata({path("infra.ksm.telemetry")},5m)=1 or '
                f'nodata({path("infra.backup.target")},5m)=1 or '
-               f'max({path("infra.ksm.list.errors")},5m)>0 or max({path("infra.ksm.watch.errors")},5m)>0')
+               f'nodata({path("infra.ksm.started")},5m)=1 or changecount({path("infra.ksm.started")},3m)>0 or '
+               + ' or '.join(f'nodata({path("infra.ksm."+method+".errors")},5m)=1 '
+                             f'or min({path("infra.ksm."+method+".errors")},5m)<0 '
+                             f'or max({path("infra.ksm."+method+".errors")},5m)>0 '
+                             f'or monoinc({path("infra.ksm."+method+".counter")},3m)=0'
+                             for method in ('list','watch')))
 SOURCE_DEP = dependency(SOURCE_PROBLEM, SOURCE_EXPR)
 
 
@@ -44,7 +91,7 @@ def trigger(name, bad, good, key, priority='AVERAGE', dependencies=None, descrip
     return {'uuid': uid(name), 'name': name, 'expression': bad,
             'recovery_mode': 'RECOVERY_EXPRESSION',
             'recovery_expression': good + ' and ' + fresh(key), 'priority': priority,
-            'description': description + ' Recovery requires three recent polls and fresh source telemetry. No remediation is executed.',
+            'description': description + ' Recovery requires recent samples, fresh valid zero error rates and a restart/reset-free telemetry window. Recent samples can predate the problem. No remediation is executed.',
             'dependencies': [dict(SOURCE_DEP), *(dependencies or [])],
             'tags': [{'tag': 'scope', 'value': 'availability'}]}
 
@@ -65,6 +112,17 @@ def item(key, pattern, *, default=None, units=None):
 def aggregate(key, pattern, function, default=None):
     d = item(key, pattern, default=default)
     d['preprocessing'][0]['parameters'] = [pattern, 'function', function]
+    if default is not None:
+        # A genuinely empty collection is zero, not an arbitrary parser failure.
+        # KSM omits HELP/TYPE as well as samples for an empty CR collection.
+        # Source confidence comes from qualified LIST/WATCH telemetry; missing
+        # archive series must reach the backup problem without freezing Flux.
+        d['preprocessing'] = [
+            {'type':'PROMETHEUS_TO_JSON','parameters':[pattern]},
+            {'type':'JAVASCRIPT','parameters':[
+                'var rows=JSON.parse(value), result='+str(default)+'; '
+                'for(var i=0;i<rows.length;i++){var n=Number(rows[i].value); '
+                'if(!isFinite(n)||n<0)throw "Invalid collection value"; result=Math.max(result,n);} return result;']}]
     return d
 
 
@@ -84,28 +142,33 @@ def build():
               'delay': '1m', 'history': '1h', 'trends': '0',
               'url': '{$INFRA.STATE.URL}', 'status_codes': '200',
               'verify_peer': 'YES', 'verify_host': 'YES', 'follow_redirects': 'NO', 'timeout': '10s',
-              'preprocessing': [{'type':'MATCHES_REGEX','parameters':[r'(?m)^'+m+r'\{[^\r\n]+\} 1(?:\.0+)?$']}
-                                for m in ['kube_node_info',*[f'homelab_flux_{kind.lower()}_info' for kind in FLUX_KINDS],'homelab_longhorn_volume_info',
-                                          'homelab_longhorn_node_info','homelab_longhorn_target_info','homelab_longhorn_archive_info']],
-              'description': 'Every poll is retained. Missing metric families/non-200/TLS/parse errors stop updates. '
+              'preprocessing': [{'type':'MATCHES_REGEX','parameters':[r'(?m)^kube_node_info\{[^\r\n]+\} 1(?:\.0+)?$']}],
+              'description': 'Every poll is retained. Non-200/TLS/missing node inventory stop updates. Empty resource collections are valid; family/field coverage is checked by dependent items. '
                              'Fresh HTTP samples do not prove a current informer cache; validate list/watch health separately.',
               'triggers': [{'uuid':uid(SOURCE_PROBLEM),'name':SOURCE_PROBLEM,'expression':SOURCE_EXPR,
-                            'recovery_mode':'RECOVERY_EXPRESSION','recovery_expression':fresh(MASTER) +
-                                ' and ' + fresh('infra.ksm.list.errors') + ' and ' + fresh('infra.ksm.watch.errors') +
-                                f' and max({path("infra.ksm.list.errors")},3m)=0 and max({path("infra.ksm.watch.errors")},3m)=0',
+                            'recovery_mode':'RECOVERY_EXPRESSION','recovery_expression':fresh(MASTER),
                             'priority':'WARNING','tags':[{'tag':'scope','value':'availability'}]}]}
     items=[master]
     telemetry = dict(master, uuid=uid('infra.ksm.telemetry'), key='infra.ksm.telemetry',
                      name='KSM: informer telemetry', url='{$INFRA.TELEMETRY.URL}',
-                     preprocessing=[{'type':'MATCHES_REGEX','parameters':[r'(?m)^kube_state_metrics_build_info\{[^\r\n]+\} 1$']}])
+                     preprocessing=[{'type':'MATCHES_REGEX','parameters':[r'(?m)^kube_state_metrics_build_info\{[^\r\n]+\} 1$']},
+                                    {'type':'PROMETHEUS_TO_JSON','parameters':['']},
+                                    {'type':'JAVASCRIPT','parameters':[QUALIFY_TELEMETRY]}],
+                     description='Native parsed counters qualified for Node, CronJob and nine aggregated CR informers. Missing/malformed counters fail collection; absent error series are zero only with successful coverage. Process start/reset gates confidence, not silent-cache freshness.')
     telemetry.pop('triggers')
     items.append(telemetry)
     for method in ('list','watch'):
-        counter=aggregate('infra.ksm.'+method+'.errors', 'kube_state_metrics_'+method+'_total{result="error"}', 'sum', default=0)
-        counter['master_item']['key']='infra.ksm.telemetry'
-        counter['preprocessing'].append({'type':'CHANGE_PER_SECOND'})
-        counter['description']='Native counter rate, no error series means zero. Informer errors invalidate current-state confidence even when cached metrics still respond.'
-        items.append(counter)
+        for suffix,rate in [('counter',False),('errors',True)]:
+            counter=item('infra.ksm.'+method+'.'+suffix,'')
+            counter['master_item']['key']='infra.ksm.telemetry'
+            counter['preprocessing']=[{'type':'JSONPATH','parameters':['$.'+method]}]
+            if rate:counter['preprocessing'].append({'type':'CHANGE_PER_SECOND'})
+            counter['description']='Qualified error counter'+(' rate; negative reset deltas are discarded by native preprocessing.' if rate else '; decreases invalidate the recovery window.')
+            items.append(counter)
+    started=item('infra.ksm.started','')
+    started['master_item']['key']='infra.ksm.telemetry'
+    started['preprocessing']=[{'type':'JSONPATH','parameters':['$.started']}]
+    items.append(started)
     rules=[]
     # Flux: stable kind/namespace/name identity, no revisions or URLs in labels.
     for kind in FLUX_KINDS:
@@ -172,6 +235,16 @@ def build():
         f'and last({path(keys["success"])})>=last({path(keys["scheduled"])}) and max({path(keys["suspended"])},3m)=0',
         keys['success'],'WARNING',description='One day grace for an unfinished attempt; age limit also catches missed scheduling. Retention success is cleanup evidence, not backup/restore evidence. Do not rerun destructive cleanup automatically.')
     rules.append(discovery('infra.backup.job.discovery',metric,proto,[job],{'NAMESPACE':'namespace','NAME':'cronjob'}))
+    # Fixed items exist at first import and outlive LLD loss/disable/expiry.
+    for namespace,name in BACKUP_JOBS:
+        key='infra.backup.job.present["'+namespace+'/'+name+'"]'
+        present=item(key,'')
+        present['preprocessing']=[
+            {'type':'PROMETHEUS_TO_JSON','parameters':['kube_cronjob_info{namespace="'+namespace+'",cronjob="'+name+'"}']},
+            {'type':'JAVASCRIPT','parameters':['var rows=JSON.parse(value); if(rows.length>1 || (rows.length===1 && Number(rows[0].value)!==1)) throw "Invalid CronJob presence"; return rows.length;']}]
+        present['triggers']=[trigger('Backup job '+namespace+'/'+name+': Expected CronJob missing',
+            f'last({path(key)})=0 or nodata({path(key)},5m)=1',f'min({path(key)},3m)=1',key,'WARNING')]
+        items.append(present)
     # Aggregate backup target/archive state: historical errors must not keep a
     # new successful archive in problem. max(created) selects newest attempt.
     target=item('infra.backup.target','homelab_longhorn_target_available{name="default"}')
@@ -183,7 +256,7 @@ def build():
         items.append(aggregate(key,pattern,'max',default=0))
     archive=items[-1];k=archive['key'];latest=path('infra.backup.archive.latest')
     archive['triggers']=[trigger('Longhorn: Weekly data and configuration archive missing or incomplete',
-        f'last({path(k)})=0 or now()-last({path(k)})>{{$INFRA.BACKUP.MAX.AGE}} or '
+        f'nodata({path(k)},5m)=1 or last({path(k)})=0 or now()-last({path(k)})>{{$INFRA.BACKUP.MAX.AGE}} or '
         f'(last({latest})>last({path(k)}) and now()-last({latest})>86400) or last({path(k)})>now()+300',
         f'min({path(k)},3m)>0 and now()-min({path(k)},3m)<{{$INFRA.BACKUP.MAX.AGE}} and '
         f'last({path(k)})=last({latest}) and max({path(k)},3m)<=now()+300',k,'AVERAGE',

@@ -79,6 +79,41 @@ class InfrastructureContract(unittest.TestCase):
         self.assertIn('policy="always"',str(self.data))
         self.assertIn('1468800',str(self.data)) # 17 days covers longest monthly gap + grace.
 
+    def test_expected_cronjob_presence_is_independent_of_discovery(self):
+        items={i['key']:i for i in self.template['items']}
+        triggers=self.data['zabbix_export']['triggers']
+        for namespace,name in profile.BACKUP_JOBS:
+            key='infra.backup.job.present["'+namespace+'/'+name+'"]'
+            self.assertEqual(items[key]['master_item']['key'],profile.MASTER)
+            self.assertNotIn('error_handler',str(items[key]['preprocessing']))
+            expected=next(t for t in triggers if t['name']=='Backup job '+namespace+'/'+name+': Expected CronJob missing')
+            self.assertIn('last('+profile.path(key)+')=0',expected['expression'])
+            self.assertIn('nodata('+profile.path(key),expected['expression'])
+
+    def test_empty_collections_do_not_invalidate_shared_state(self):
+        items={i['key']:i for i in self.template['items']}
+        self.assertNotIn('homelab_',str(items[profile.MASTER]['preprocessing']))
+        for key in ['infra.backup.archive.latest','infra.backup.archive.ready']:
+            steps=items[key]['preprocessing']
+            self.assertEqual(steps[0]['type'],'PROMETHEUS_TO_JSON')
+            self.assertEqual(steps[1]['type'],'JAVASCRIPT')
+            self.assertNotIn('error_handler',str(steps))
+
+    def test_rates_have_no_failure_to_zero_fallback(self):
+        items={i['key']:i for i in self.template['items']}
+        telemetry=items['infra.ksm.telemetry']['preprocessing']
+        self.assertEqual([s['type'] for s in telemetry],['MATCHES_REGEX','PROMETHEUS_TO_JSON','JAVASCRIPT'])
+        for method in ['list','watch']:
+            key='infra.ksm.'+method+'.errors'
+            self.assertEqual(items[key]['preprocessing'][-1]['type'],'CHANGE_PER_SECOND')
+            self.assertNotIn('error_handler',str(items[key]['preprocessing']))
+            self.assertIn('nodata('+profile.path(key)+',5m)=1',profile.SOURCE_EXPR)
+            recovery=profile.fresh('infra.backup.archive.ready')
+            self.assertIn('nodata('+profile.path(key)+',90s)=0',recovery)
+            self.assertIn('count('+profile.path(key)+',3m)>=3',recovery)
+            self.assertIn('monoinc('+profile.path('infra.ksm.'+method+'.counter'),recovery)
+        self.assertIn('changecount('+profile.path('infra.ksm.started'),recovery)
+
     def test_every_recovery_requires_recent_samples(self):
         triggers=copy.deepcopy(self.data['zabbix_export']['triggers'])
         for rule in self.template['discovery_rules']:triggers+=rule['trigger_prototypes']
