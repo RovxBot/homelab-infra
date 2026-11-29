@@ -15,6 +15,13 @@ resources:
   - kubernetes
   - ../../secrets/zabbix.enc.yaml
 configMapGenerator:
+  - name: zabbix-infrastructure-state
+    files:
+      - values.yaml=infrastructure/collector-values.yaml
+    options:
+      disableNameSuffixHash: true
+      labels:
+        reconcile.fluxcd.io/watch: Enabled
   - name: zabbix-api-checks
     files:
       - kubernetes/api-health.sh

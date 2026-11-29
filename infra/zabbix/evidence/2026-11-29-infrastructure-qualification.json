@@ -1,0 +1,506 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "issue": 2343,
+  "status": "verified source/static/disposable-native qualification; proposed implementation, production activation not run",
+  "baseCommit": "3b40001df329040e8c936e3c906dd71a27d1abc7",
+  "decision": {
+    "kubeletCertificates": "Temporarily deferred under accepted #2359 evidence pending representative Talos qualification and protected recovery access. No repeated environment investigation or certificate changes.",
+    "integration": "Existing pinned KSM custom-resource state plus native Zabbix HTTPS/Prometheus/LLD/items/triggers/dependencies/recovery. No additional collector process, host agent, incident bridge or permanent infrastructure.",
+    "vendorTemplateSearch": "Bounded official Zabbix integrations catalogue search did not locate a matching maintained Longhorn/Flux template. Existing supported KSM custom-resource mode was used rather than an unqualified community collector.",
+    "compatibility": "Unique metric families per GVK are required. Native testing rejected shared Flux family names because KSM emitted duplicate HELP blocks; the corrected exposition also passes the existing Kubernetes node-count parser.",
+    "permissions": "KSM adds only LIST/WATCH for nine explicit CR resource types plus supported CRD discovery. Zabbix API-reader RBAC/projection and authentication/Entra/Cloudflare/Cilium/Kyverno remain unchanged."
+  },
+  "sourceSHA256": {
+    "scripts/zabbix/build_infrastructure_profile.py": "3e7f772c7a19edcdb4697e41ee69449ddb740fdaac53bffbda3540b0c9871c59",
+    "scripts/tests/fixtures/zabbix/qualify_infrastructure.py": "e36c5b0f647a52612ee928b85667c97370f56b6e3930e52632a3484fe6db2019",
+    "scripts/tests/fixtures/zabbix/infrastructure_sources.py": "7288193c9b366e6508d43ec750631dc08e61a7dabe4716ff8a9338d6904e100c",
+    "scripts/tests/test_zabbix_infrastructure.py": "76b56419b394fd335f7403ede88db92c2031cac83c7c0d3d2bf613b69feb3ef0",
+    "infra/zabbix/infrastructure/collector-values.yaml": "8f776c98c46ab9f3db721369bea2ea4623daa6bb5afd554d2016201fe2f34b2b"
+  },
+  "renderedArtifacts": {
+    "helmChartArchiveSHA256": "40a1bb2a2823dc6ce2d6027b0728591f28f77c8ec8f6f0702b96113d97db5c63",
+    "nativeExportSHA256": "f0c793f2d42c5fbe09fb5a8157e7885f1f7f4b06197206487ff134d427c6eeab"
+  },
+  "productionReadOnly": {
+    "status": "verified read-only bounded snapshot; not production activation or recovery acceptance",
+    "observedAt": "2026-11-29T09:12:18.613530+00:00",
+    "flux": {
+      "kustomizations.kustomize.toolkit.fluxcd.io": {
+        "count": 27,
+        "ready": 27,
+        "observedGenerationCurrent": 27,
+        "suspended": 0
+      },
+      "helmreleases.helm.toolkit.fluxcd.io": {
+        "count": 8,
+        "ready": 8,
+        "observedGenerationCurrent": 8,
+        "suspended": 0
+      },
+      "gitrepositories.source.toolkit.fluxcd.io": {
+        "count": 1,
+        "ready": 1,
+        "observedGenerationCurrent": 1,
+        "suspended": 0
+      },
+      "ocirepositories.source.toolkit.fluxcd.io": {
+        "count": 2,
+        "ready": 2,
+        "observedGenerationCurrent": 2,
+        "suspended": 0
+      },
+      "helmrepositories.source.toolkit.fluxcd.io": {
+        "count": 6,
+        "ready": 6,
+        "observedGenerationCurrent": 6,
+        "suspended": 0
+      }
+    },
+    "longhorn": {
+      "helmReleaseVersion": "1.13.0",
+      "volumes": 47,
+      "attachedHealthy": 38,
+      "detached": 9,
+      "oldestLastBackupAt": "2026-11-29T04:15:12Z",
+      "newestLastBackupAt": "2026-11-29T04:18:33Z",
+      "targetAvailable": true,
+      "systemArchives": [
+        {
+          "state": "Ready",
+          "version": "v1.13.0",
+          "volumeBackupPolicy": "always",
+          "createdAt": "2026-11-29T04:15:01Z"
+        }
+      ],
+      "count": 8,
+      "disks": 12,
+      "minimumPhysicalFreeFraction": 0.17857589892937908,
+      "capacityPolicy": {
+        "minimumAvailablePercent": 25,
+        "overProvisioningPercent": 100,
+        "observedBelowFloor": [
+          {
+            "node": "metal7",
+            "disk": "default-disk-081400000000",
+            "freeFraction": 0.17857589892937908,
+            "allowScheduling": true,
+            "scheduledBytes": 10737418240
+          }
+        ],
+        "status": "actionable Warning candidate; no scheduling, capacity or storage changes made"
+      }
+    },
+    "retention": {
+      "status": "failed; safety guard preserved",
+      "cronJob": "longhorn-latest-backup-retention",
+      "lastSuccessfulTime": "2026-10-11T06:48:06Z",
+      "lastScheduledTime": "2026-11-29T05:00:00Z",
+      "latestJob": "longhorn-latest-backup-retention-29932140",
+      "failure": "Unsupported engine, clone, restore or migration on maintenance-20261012-ha-recovery",
+      "qualifiedCause": {
+        "volume": "maintenance-20261012-ha-recovery",
+        "state": "detached",
+        "robustness": "unknown",
+        "dataEngine": "v1",
+        "cloneMode": "full-copy",
+        "hasSnapshotDataSource": true,
+        "restoreRequired": false,
+        "migrationNodeIDEmpty": true
+      },
+      "safety": "global_state calls the existing health guard before the retention deletion loops. This run stopped before those loops. No deletion or guard changes were performed by this task.",
+      "nextAction": "Owner reviews retained recovery-clone purpose and lifecycle under existing Longhorn maintenance gates; no automatic remediation or metadata clearing."
+    },
+    "resourceSnapshot": [
+      {
+        "podComponent": "frontend",
+        "containers": [
+          {
+            "name": "cloudflared",
+            "usage": {
+              "cpu": "4124982n",
+              "memory": "19076Ki"
+            }
+          },
+          {
+            "name": "frontend",
+            "usage": {
+              "cpu": "14577174n",
+              "memory": "80100Ki"
+            }
+          }
+        ],
+        "timestamp": "2026-11-29T09:12:03Z",
+        "window": "29.204s"
+      },
+      {
+        "podComponent": "kube",
+        "containers": [
+          {
+            "name": "kube-state-metrics",
+            "usage": {
+              "cpu": "4883230n",
+              "memory": "34580Ki"
+            }
+          }
+        ],
+        "timestamp": "2026-11-29T09:12:08Z",
+        "window": "32.56s"
+      },
+      {
+        "podComponent": "postgres",
+        "containers": [
+          {
+            "name": "postgres",
+            "usage": {
+              "cpu": "17621544n",
+              "memory": "255616Ki"
+            }
+          }
+        ],
+        "timestamp": "2026-11-29T09:12:00Z",
+        "window": "30.643s"
+      },
+      {
+        "podComponent": "server",
+        "containers": [
+          {
+            "name": "server",
+            "usage": {
+              "cpu": "9723192n",
+              "memory": "165308Ki"
+            }
+          }
+        ],
+        "timestamp": "2026-11-29T09:12:09Z",
+        "window": "39.793s"
+      }
+    ],
+    "measurementLimits": "Metrics API snapshot measures existing monitoring overhead only. It does not qualify accurate workload utilisation, change delta, build history or N-1 capacity.",
+    "authentication": "Documented existing Entra kubeconfig, strict API TLS; no credential contents retained.",
+    "noProductionWrites": true,
+    "backupCronJobs": {
+      "observedAt": "2026-11-29T09:25:41.951208+00:00",
+      "jobs": [
+        {
+          "namespace": "longhorn-system",
+          "name": "longhorn-latest-backup-retention",
+          "suspended": false,
+          "schedule": "0 5 * * 0",
+          "timeZone": "controller default (UTC)",
+          "lastScheduledTime": "2026-11-29T05:00:00Z",
+          "lastSuccessfulTime": "2026-10-11T06:48:06Z"
+        },
+        {
+          "namespace": "longhorn-system",
+          "name": "default-weekly-system-backup",
+          "suspended": false,
+          "schedule": "15 4 * * 0",
+          "timeZone": "controller default (UTC)",
+          "lastScheduledTime": "2026-11-29T04:15:00Z",
+          "lastSuccessfulTime": "2026-11-29T07:11:00Z"
+        },
+        {
+          "namespace": "immich",
+          "name": "restic-immich-photos",
+          "suspended": false,
+          "schedule": "45 4 1,15 * *",
+          "timeZone": "controller default (UTC)",
+          "lastScheduledTime": "2026-11-15T04:45:00Z",
+          "lastSuccessfulTime": "2026-11-15T04:52:42Z"
+        }
+      ],
+      "privacy": "Private application backup-job operational details are omitted from public evidence; verify them in the private native UI during activation."
+    },
+    "resourceSnapshotTotals": {
+      "cpuMillicores": 50.930122,
+      "memoryMiB": 541.6796875
+    }
+  },
+  "nativeFixture": {
+    "status": "verified",
+    "nativeVersion": "8.0.0",
+    "ksmVersion": "2.18.0",
+    "timing": "Disposable only: 5-second polls; 25/15/12-second problem/recovery/freshness windows. Exact export imported before acceleration. Production timing not measured.",
+    "identity": {
+      "existingItemsRetained": 36,
+      "seedHistoryRetained": true,
+      "eightNodeHostsRetained": true,
+      "additiveReimport": true
+    },
+    "cases": [
+      {
+        "case": "faulted",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Faulted",
+            "severity": "4",
+            "eventid": "3"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "degraded",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Degraded or attached without healthy robustness",
+            "severity": "3",
+            "eventid": "5"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "generation",
+        "problems": [
+          {
+            "name": "Flux Kustomization flux-system/kustomization-0: Not Ready or generation not reconciled",
+            "severity": "3",
+            "eventid": "7"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "retention-failed",
+        "problems": [
+          {
+            "name": "Backup job longhorn-system/longhorn-latest-backup-retention: No successful completion within policy",
+            "severity": "2",
+            "eventid": "9"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "old-backup",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Backup absent, future dated or older than eight days",
+            "severity": "3",
+            "eventid": "11"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "missing-backup",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Backup absent, future dated or older than eight days",
+            "severity": "3",
+            "eventid": "13"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "future-backup",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Backup absent, future dated or older than eight days",
+            "severity": "3",
+            "eventid": "15"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "missing-field",
+        "problems": [
+          {
+            "name": "Longhorn volume-0: Volume health fields missing",
+            "severity": "2",
+            "eventid": "17"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "disk-full",
+        "problems": [
+          {
+            "name": "Longhorn node node-0 disk disk-0: Below physical free-space policy",
+            "severity": "2",
+            "eventid": "19"
+          }
+        ],
+        "recovered": true
+      },
+      {
+        "case": "backup-target-dependency",
+        "onlyParentOpened": true,
+        "recovered": true
+      },
+      {
+        "case": "cached-state-watch-error-dependency",
+        "cachedHttpContinued": true,
+        "childSuppressed": true,
+        "recovered": true
+      }
+    ],
+    "nativeParserCases": [
+      "infra.state.metrics:empty",
+      "infra.state.metrics:html",
+      "infra.ksm.telemetry:empty",
+      "infra.ksm.telemetry:html"
+    ],
+    "retainedHostItemCount": 597,
+    "enabledInfrastructureNumericItems": 559,
+    "nominalAddedVPS": 9.316666666666666,
+    "remainingProblems": [],
+    "problemEvents": 11,
+    "numericHistoryMeasurement": {
+      "elapsedSeconds": 312.26,
+      "startingRows": 2817,
+      "endingRows": 38019
+    },
+    "syntheticCohort": {
+      "fluxObjects": 59,
+      "volumes": 47,
+      "nodes": 8,
+      "disks": 8,
+      "backupCronJobs": 4
+    },
+    "images": {
+      "server": "zabbix/zabbix-server-pgsql:ubuntu-8.0.0@sha256:1bbfd3fec8fa61ab1dc9bd048b0e46935724d09de315d825300274632d3af5a7",
+      "web": "zabbix/zabbix-web-nginx-pgsql:ubuntu-8.0.0@sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec",
+      "db": "postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7",
+      "ksm": "registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.18.0@sha256:1545919b72e3ae035454fc054131e8d0f14b42ef6fc5b2ad5c751cafa6b2130e",
+      "fixture": "python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd"
+    },
+    "resourceSnapshots": {
+      "baseline": {
+        "observedAt": "2026-11-29T09:21:39.766103+00:00",
+        "containers": [
+          {
+            "Name": "ksm",
+            "CPUPerc": "1.31%",
+            "MemUsage": "20.52MiB / 7.654GiB"
+          },
+          {
+            "Name": "server",
+            "CPUPerc": "0.50%",
+            "MemUsage": "149.6MiB / 7.654GiB"
+          },
+          {
+            "Name": "web",
+            "CPUPerc": "0.00%",
+            "MemUsage": "72.54MiB / 7.654GiB"
+          },
+          {
+            "Name": "db",
+            "CPUPerc": "0.65%",
+            "MemUsage": "159MiB / 7.654GiB"
+          }
+        ],
+        "databaseBytes": 89216691
+      },
+      "normal": {
+        "observedAt": "2026-11-29T09:22:23.580370+00:00",
+        "containers": [
+          {
+            "Name": "ksm",
+            "CPUPerc": "1.36%",
+            "MemUsage": "25.71MiB / 7.654GiB"
+          },
+          {
+            "Name": "server",
+            "CPUPerc": "0.39%",
+            "MemUsage": "223.1MiB / 7.654GiB"
+          },
+          {
+            "Name": "web",
+            "CPUPerc": "0.01%",
+            "MemUsage": "81.89MiB / 7.654GiB"
+          },
+          {
+            "Name": "db",
+            "CPUPerc": "0.17%",
+            "MemUsage": "180.7MiB / 7.654GiB"
+          }
+        ],
+        "databaseBytes": 96016051
+      }
+    },
+    "databaseBytes": 101488307
+  },
+  "measurementInterpretation": {
+    "environment": "Disposable Docker Linux/arm64 on workstation; production is amd64/Talos. No representative Talos qualification is claimed.",
+    "normalBaseline": "Baseline already includes the candidate KSM resource configuration but only the existing native Kubernetes items. Normal snapshot includes the additive native template. Snapshots are not CPU averages, peaks or incremental production capacity proof.",
+    "normalConfigurationAndHistoryAllocationDeltaBytes": 6799360,
+    "normalToEndDatabaseAllocationDeltaBytes": 5472256,
+    "actualNumericRowsPerSecondAtAcceleratedCadence": 112.73297892781656,
+    "nominalProductionCohortNumericItems": 507,
+    "nominalProductionCohortNumericVPS": 8.45,
+    "retention": "One-hour raw masters; seven-day numeric history; ninety-day trends. Global production housekeeping overrides and long-run DB growth remain unverified. Allocation includes configuration, raw histories, indexes and events; do not extrapolate it as a production retention capacity estimate.",
+    "resources": "Existing requests/limits unchanged: KSM 100m/256Mi request, 300m/512Mi limit; Zabbix server 500m/1Gi request, 1500m/2Gi limit. Current utilisation snapshots do not qualify application resource accuracy or game-build/N-1 capacity."
+  },
+  "validation": [
+    {
+      "check": "Zabbix focused tests",
+      "status": "verified",
+      "result": "61 run: 58 passed, 3 optional tests skipped"
+    },
+    {
+      "check": "CI selector tests",
+      "status": "verified",
+      "result": "51 passed"
+    },
+    {
+      "check": "Native Zabbix 8.0.0 / pinned KSM 2.18",
+      "status": "verified",
+      "result": "11 automatic problem/recovery cases, four malformed-body preprocessing tests, additive import/reimport and retained history/identity; zero open fixture problems"
+    },
+    {
+      "check": "Kustomize affected root and exact Helm chart render",
+      "status": "verified",
+      "result": "Collector list/image/resources/security contexts/TLS and identity mounts unchanged; all rendered RBAC only LIST/WATCH with no Secret, ConfigMap, exec or node-proxy access"
+    },
+    {
+      "check": "Scoped Kubernetes 1.34 strict schema",
+      "status": "verified",
+      "result": "24 valid, 0 invalid, 2 Flux CR objects skipped (no local schema); only SOPS metadata removed from temporary validation copy, encrypted data unchanged"
+    },
+    {
+      "check": "Syntax and git diff --check",
+      "status": "verified",
+      "result": "Passed"
+    },
+    {
+      "check": "Native maintenance/SLA and elapsed LLD disable/delete retention",
+      "status": "not run",
+      "result": "Outside focused runtime cases; #2343 remains open"
+    },
+    {
+      "check": "Production migration/rollback, source acceptance, unattended cadence and resource history",
+      "status": "not run",
+      "result": "Review-gated migration and rollback are in the unpublished Wiki patch; no production writes"
+    },
+    {
+      "check": "Hosted CI",
+      "status": "not run",
+      "result": "Not waited for"
+    }
+  ],
+  "recoverySemantics": "Native automatic event recovery only; no acknowledgement/manual close or remediation API is called. Recent sample counts do not universally mean three post-failure polls: generation-only recovery can close with a current generation match if Ready remained true.",
+  "freshnessLimit": "HTTP sample age, mandatory metric families, per-object missing fields and increasing informer LIST/WATCH error rates are qualified. A silently stalled cache/controller without a reported error is not proven current; condition transition time is not a heartbeat. LastBackupAt and archive creation time do not prove source snapshot age, application consistency or restore capability.",
+  "migrationRollback": "Reviewed Flux rollout then additive in-place native import with every delete-missing option off; preserve host/template/item identity/history. Rollback disables extension items/rules/triggers and retains links/history, then a reviewed GitOps revert removes the extra state/RBAC/telemetry port. Production rollback is not executed.",
+  "wiki": {
+    "status": "unpublished diff only; no push",
+    "baseCommit": "ef7fc62eecf66e4bef68c5273a4125dce426a287",
+    "pages": [
+      "Monitoring-and-Alerts",
+      "Backup-and-Recovery"
+    ],
+    "patch": "infra/zabbix/evidence/2026-11-29-infrastructure-wiki.patch"
+  },
+  "remainingGates": [
+    "ChatGPT review and hosted CI before any authorized merge; no CI waiting in this task.",
+    "Review existing retention blocker and physical disk capacity; no guard bypass or automatic cleanup.",
+    "Separately authorize Flux rollout/native import, compare real identities/values and expected existing problems, verify private application backup-job freshness, preserve monitoring history and perform production acceptance.",
+    "Global retention/DB growth, normal/build history, native maintenance/SLA, isolated backup restoration and silent-cache/controller freshness remain outside this bounded acceptance."
+  ],
+  "pullRequest": "https://github.com/RovxBot/homelab-infra/pull/2360"
+}

@@ -158,7 +158,7 @@ class ComponentSelectionTests(unittest.TestCase):
     # Independent reviewed inventory: do not derive expected ownership from the
     # selector's map or compare only counts (equal counts can hide missing IDs).
     SOURCE_STEMS = {
-        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
+        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
             'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
@@ -171,7 +171,7 @@ class ComponentSelectionTests(unittest.TestCase):
     TEST_MODULES = {
         'zabbix': {
             'test_zabbix_kubernetes', 'test_zabbix_access',
-            'test_zabbix_kubelet_resource', 'test_zabbix_usage',
+            'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_bridge_manifest',
@@ -232,6 +232,8 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             paths.add('scripts/tests/fixtures/zabbix/run_native.py')
             paths.add('scripts/tests/fixtures/zabbix/qualify_api_auth.py')
             paths.add('scripts/tests/fixtures/zabbix/qualify_usage.py')
+            paths.add('scripts/tests/fixtures/zabbix/qualify_infrastructure.py')
+            paths.add('scripts/tests/fixtures/zabbix/infrastructure_sources.py')
             paths.add('scripts/tests/fixtures/zabbix/usage_cases.py')
             paths.add('scripts/tests/fixtures/zabbix/normalise_usage.js')
             paths.add('scripts/tests/fixtures/zabbix/build_usage_template.py')

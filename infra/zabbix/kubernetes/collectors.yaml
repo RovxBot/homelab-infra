@@ -32,6 +32,10 @@ spec:
   upgrade:
     remediation:
       retries: 0
+  valuesFrom:
+    - kind: ConfigMap
+      name: zabbix-infrastructure-state
+      valuesKey: values.yaml
   values:
     fullnameOverride: zabbix-kube-state-metrics
     # 2.18 uses Kubernetes client 1.34; exact binary/API/TLS qualified locally.
@@ -48,14 +52,13 @@ spec:
     prometheus:
       monitor:
         enabled: false
-    selfMonitor:
-      enabled: false
     kubeRBACProxy:
       enabled: false
     authFilter:
       enabled: false
     # Only objects used by the qualified Zabbix cluster-state profile.
-    # In particular: no Secrets, ConfigMaps, webhooks or custom resources.
+    # No Secrets, ConfigMaps or webhooks. Explicit infrastructure CR state is
+    # configured separately in ../infrastructure/collector-values.yaml.
     collectors:
       - cronjobs
       - daemonsets
@@ -78,7 +81,6 @@ spec:
       name: zabbix-kube-state-metrics
     rbac:
       create: true
-      extraRules: []
     resources:
       requests:
         cpu: 100m

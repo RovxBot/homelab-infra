@@ -1,0 +1,62 @@
+diff --git a/Backup-and-Recovery.md b/Backup-and-Recovery.md
+index c718b7d..93d88aa 100644
+--- a/Backup-and-Recovery.md
++++ b/Backup-and-Recovery.md
+@@ -93,3 +93,10 @@ Gatus monitors Gitea's `/backupz` endpoint for recent successful captures and re
+ - [Longhorn recovery runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/longhorn-volume-backups.md).
+ - [Immich Restic Job](https://github.com/RovxBot/homelab-infra/blob/main/infra/backups/restic-immich-photos.yaml).
+ - [Gitea recovery procedures](https://github.com/RovxBot/homelab-infra/blob/main/docs/gitea/backup-restore.md).
++
++
++## Longhorn retention source qualification — 29 November 2026
++
++Read-only source qualification for https://github.com/RovxBot/homelab-infra/pull/2360 found the weekly data-and-configuration archive Ready at Longhorn v1.13.0, the default backup target available, and all 47 volume `lastBackupAt` timestamps from 29 November. The retention CronJob last succeeded on 11 October; its latest run stopped with the protected engine/clone/restore/migration guard on `maintenance-20261012-ha-recovery`. That detached retained recovery clone has `cloneMode=full-copy` and a snapshot data source. The guard runs before the retention deletion loops. This is a blocked cleanup attempt, not evidence that today's volume backups failed or that restoration has been accepted.
++
++The monitoring proposal uses existing CronJob last-success status, which survives failed Job/Pod TTL, separately from volume/archive age and target availability. No guard, clone metadata, volume, backup or snapshot was modified. The next storage action is owner review of the retained recovery clone's lifecycle and recovery purpose under the existing maintenance procedure; this monitoring task does not authorize removing it or bypassing the guard. See [proposed monitoring migration](Monitoring-and-Alerts#proposed-native-zabbix-infrastructure-profile--pending-review) and the linked qualification evidence. Production activation/recovery evidence remains pending.
+diff --git a/Monitoring-and-Alerts.md b/Monitoring-and-Alerts.md
+index 847c98e..f7fef23 100644
+--- a/Monitoring-and-Alerts.md
++++ b/Monitoring-and-Alerts.md
+@@ -81,3 +81,42 @@ For recovery failure or short-success flapping, follow the [Gatus recovery runbo
+ - [[Kubernetes Diagnostics]] · [[Kubescape]] · [[Flux GitOps]] · [[Cluster Architecture]]
+ - [Gatus monitoring manifests](https://github.com/RovxBot/homelab-infra/tree/main/infra/observability).
+ - [Incident enrichment RBAC](https://github.com/RovxBot/homelab-infra/blob/main/infra/observability/gatus-github-issue-sync-rbac.yaml).
++
++
++## Proposed native Zabbix infrastructure profile — pending review
++
++The additive proposal for [#2343](https://github.com/RovxBot/homelab-infra/issues/2343) is **unpublished and not deployed/accepted**. Code PR: https://github.com/RovxBot/homelab-infra/pull/2360. Retained source and native-fixture evidence: [qualification](https://github.com/RovxBot/homelab-infra/blob/codex/zabbix-infrastructure-health/infra/zabbix/evidence/2026-11-29-infrastructure-qualification.json).
++
++The existing kube-state-metrics 2.18 instance uses its supported custom-resource mode for explicit Flux and Longhorn fields. Its existing projected API credentials, HTTPS certificate and resource limits remain in place. The chart adds read-only LIST/WATCH for nine selected CR types and CRD discovery; no Secret, ConfigMap, Pod exec, mutation, host agent, extra collector or incident bridge is introduced. A TLS telemetry port exposes native list/watch counters. Existing Kubernetes item identities, API authentication, Entra, Cloudflare, Cilium, Kyverno, Gatus and Upptime remain intact. Kubelet certificate implementation is deferred pending representative Talos qualification and protected recovery access; #2359 is evidence, not a rollout gate closure.
++
++| Signal / owner | Native qualification and action | Severity / recovery |
++| --- | --- | --- |
++| Collection / monitoring operator | TLS/non-200/missing metric families, five-minute nodata, increasing KSM list/watch errors | Warning; three fresh clean polls, with recent error rates zero |
++| Flux / component owner | Ready and observedGeneration versus generation; five-minute persistence; suspension over one hour | Average for reconciliation; Warning for suspension or missing fields; three recent Ready samples plus current generation match |
++| Longhorn / storage owner | Faulted, persistent degraded/attached-unknown robustness, configured replica count, physical disk free space | High for faulted; Average for degradation; Warning for replica configuration or capacity; three fresh healthy polls |
++| Backup target / storage owner | Native default-target availability | High; three fresh available samples |
++| Volume/archive backup / storage owner | LastBackupAt and newest Ready system archive with `volumeBackupPolicy=always`; weekly interval plus one day grace; future timestamps rejected | Average; three fresh qualifying polls; investigate backup and source snapshot metadata |
++| Backup jobs / backup owner | CronJob last successful completion, last scheduled attempt and suspension, retained beyond Job TTL | Warning; a newer successful completion and three fresh samples; cleanup is never rerun automatically |
++
++Daily Gitea capture allows two days, weekly Longhorn jobs eight days, and twice-monthly Immich capture seventeen days (longest calendar gap plus grace). An unfinished attempt has one day grace. These intervals are monitoring policies, not recovery guarantees. Disk warning/recovery defaults are 25/30 percent physical free space; 25 percent matches the observed Longhorn scheduling floor. PVC free space is a different signal. Retention failure is cleanup health and does not itself mean volume backups failed.
++
++The recovery windows retain existing recent samples: a generation-only mismatch can close on the first corrected generation if Ready stayed true; the criteria are not a universal three post-failure-poll hold. The native source trigger suppresses new dependent problems while telemetry is unavailable; target unavailability suppresses a new archive problem; faulted volumes suppress a new degradation problem. Existing child problems stay open until their own recovery criteria are satisfied. Flux source relationships still require the object conditions/dependency chain to be inspected; the proposal does not infer a topology from resource names or suppress unrelated failures. Planned work uses native Zabbix maintenance. Recovery closes Zabbix events automatically; it performs no storage repair, Flux reconciliation, Job rerun or GitHub incident action.
++
++Native views use Problems filtered to the existing cluster host and signal name/severity, and Latest data filtered to `infra.volume.last_backup`, `infra.backup.job.success`, Flux generation/Ready and KSM error rates. These show the problem and the evidence needed to act without another dashboard stack.
++
++Every one-minute master poll is saved for one hour, numeric data for seven days and trends for ninety days. Confirm production housekeeping overrides before import. Lost entities remain enabled for one hour to expose missing samples, then disabled while history is retained for thirty days. HTTP freshness and watch-error monitoring cannot prove the age of an otherwise silently stalled informer cache or controller. Source timestamps do not prove application consistency, three distinct running RW replicas, backup-source snapshot freshness or restore capability. Independent recovery verification remains mandatory.
++
++### Review-gated migration
++
++1. Review the PR, source qualification, read-only RBAC expansion, existing retention failure and low physical disk space. Do not activate the certificate canary or weaken its gates.
++2. Preserve a protected native configuration export and record the existing cluster template/host/item IDs, eight node hosts and representative history. Confirm database recovery and global history/housekeeping settings separately. No monitoring is retired.
++3. After independent review and separately authorized merge, allow Flux to roll the existing KSM HelmRelease. Verify the exact chart/image pins, old metrics, TLS on 8080/8081, successful lists/watches, unchanged resource budgets and no Secret/ConfigMap permissions. Monitor KSM restart/reconciliation; do not bypass Flux.
++4. Generate the native export with `python3 scripts/zabbix/build_infrastructure_profile.py --output /protected/path/infrastructure.yaml`. Preview native import; create/update only, **all delete-missing options off**. Link the additive template to the existing cluster host without unlinking/clearing its current template. The existing hashed exporter CA is reused; no token enters Zabbix macros.
++5. Compare actual source identities/counts: the 29 November snapshot has 44 Flux objects (27 Kustomizations, 8 HelmReleases, 1 GitRepository, 2 OCIRepositories, 6 HelmRepositories), 47 volumes, 8 storage nodes, 12 disks and four selected backup CronJobs. Confirm the retained detached clone does not generate a volume-outage event. Confirm the existing retention-age warning and metal7 disk warning rather than declaring a clean baseline.
++6. Verify native Problems, severity, dependencies, clean recovery and item/history continuity in production without injecting storage faults. Native fixture timings were accelerated and do not constitute unattended production acceptance. Record post-import CPU, memory, values/second, DB growth and global retention; game-build/capacity history and isolated restore acceptance remain open.
++
++### Rollback
++
++Disable the additive template's items/discovery rules and triggers on the existing host using native configuration, retaining template links, identities and history. Revert the focused GitOps change through a reviewed PR so Flux removes custom-resource configuration/RBAC and the telemetry service port; verify the original KSM metrics and Kubernetes monitoring recover. Do not unlink-and-clear templates, delete the monitoring database/PVC, modify protected authentication/network/policy controls, or run backup cleanup as rollback. The current foundation remains the recovery dependency; a configuration export alone is not a database backup.
++
++The public Wiki patch remains unpublished until review; any later publication must distinguish proposed, deployed and accepted states.
