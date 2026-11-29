@@ -57,8 +57,13 @@ COMPONENT_SCRIPT_PATHS = {
     'test_zabbix*.py': {
         'scripts/zabbix/build_kubernetes_profile.py',
         'scripts/zabbix/build_access_bundle.py',
+        'scripts/zabbix/qualify_usage_sources.py',
+        'scripts/tests/fixtures/zabbix/build_usage_template.py',
+        'scripts/tests/fixtures/zabbix/normalise_usage.js',
+        'scripts/tests/fixtures/zabbix/usage-snapshot.sh',
         'scripts/tests/test_zabbix_kubernetes.py',
         'scripts/tests/test_zabbix_access.py',
+        'scripts/tests/test_zabbix_usage.py',
         'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz',
         'scripts/tests/fixtures/zabbix/SOURCE.json',
         'scripts/tests/fixtures/zabbix/COPYING',
@@ -67,6 +72,8 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/fixtures/zabbix/modules-8.0.0.json',
         'scripts/tests/fixtures/zabbix/run_native.py',
         'scripts/tests/fixtures/zabbix/qualify_api_auth.py',
+        'scripts/tests/fixtures/zabbix/qualify_usage.py',
+        'scripts/tests/fixtures/zabbix/usage_cases.py',
     },
     'test_koito*.py': {
         'scripts/koito-audit-lastfm.py',

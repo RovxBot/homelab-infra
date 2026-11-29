@@ -1,0 +1,73 @@
+diff --git a/Monitoring-and-Alerts.md b/Monitoring-and-Alerts.md
+index 847c98e..375ba6f 100644
+--- a/Monitoring-and-Alerts.md
++++ b/Monitoring-and-Alerts.md
+@@ -76,6 +76,51 @@ Gatus depends on Kubernetes, so its in-cluster checks cannot provide independent
+ 
+ For recovery failure or short-success flapping, follow the [Gatus recovery runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/gatus-recovery.md) before adjusting thresholds or closing issues manually.
+ 
++## Zabbix utilisation qualification — pending review
++
++Zabbix 8.0.0 supplements the existing monitors. The owner has accepted the production Pod-bound projected-credential rotation from [PR #2356](https://github.com/RovxBot/homelab-infra/pull/2356). Existing Gatus, Upptime, Entra/Cloudflare access and inventory monitoring remain in place.
++
++**Actual historical utilisation is not yet accepted.** The qualification for [#2343](https://github.com/RovxBot/homelab-infra/issues/2343) and [#2341](https://github.com/RovxBot/homelab-infra/issues/2341) is a source and native-functionality experiment, with no production configuration or RBAC changes. Its code PR and immutable evidence must be linked here after review. Do not import a template named `Disposable Kubernetes Metrics API experiment` into production.
++
++### Source decision and TLS gate
++
++Metrics Server v0.9.1 is already deployed at a 30-second resolution and returned samples for all eight nodes. Its maintainers [exclude accurate monitoring from the supported use cases](https://github.com/kubernetes-sigs/metrics-server/blob/v0.9.1/README.md) and recommend the kubelet `/metrics/resource` endpoint. Successful unit conversion and comparison with `kubectl top` do not establish source accuracy for a historical monitoring system.
++
++The exact official Zabbix 8.0.0 cluster template obtains resource metrics through `nodes/proxy`. That permission remains prohibited. The official node template depends on node-exporter, so it is not a prerequisite for this work. The existing inventory profile and its disabled usage items remain unchanged.
++
++The next candidate is direct collection from the existing kubelets, using supported Zabbix external checks, native Prometheus preprocessing, counter rates and discovery. Kubernetes [maps `/metrics/*` to read access on `nodes/metrics`](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/); a future permission proposal should be scoped to the eight node names. This route has not yet been qualified with production credentials.
++
++**Blocked:** all eight kubelets rejected the Kubernetes API CA trust path when contacted at their InternalIP on port 10250. A sampled serving certificate had a node-specific issuer and hostname-only SAN. Unauthenticated certificate inspection is not a way to establish trust. Existing Metrics Server `--kubelet-insecure-tls` and aggregator `insecureSkipTLSVerify` exceptions remain unchanged; verifying the Zabbix-to-API hop does not verify the remaining hops.
++
++The next smallest action is security review of the serving-certificate trust and rotation path in the protected Talos configuration, including endpoint SAN validation and CSR approval. Qualify one node first. Do not automatically approve serving CSRs, disable TLS verification, grant `nodes/proxy`, or add infrastructure to bypass this gate. See [[Talos Linux]].
++
++### Native experiment and resource budget
++
++A disposable native Zabbix 8.0.0/PostgreSQL 17.12 fixture qualified CPU cores, memory working-set bytes, namespace and controller-owner aggregation, partial/stale data, container restarts, reused Pod names, completed workloads and discovery lifecycle. ReplicaSets resolve to Deployments and Jobs to CronJobs using matching owner UIDs. Pending/missing samples suppress affected totals instead of becoming zero. Running terminating Pods still contribute. Running init sidecars and ephemeral containers are included. CPU samples are window averages; memory working set is not RSS. Capacity, allocatable, requests and limits are different quantities.
++
++The native experiment retained seeded history and 36 existing item identities plus eight seeded node-host identities. New Pod UIDs get separate transient items while logical workload names retain aggregation history. These are disposable tests, not a production ID/history readback. Native template dashboards imported successfully and show actual CPU, working set and coverage on separate cluster/node/namespace/workload pages, with gaps rather than zero/last-value filling. Browser rendering remains unverified.
++
++At the observed cohort of 172 active Pods, 201 application containers, 26 namespaces and 101 logical workloads, the experiment instantiated **3,365 numeric items**, equivalent to **56.08 values/second at one-minute collection**, in addition to existing monitoring. Discovery churn and running init/ephemeral containers add more. The measured six-request client used about 0.31 seconds wall time and 0.051 CPU seconds for a synthetic 496 KB response; the largest individual child was about 13.6 MiB RSS. Those measurements include disposable launch overhead and are not a production process-tree peak. The native scaled experiment accelerated its poll interval to five seconds only for lifecycle qualification.
++
++| Experimental series | Raw history | Hourly trends | Lost lifecycle |
++| --- | --- | --- | --- |
++| Node, namespace, cluster | 30 days | 365 days | Disable immediately; delete after 400 days |
++| Logical workload | 14 days | 90 days | Disable immediately; delete after 100 days |
++| Pod and container UID | 2 days | None | Disable immediately; delete after 3 days |
++| Raw API objects | Not stored | None | Only sanitised numeric/identity output survives preprocessing |
++
++Measured disposable PostgreSQL table/index costs imply about **450 MiB/day of history inserts** and **2.58 GiB of steady retained history** for a constant cohort under these experimental retention settings. A separate 160-byte-per-trend-row planning assumption adds about 0.48 GiB; hourly trend growth was not measured. These figures exclude WAL, bloat, housekeeper/global overrides, configuration churn, backups, existing history and Longhorn replicas. The qualification PR adds zero runtime resources, requests, permissions or storage. It does not approve this experimental budget for production.
++
++### Migration, rollback and historical acceptance
++
++There is no runtime migration in the qualification PR. A future accurate collector requires a reviewed TLS plan, narrow permission negative controls, one-node canary, exports of existing IDs/history, an additive import with all delete-missing options disabled, and owner acceptance of fresh source samples before eight-node rollout. Preserve the accepted projected credentials and all existing template/host/item identities.
++
++Rollback of a future collector must disable only the new collection items and retain PostgreSQL, PVCs and history; do not unlink-and-clear existing templates or restore permanent token macros. A concrete rollback is part of the future deployment review. Reverting the current qualification tooling requires no cluster action.
++
++After source acceptance, retain at least seven representative normal days and controlled game-build windows within existing quotas. Record build start/end markers, sample windows, gaps, per-node actual peaks, namespace/logical-workload totals, VPS, queue delays, database growth and retention overrides. Hourly min/average/max trends retain sampled peaks, but one-minute sampling misses sub-minute spikes and jobs entirely between polls. Compare actual usage with reservations and node headroom separately. StackRox overlap and N-1 scheduling gates remain open.
++
++For a bounded read-only recheck with an already authenticated context, run `python3 scripts/zabbix/qualify_usage_sources.py --output /tmp/usage-sources.json`. The output omits addresses, Pod specs and credentials. Reproduce native experiments using `scripts/tests/fixtures/zabbix/qualify_usage.py` with the pinned extracted image roots. Elapsed lost-item retention, new trigger timing, production growth and build history remain unqualified.
++
+ ## Related pages
+ 
+ - [[Kubernetes Diagnostics]] · [[Kubescape]] · [[Flux GitOps]] · [[Cluster Architecture]]
+diff --git a/Talos-Linux.md b/Talos-Linux.md
+index 07d24e2..c007612 100644
+--- a/Talos-Linux.md
++++ b/Talos-Linux.md
+@@ -64,6 +64,12 @@ A node reinstall or disk replacement may require hardware-specific installation
+ | Pods lose networking after reboot | Cilium, kube-proxy, generated CNI configuration |
+ | Reinstalled node cannot rejoin | Node identity and protected machine configuration |
+ 
++## Kubelet monitoring certificate gate — pending review
++
++The resource-utilisation qualification under [#2343](https://github.com/RovxBot/homelab-infra/issues/2343) found that none of the eight kubelet serving endpoints verified with the Kubernetes API CA at the node InternalIP. A sampled certificate used a node-specific issuer and hostname-only SAN. These observations do not establish a trusted alternative CA.
++
++Direct `/metrics/resource` collection can avoid `nodes/proxy` and additional host agents, but needs a reviewed, verifiable serving-certificate trust and rotation path first. Assess the protected Talos configuration and CSR lifecycle before proposing a one-node canary. Kubernetes serving CSR approval must validate node identity, requested SANs and usages; do not add blanket automatic approval. No Talos configuration, kubelet, node, storage or networking change is authorised or performed by this qualification. See [[Monitoring and Alerts]] for evidence, budget and pending acceptance gates.
++
+ ## Related pages
+ 
+ - [[Hardware and Nodes]] · [[Kubernetes]] · [[Cilium]] · [[Longhorn]]
