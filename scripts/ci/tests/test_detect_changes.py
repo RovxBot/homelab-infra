@@ -158,7 +158,7 @@ class ComponentSelectionTests(unittest.TestCase):
     # Independent reviewed inventory: do not derive expected ownership from the
     # selector's map or compare only counts (equal counts can hide missing IDs).
     SOURCE_STEMS = {
-        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_access_bundle'),
+        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
             'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
@@ -169,7 +169,7 @@ class ComponentSelectionTests(unittest.TestCase):
         ),
     }
     TEST_MODULES = {
-        'zabbix': {'test_zabbix_kubernetes', 'test_zabbix_access'},
+        'zabbix': {'test_zabbix_kubernetes', 'test_zabbix_access', 'test_zabbix_usage'},
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_bridge_manifest',
             'test_koito_export_lastfm', 'test_koito_prepare_lastfm_import',
@@ -221,6 +221,11 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             paths.add('scripts/tests/fixtures/zabbix/modules-8.0.0.json')
             paths.add('scripts/tests/fixtures/zabbix/run_native.py')
             paths.add('scripts/tests/fixtures/zabbix/qualify_api_auth.py')
+            paths.add('scripts/tests/fixtures/zabbix/qualify_usage.py')
+            paths.add('scripts/tests/fixtures/zabbix/usage_cases.py')
+            paths.add('scripts/tests/fixtures/zabbix/normalise_usage.js')
+            paths.add('scripts/tests/fixtures/zabbix/build_usage_template.py')
+            paths.add('scripts/tests/fixtures/zabbix/usage-snapshot.sh')
         return paths
 
     def assert_ids(self, checks, expected):
@@ -252,7 +257,8 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                     self.assertEqual(checks['manifests'], str(path in manifest_inputs).lower())
                     for flag in ('ci_tests', 'gitea_tests', 'shell', 'workflows', 'renovate',
                                  'terraform', 'public_edge'):
-                        self.assertEqual(checks[flag], 'false', flag)
+                        expected = flag == 'shell' and path.endswith('.sh')
+                        self.assertEqual(checks[flag], str(expected).lower(), flag)
                     self.assertEqual(json.loads(checks['terraform_matrix']), {'stack': []})
 
     def test_mixed_components_union_exact_ids_once(self):
