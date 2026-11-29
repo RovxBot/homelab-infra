@@ -218,6 +218,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             paths.add('scripts/tests/fixtures/zabbix/COPYING')
             paths.add('scripts/tests/fixtures/zabbix/daemonsets-no-labels.prom')
             paths.add('scripts/tests/fixtures/zabbix/role-permissions-8.0.0.json')
+            paths.add('scripts/tests/fixtures/zabbix/modules-8.0.0.json')
         return paths
 
     def assert_ids(self, checks, expected):

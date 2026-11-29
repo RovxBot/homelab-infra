@@ -1,0 +1,407 @@
+{
+  "nativeVersion": "8.0.0",
+  "frontendImageIndex": "sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec",
+  "frontendAmd64Manifest": "sha256:dacace5416e2447ff18e8a10214025cffaf09eb1ec5c3e6952aeeaf3eb163eda",
+  "source": "https://github.com/zabbix/zabbix/tree/c81e276e505924eaa115d0aa4bb81c388233f924/ui/widgets",
+  "capture": "Native module.get(output=extend), clean disposable 8.0.0 database. Numeric module IDs are fixture-local; never copy them to production.",
+  "manifests": [
+    {
+      "id": "actionlog",
+      "relative_path": "widgets/actionlog",
+      "manifestSHA256": "685ad3308dbd9769d5beb51969d72486d72e5e479392112c381abbf680711127"
+    },
+    {
+      "id": "clock",
+      "relative_path": "widgets/clock",
+      "manifestSHA256": "5be4cbc481c0e80223e964bcb9b33ef82ca3470855a7c811e3136f8a01df2863"
+    },
+    {
+      "id": "discovery",
+      "relative_path": "widgets/discovery",
+      "manifestSHA256": "823a96ee28d27df1c9ec7b2bb57901113e26f8ae24581ca5c6dc3d74dc6b8306"
+    },
+    {
+      "id": "favgraphs",
+      "relative_path": "widgets/favgraphs",
+      "manifestSHA256": "4bd54f5ff6ee9f3ef4bb648da3296ddc189220db0f148ed8545a70d593e28da8"
+    },
+    {
+      "id": "favmaps",
+      "relative_path": "widgets/favmaps",
+      "manifestSHA256": "cdd4c3d0aa807052327b6b3a7c59ef30afa1231e4b6bdeb72ea3950aefa089c6"
+    },
+    {
+      "id": "gauge",
+      "relative_path": "widgets/gauge",
+      "manifestSHA256": "5b63c22b02d2496de0a1bf6a6471f538c2013782435c3c059492ed004d14aba9"
+    },
+    {
+      "id": "geomap",
+      "relative_path": "widgets/geomap",
+      "manifestSHA256": "d8e53ccbbdfa118f29086dad7266b84fc999fd9e9ccd0ee4f2f2543ae1721dfe"
+    },
+    {
+      "id": "graph",
+      "relative_path": "widgets/graph",
+      "manifestSHA256": "ede25f92e61cd76e0d880ab2204a00e926749bcbf444bd8edec60aecca2063bd"
+    },
+    {
+      "id": "graphprototype",
+      "relative_path": "widgets/graphprototype",
+      "manifestSHA256": "6530bb1a6b3101ea47179784b656aa8720d5641c66d08b3930799c6655099e50"
+    },
+    {
+      "id": "honeycomb",
+      "relative_path": "widgets/honeycomb",
+      "manifestSHA256": "ce348240221081f2dacc0808fa1888fe023beba57bf83cc11a669b1bedd931c3"
+    },
+    {
+      "id": "hostavail",
+      "relative_path": "widgets/hostavail",
+      "manifestSHA256": "191ed0105033e6b10ce7c71a18e98477d83e4d0d8555cce67e966ccd9eddf60e"
+    },
+    {
+      "id": "hostcard",
+      "relative_path": "widgets/hostcard",
+      "manifestSHA256": "c3246a5f7ff800f99bbaf27a49f19f9f70c85b74188c67ebc6b8abb3262b0916"
+    },
+    {
+      "id": "hostnavigator",
+      "relative_path": "widgets/hostnavigator",
+      "manifestSHA256": "d687dcf6f735efec9719e4a57febdadd0e987a746607e81572f55976dc6f4526"
+    },
+    {
+      "id": "item",
+      "relative_path": "widgets/item",
+      "manifestSHA256": "10287d76dec1cf0536b34e55d75ac0c75882fbdf6e7aa5beb2506d3b94ae315a"
+    },
+    {
+      "id": "itemcard",
+      "relative_path": "widgets/itemcard",
+      "manifestSHA256": "d122959eca37081dc2ed49ec7ba935ba4a83b9f0361b8d193997f9456b21cd70"
+    },
+    {
+      "id": "itemhistory",
+      "relative_path": "widgets/itemhistory",
+      "manifestSHA256": "90f54d785e46be5397072d436862b162cf7de452262d4f4394f0d41c449d0dfc"
+    },
+    {
+      "id": "itemnavigator",
+      "relative_path": "widgets/itemnavigator",
+      "manifestSHA256": "d354e51e2869eb2cff028ca0b45f64b33d149e5bfe2b227338d9e45c7584e77d"
+    },
+    {
+      "id": "map",
+      "relative_path": "widgets/map",
+      "manifestSHA256": "ca75908cf7f3840f5c59a8988f06bfa54e11e94ce7c183ef6408f7ef8cde37c3"
+    },
+    {
+      "id": "navtree",
+      "relative_path": "widgets/navtree",
+      "manifestSHA256": "52cd80588dc6b8c2f669ac178a33fc7126af23fcd43b5326e25df17ab2ec165d"
+    },
+    {
+      "id": "piechart",
+      "relative_path": "widgets/piechart",
+      "manifestSHA256": "1ae9a104c86ddd839614d6747fbbf3823145e501dc86cdc578eec1e8c64f2640"
+    },
+    {
+      "id": "problemhosts",
+      "relative_path": "widgets/problemhosts",
+      "manifestSHA256": "b91d191146def8f3db9748de91654df5ee9a07c0267525e1bf80ea89028365bf"
+    },
+    {
+      "id": "problems",
+      "relative_path": "widgets/problems",
+      "manifestSHA256": "d0a7867af6417bf8f1c5f36bbfa6b7bf8a6afba38701cad7e4b59d57388e997c"
+    },
+    {
+      "id": "problemsbysv",
+      "relative_path": "widgets/problemsbysv",
+      "manifestSHA256": "6c5d87197df41ca47f4ac57bab3deb23bb8217d8fa266c64035d5c49e9422401"
+    },
+    {
+      "id": "scatterplot",
+      "relative_path": "widgets/scatterplot",
+      "manifestSHA256": "91f3accf44ad72989feeea080e8e159cc2a58a32ff5278eb5e00f5f9726ee69a"
+    },
+    {
+      "id": "slareport",
+      "relative_path": "widgets/slareport",
+      "manifestSHA256": "478f997d777eb9101627c950a54d8aa937ec2beb141956e72cd05805ed569325"
+    },
+    {
+      "id": "svggraph",
+      "relative_path": "widgets/svggraph",
+      "manifestSHA256": "01136b03dce2d5b803898cfbbbf6e5af2b53140d1605a44796bdad3183badd1a"
+    },
+    {
+      "id": "systeminfo",
+      "relative_path": "widgets/systeminfo",
+      "manifestSHA256": "80e93531a0fdc19327ab5f82a3c0dce94df4f2cfb4c15090207e6457b74ff7c6"
+    },
+    {
+      "id": "tophosts",
+      "relative_path": "widgets/tophosts",
+      "manifestSHA256": "090a6529b9faba2c6e59bb5fe473596800f1133237121886e11c63d8db88bf7e"
+    },
+    {
+      "id": "topitems",
+      "relative_path": "widgets/topitems",
+      "manifestSHA256": "7fca950ca472c7602e218ac176257c44bacf8dea5651a71baf3eb75e85bbeb44"
+    },
+    {
+      "id": "toptriggers",
+      "relative_path": "widgets/toptriggers",
+      "manifestSHA256": "2bc6479036082f248df72fe867aedd49be6b376e51bab9e2879a41aa7f01b922"
+    },
+    {
+      "id": "trigover",
+      "relative_path": "widgets/trigover",
+      "manifestSHA256": "c3402d9b0ae5b44c7a1ab26f544f63ce1049e2d2a9559408e324ef9e19612155"
+    },
+    {
+      "id": "url",
+      "relative_path": "widgets/url",
+      "manifestSHA256": "b45a0f5be048da5905d4f3a1c9d36250104a9505d3837bcbb5386d422e83a5a6"
+    },
+    {
+      "id": "web",
+      "relative_path": "widgets/web",
+      "manifestSHA256": "607ea07a6b97a7b9a23733062596a58a54cda482cc0e7b0208204e07059bf4e3"
+    }
+  ],
+  "modules": [
+    {
+      "moduleid": "1",
+      "id": "actionlog",
+      "relative_path": "widgets/actionlog",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "2",
+      "id": "clock",
+      "relative_path": "widgets/clock",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "3",
+      "id": "topitems",
+      "relative_path": "widgets/topitems",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "4",
+      "id": "discovery",
+      "relative_path": "widgets/discovery",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "5",
+      "id": "favgraphs",
+      "relative_path": "widgets/favgraphs",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "6",
+      "id": "favmaps",
+      "relative_path": "widgets/favmaps",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "7",
+      "id": "geomap",
+      "relative_path": "widgets/geomap",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "8",
+      "id": "graph",
+      "relative_path": "widgets/graph",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "9",
+      "id": "graphprototype",
+      "relative_path": "widgets/graphprototype",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "10",
+      "id": "hostavail",
+      "relative_path": "widgets/hostavail",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "11",
+      "id": "item",
+      "relative_path": "widgets/item",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "12",
+      "id": "map",
+      "relative_path": "widgets/map",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "13",
+      "id": "navtree",
+      "relative_path": "widgets/navtree",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "14",
+      "id": "itemhistory",
+      "relative_path": "widgets/itemhistory",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "15",
+      "id": "problemhosts",
+      "relative_path": "widgets/problemhosts",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "16",
+      "id": "problems",
+      "relative_path": "widgets/problems",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "17",
+      "id": "problemsbysv",
+      "relative_path": "widgets/problemsbysv",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "18",
+      "id": "slareport",
+      "relative_path": "widgets/slareport",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "19",
+      "id": "svggraph",
+      "relative_path": "widgets/svggraph",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "20",
+      "id": "systeminfo",
+      "relative_path": "widgets/systeminfo",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "21",
+      "id": "tophosts",
+      "relative_path": "widgets/tophosts",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "22",
+      "id": "trigover",
+      "relative_path": "widgets/trigover",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "23",
+      "id": "url",
+      "relative_path": "widgets/url",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "24",
+      "id": "web",
+      "relative_path": "widgets/web",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "25",
+      "id": "gauge",
+      "relative_path": "widgets/gauge",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "26",
+      "id": "toptriggers",
+      "relative_path": "widgets/toptriggers",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "27",
+      "id": "piechart",
+      "relative_path": "widgets/piechart",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "28",
+      "id": "honeycomb",
+      "relative_path": "widgets/honeycomb",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "29",
+      "id": "hostnavigator",
+      "relative_path": "widgets/hostnavigator",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "30",
+      "id": "itemnavigator",
+      "relative_path": "widgets/itemnavigator",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "31",
+      "id": "hostcard",
+      "relative_path": "widgets/hostcard",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "32",
+      "id": "itemcard",
+      "relative_path": "widgets/itemcard",
+      "status": "1",
+      "config": []
+    },
+    {
+      "moduleid": "33",
+      "id": "scatterplot",
+      "relative_path": "widgets/scatterplot",
+      "status": "1",
+      "config": []
+    }
+  ]
+}

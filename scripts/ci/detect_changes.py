@@ -64,6 +64,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/fixtures/zabbix/COPYING',
         'scripts/tests/fixtures/zabbix/daemonsets-no-labels.prom',
         'scripts/tests/fixtures/zabbix/role-permissions-8.0.0.json',
+        'scripts/tests/fixtures/zabbix/modules-8.0.0.json',
     },
     'test_koito*.py': {
         'scripts/koito-audit-lastfm.py',

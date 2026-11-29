@@ -4,6 +4,8 @@
 The native API plan is review material: resolve @ references with actual native
 object IDs before making attended API calls, or enter the same values in the UI.
 No runtime reconciler, client secret or custom authentication service is used.
+Existing encrypted plans predate this correction: do not replay or regenerate
+them. Use roles()/hostgroup_rights() for a separate owner-side RBAC review.
 """
 import argparse
 import base64
@@ -47,6 +49,43 @@ ACTIONS_USER = [
     'change_problem_ranking', 'edit_own_media',
 ]
 ACTIONS_ADMIN = ['edit_maintenance', 'manage_scheduled_reports', 'manage_sla', 'select_server_for_monitoring']
+# Built-in widget manifest IDs qualified at the pinned native 8.0.0 revision.
+# Never discover the allowlist from an installed path prefix or a display name.
+BUILTIN_MODULES = (
+    'actionlog', 'clock', 'discovery', 'favgraphs', 'favmaps', 'gauge', 'geomap', 'graph', 'graphprototype',
+    'honeycomb', 'hostavail', 'hostcard', 'hostnavigator', 'item', 'itemcard', 'itemhistory', 'itemnavigator',
+    'map', 'navtree', 'piechart', 'problemhosts', 'problems', 'problemsbysv', 'scatterplot', 'slareport',
+    'svggraph', 'systeminfo', 'tophosts', 'topitems', 'toptriggers', 'trigover', 'url', 'web',
+)
+
+
+def module_rules(inventory):
+    """Compile a complete native module.get result; IDs are installation-specific.
+
+    Native role.create inherits enabled old defaults for omitted installed modules.
+    Explicitly deny unknown modules as well as keeping future-module default deny.
+    The owner must recheck inventory immediately before each attended role write.
+    """
+    if not isinstance(inventory, list):
+        raise ValueError('Expected the complete native module.get result array')
+    seen_ids, seen_names, qualified, rules = set(), set(), set(), []
+    for module in inventory:
+        native_id, name = module['moduleid'], module['id']
+        if (not isinstance(native_id, str) or not re.fullmatch(r'[1-9][0-9]*', native_id)
+                or not isinstance(name, str) or not name
+                or native_id in seen_ids or name in seen_names):
+            raise ValueError('Ambiguous native module inventory')
+        seen_ids.add(native_id)
+        seen_names.add(name)
+        allowed = name in BUILTIN_MODULES
+        if allowed:
+            if module['relative_path'] != 'widgets/' + name or str(module['status']) != '1':
+                raise ValueError('Qualified built-in module must have its exact path and be enabled')
+            qualified.add(name)
+        rules.append({'moduleid': native_id, 'status': int(allowed)})
+    if qualified != set(BUILTIN_MODULES):
+        raise ValueError('Missing qualified native 8.0.0 built-in modules')
+    return sorted(rules, key=lambda rule: int(rule['moduleid']))
 
 
 def object_id(value):
@@ -56,7 +95,8 @@ def object_id(value):
     return value
 
 
-def roles():
+def roles(module_inventory):
+    modules = module_rules(module_inventory)
     monitoring = ['monitoring.dashboard', 'monitoring.problems', 'monitoring.hosts',
                   'monitoring.latest_data', 'monitoring.maps']
     result = {}
@@ -72,7 +112,7 @@ def roles():
             'rules': {'ui.default_access': 0,
                       'ui': [{'name': n, 'status': int(n in ui)}
                              for n in UI_USER + (UI_ADMIN if kind == 'admin' else [])],
-                      'modules.default_access': 0, 'api.access': 0,
+                      'modules.default_access': 0, 'modules': modules, 'api.access': 0,
                       'actions.default_access': 0,
                       'actions': [{'name': n, 'status': int(n in actions)}
                                   for n in ACTIONS_USER + (ACTIONS_ADMIN if kind == 'admin' else [])],
@@ -81,7 +121,14 @@ def roles():
     return result
 
 
-def build(owner, certificate):
+def hostgroup_rights(kind):
+    if kind not in ('admin', 'operator', 'viewer'):
+        raise ValueError('Unknown role')
+    return [{'id': '@hostgroup.' + name, 'permission': 2 if kind == 'viewer' else 3}
+            for name in ('Applications', 'Kubernetes')]
+
+
+def build(owner, certificate, module_inventory):
     tenant = object_id(owner['tenant_id'])
     ids = owner['group_object_ids']
     if set(ids) != {'admin', 'operator', 'viewer'}:
@@ -120,11 +167,12 @@ def build(owner, certificate):
     }
     plan = [{'method': 'usergroup.update', 'params': {
         'usrgrpid': '@group.Guests', 'gui_access': 3, 'users_status': 1}}]
-    plan += [{'method': 'role.create', 'ref': 'role.' + k, 'params': v} for k, v in roles().items()]
+    plan += [{'method': 'role.create', 'ref': 'role.' + k, 'params': v}
+             for k, v in roles(module_inventory).items()]
     for kind in ids:
         plan.append({'method': 'usergroup.create', 'ref': 'group.' + kind, 'params': {
             'name': 'Homelab SAML ' + kind.title(), 'gui_access': 0,
-            'hostgroup_rights': [{'id': '@hostgroup.Applications', 'permission': 2 if kind == 'viewer' else 3}],
+            'hostgroup_rights': hostgroup_rights(kind),
         }})
     plan.append({'method': 'usergroup.create', 'ref': 'group.disabled', 'params': {
         'name': 'Homelab SAML Deprovisioned', 'gui_access': 3, 'users_status': 1}})
@@ -148,21 +196,28 @@ def build(owner, certificate):
             'type': 'Opaque', 'stringData': {
                 'config.yaml': yaml.safe_dump(config, sort_keys=False),
                 'credentials.json': json.dumps(credentials), 'idp.crt': certificate,
-                'native-plan.json': json.dumps({'version': '8.0.0', 'referenceResolution':
-                    'Review only: resolve @ references to IDs from native create/get results; never send placeholders.',
+                'native-plan.json': json.dumps({'version': '8.0.0',
+                    'rbacRevision': '2026-11-29-dashboard-modules-and-kubernetes', 'referenceResolution':
+                    'Review only: resolve @ references to IDs from native create/get results; never send placeholders. '
+                    'Module IDs belong to the supplied installation inventory: re-read module.get immediately before '
+                    'each role write; stop on any inventory change and rebuild the role rules. '
+                    'Do not replay an older encrypted plan over corrected native RBAC.',
                     'operations': plan}, indent=2) + '\n'}}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--owner-input', type=Path, required=True)
+    parser.add_argument('--module-inventory', type=Path, required=True,
+                        help='Complete native 8.0.0 module.get result array, captured by the owner')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Output already exists; review/rotate explicitly')
     try:
         owner = json.loads(args.owner_input.read_text())
-        bundle = build(owner, Path(owner['idp_certificate_file']).read_text())
+        bundle = build(owner, Path(owner['idp_certificate_file']).read_text(),
+                       json.loads(args.module_inventory.read_text()))
         encrypted = subprocess.run(['sops', '--encrypt', '--input-type', 'yaml', '--output-type', 'yaml',
                                     '--filename-override', str(ROOT / 'secrets/zabbix-access.enc.yaml'), '/dev/stdin'],
                                    input=yaml.safe_dump(bundle, sort_keys=False), text=True,

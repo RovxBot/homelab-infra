@@ -1,0 +1,96 @@
+{
+  "qualificationDate": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "workstream": "https://github.com/RovxBot/homelab-infra/issues/2346",
+  "sourceBaseCommit": "27b96a5977d2ad16e51eaf6e2ed2d7b8fdc83cc0",
+  "status": "Offline correction qualified against disposable native 8.0.0; no production contact/write, decryption, credential change, DNS change, merge or hosted-CI wait.",
+  "productionMilestone": {
+    "source": "https://github.com/RovxBot/homelab-infra/issues/2346#issuecomment-7248172553",
+    "observation": "Owner reports successful browser HTTPS Entra SAML/JIT and usable dashboard after native UI corrections; not independently reinspected in this task.",
+    "previousActivation": "https://github.com/RovxBot/homelab-infra/pull/2354"
+  },
+  "desiredRBAC": {
+    "modules": "Exactly 33 qualified built-in IDs at their exact widgets/<id> paths, enabled in complete native installation inventory; every other installed module explicit deny; modules.default_access=0.",
+    "hostGroups": {
+      "Admin": {
+        "Applications": 3,
+        "Kubernetes": 3
+      },
+      "Operator": {
+        "Applications": 3,
+        "Kubernetes": 3
+      },
+      "Viewer": {
+        "Applications": 2,
+        "Kubernetes": 2
+      }
+    },
+    "preserved": "API, scripts, API tokens, invoke-execute-now, UI/action defaults, services, role types/names/overlap ordering, authentication, directory/JIT/signature/SCIM configuration and all unrelated administrative restrictions."
+  },
+  "nativeFixture": {
+    "version": "8.0.0",
+    "postgres": "17.12",
+    "php": "8.5.4",
+    "frontendImageIndex": "sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec",
+    "frontendAmd64Manifest": "sha256:dacace5416e2447ff18e8a10214025cffaf09eb1ec5c3e6952aeeaf3eb163eda",
+    "postgresImageIndex": "sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7",
+    "serverImageIndexForSchema": "sha256:1bbfd3fec8fa61ab1dc9bd048b0e46935724d09de315d825300274632d3af5a7",
+    "schemaGzipSHA256": "1f61b4ccaaaa867e3f09f11eef64538b89c73592e18711b462336bc1942ec6be",
+    "method": "Verified official OCI layer digests; extracted native root filesystems run locally with bwrap, loopback-only PHP development server and PostgreSQL with disposable stock schema/accounts. No production container or Entra/Cloudflare/browser acceptance.",
+    "fixture": "scripts/tests/fixtures/zabbix/modules-8.0.0.json",
+    "cases": [
+      "Native module.get inventory and shipped manifest ID/path/hash capture: 33 built-ins.",
+      "role.create and role.update effective rule readback for Admin, Operator and Viewer; full planned UI/actions/modules/default/API/service rules compared.",
+      "Existing third-party module explicitly denied on creation; later module under widgets/ denied by default.",
+      "Existing deliberately broad fixture roles reconciled to the exact allowlist using refreshed complete inventory; unknown modules denied after update.",
+      "Native host-group readback: Applications and Kubernetes RW for Admin/Operator, R for Viewer; no template-group rights.",
+      "Native host.get: both qualified hosts visible; both editable only for Admin/Operator; unrelated host hidden for every role.",
+      "Native API calls denied for all restricted roles; temporary fixture-only API enablement used solely to isolate host.get permission filters, reset to deny and reverified.",
+      "Disposable users, hosts, groups, roles and added modules removed through native API."
+    ]
+  },
+  "localValidation": {
+    "zabbix": "32 tests passed, including opt-in native regression: ZABBIX_NATIVE_FIXTURE_URL=http://127.0.0.1:28089/api_jsonrpc.php python3 -m unittest discover -s scripts/tests -p test_zabbix*.py",
+    "ciSelector": "50 tests passed: python3 -m unittest discover -s scripts/ci/tests -p test_detect_changes.py",
+    "syntax": "python3 -m py_compile on changed builder, access tests and selector passed.",
+    "beforeAfterInvariance": "Compared old/new builders with identical disposable owner/certificate inputs. Non-plan payloads byte-identical; all native operations identical after removing only added module rules and Kubernetes grants. New plan metadata separately identifies corrected RBAC.",
+    "wikiProcedure": "Executed exact RBAC-only Python example with native fixture inventory; produced three-role review and mode-0600 file, no credentials or encrypted inputs accessed.",
+    "unchangedDeployment": "git diff --quiet origin/main -- secrets infra/zabbix-access clusters/home/infrastructure/zabbix-kustomization.yaml passed. No manifest change; render/policy checks were not rerun.",
+    "whitespace": "git diff --check passed for GitOps and Wiki changes."
+  },
+  "encryptedPlanReconciliation": {
+    "status": "Existing encrypted review plan predates correction and is explicitly superseded; exact contents not decrypted or reverified.",
+    "bundle": "All original encrypted bundle bytes and SOPS metadata/MAC preserved; no regeneration, decryption or modification.",
+    "ownerProcedure": "Wiki proposal: fresh Internal recovery; private native role/group/module inventory readback; generate RBAC-only review from corrected helpers without owner credentials/certificate/bundle; compare all rules and both host groups; retain protected record identifying old encrypted plan as historical. No native write needed on a matching readback; discrepancies require a separate attended owner-reviewed role/group-only diff."
+  },
+  "wiki": {
+    "page": "Zabbix.md",
+    "relatedPages": [
+      "Microsoft-Entra-ID.md",
+      "Cloudflare-Tunnel.md",
+      "Monitoring-and-Alerts.md"
+    ],
+    "status": "Unpublished proposal only; complete diff and local Wiki commit supplied in correction PR for ChatGPT/security review; no Wiki push.",
+    "claimCorrection": "objectidentifier is an Entra-supplied reserved SAML claim, not a custom claim to create.",
+    "claimSource": "https://learn.microsoft.com/en-us/entra/identity-platform/reference-claims-customization#saml-restricted-claim-set"
+  },
+  "outstandingProductionGates": [
+    "Independent corrected effective-rule/group readback",
+    "Operator and Viewer browser authorization and action denials",
+    "Unassigned and assigned-but-unmapped/missing/overage/unrelated-group users",
+    "All group overlaps",
+    "Downgrade/removal/offboarding with an already-open session and fresh assertion",
+    "Access session revocation/saved-token rejection and native logout/old-cookie rejection",
+    "Certificate expiry ownership, rotation and retired-key rejection; native toolkit NotAfter enforcement is not claimed",
+    "Independent Access/JWT/origin and browser-cookie/audit qualification",
+    "Fresh independent break-glass outage/negative-password acceptance",
+    "Backup/isolated restore, historical capacity and unattended Kubernetes API token lifecycle"
+  ],
+  "sourceSha256": {
+    "scripts/zabbix/build_access_bundle.py": "38d36c8f8f68032b1747342da383cd7981c470d50c8903a72d62204e48a03651",
+    "scripts/tests/test_zabbix_access.py": "4338ff3bd6b3a71c445ec4618d7db1e7f457128aec82496ba46f2622b99a5cce",
+    "scripts/tests/fixtures/zabbix/modules-8.0.0.json": "1eb5a8db5d330b7e577052d4b87dc965127d62c58cff3d890104a1f371c7fedb",
+    "scripts/ci/detect_changes.py": "83b8d67b0313c9e9b138eed37e1f861e17d14b518d55a9f0eae0bb5138bfba81",
+    "scripts/ci/tests/test_detect_changes.py": "c5931b87e7e88ed408677d9c5e0ea6a52d6c5e7fb3db70aef8bb05d28278b659"
+  }
+}
