@@ -1,0 +1,554 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "issue": "https://github.com/RovxBot/homelab-infra/issues/2343",
+  "sourceRevision": "3b40001df329040e8c936e3c906dd71a27d1abc7",
+  "preparationPR": "https://github.com/RovxBot/homelab-infra/pull/2358",
+  "decision": "no-go: disposable timing qualification unavailable; production recovery-access and protected preflight gates incomplete",
+  "scope": "Environment investigation and read-only production snapshot only; qualification execution did not occur.",
+  "productionWrites": [],
+  "productionCSRApprovals": 0,
+  "canaryActivations": 0,
+  "wikiChanges": 0,
+  "environmentAssessment": {
+    "status": "unavailable",
+    "required": {
+      "Talos": "v1.13.3",
+      "Kubernetes": "v1.34.1",
+      "workerArchitecture": "amd64"
+    },
+    "workstationObserved": {
+      "os": "Darwin",
+      "architecture": "arm64",
+      "memoryBytes": 17179869184,
+      "talosctlClient": "v1.11.5",
+      "dockerContext": "desktop-linux",
+      "dockerServer": "unavailable: daemon socket connection failed",
+      "qemuSystemX86_64": "unavailable on PATH and checked Homebrew location",
+      "qemuSystemAarch64": "unavailable on PATH",
+      "otherRuntimeCLIs": "podman, limactl, colima, multipass and virsh unavailable on PATH"
+    },
+    "localOptions": [
+      "Docker Desktop application exists but its daemon is not running. No daemon was started and no cluster was created.",
+      "Talos-in-Docker is an upstream-supported functional test option, but container mode and Apple Silicon would need explicit applicability assessment before using its observations to bound amd64 bare-metal recovery.",
+      "QEMU would require provisioning tools and a new environment. The upstream darwin/arm64 QEMU kexec report is an additional caveat, not an observed local failure or proof that v1.13.3 cannot run.",
+      "No provisioned disposable amd64 endpoint or VM credentials were supplied or discovered through the available cluster adapter; that adapter is production read-only diagnostics, not a VM provisioner."
+    ],
+    "credentialsAndIdentity": "No production secrets, identities, machine configurations or CAs were copied into any disposable environment. No test identities were generated because no environment was started.",
+    "smallestSafeAlternative": "Allocate an isolated amd64 Linux/KVM host or two disposable amd64 VMs (one control plane and one worker). Pin Talos 1.13.3 and every Kubernetes component, including kubelet, to 1.34.1; generate a new cluster CA, node identities and admin credentials. Use a worker with documented CPU/RAM/disk and load comparable to metal8. Keep all test state and credentials outside Git and production contexts. This minimal fixture can qualify Talos/kubelet/CSR/Metrics API behavior; it does not establish Longhorn or native monitoring recovery without representative fixtures and observation.",
+    "noProductionSubstitute": "Do not use metal8, another production node, a production namespace, a kind/kubeadm cluster or a client dry-run as a substitute for the missing Talos timing environment."
+  },
+  "configurationReproduction": {
+    "status": "not run",
+    "basis": "Authenticated protected review retained in source revision, observed 2026-11-29T08:02:53Z; not a fresh Talos read in this task.",
+    "baseline": {
+      "serverTLSBootstrap": "unset",
+      "rotateCertificates": true,
+      "anonymousAuthentication": false,
+      "webhookTokenAuthentication": true,
+      "authorizationMode": "Webhook",
+      "staticServingFilesConfigured": false,
+      "nodeIPConfigured": true,
+      "skipNodeRegistration": false,
+      "customControllerManagerSigningFlags": []
+    },
+    "candidateOnlyDifference": "machine.kubelet.extraConfig.serverTLSBootstrap: true",
+    "restoration": "Exact complete disposable pre-change config, with the field absent as originally captured; no PKI deletion, CA/signing-duration change, reboot or forced process restart.",
+    "inventory": "Use only disposable node names, UIDs, DNS and IP SANs with independent test inventory. Never copy metal8 identity or production node configuration.",
+    "parityGate": "Before timing, verify actual Talos/Kubernetes versions and effective kubeletspec, authn/authz, client rotation, node registration and signing policy. Fail closed on configuration drift."
+  },
+  "qualificationExecution": {
+    "status": "not run",
+    "runs": [],
+    "observedDurationsSeconds": {
+      "configurationApplication": null,
+      "kubeletReconciliation": null,
+      "csrCreation": null,
+      "individualCSRReviewAndAuthorization": null,
+      "signing": null,
+      "certificateInstallation": null,
+      "configurationRestoration": null,
+      "restoredKubeletReconciliation": null,
+      "metricsRecovery": null,
+      "nativeMonitoringRecovery": null,
+      "restorationPlusRecovery": null,
+      "totalInterruption": null
+    },
+    "requiredTrials": [
+      "Baseline and one-field dry-run, followed by normal no-reboot apply; record API return separately from persisted config, effective kubeletspec, kubelet reconciliation, CSR appearance and first endpoint behavior.",
+      "Successful individual-CSR path: independently verify inventory, requester, PKCS#10 signature/key/subject/exact SANs/usages/expiry; bind owner authorization and approval to the exact request DER, UID and resourceVersion. Re-fetch and reject changed spec/status. Verify issued chain/IP SAN/key/lifetime and installed leaf fingerprint before credentials are sent.",
+      "Restore exact prior config after issuance; verify semantic equality and effective kubelet reconciliation, then original serving behavior, fresh advancing Metrics API samples and independent health/monitoring. Record any retained issued certificate; config restoration is not revocation or guaranteed old-leaf restoration.",
+      "No-approval and missed-cutoff paths: restore while CSR is pending, and after a timed-out apply with unknown completion. Never approve a late, mismatching, replaced or backlog CSR. Include bounded read/write timeouts in the recovery clock.",
+      "Repeat normal and abort/restore paths under documented representative load, with independent watcher/operator access, workload readiness/restart baseline, network and storage checks. Retain each run, worst case and variability rather than a single best observation."
+    ],
+    "measurementContract": "Use a monotonic clock starting before apply submission and timestamp each observed phase independently. Sample source freshness and endpoint installation, not just CLI success. Native Zabbix item and trigger recovery and Gatus endpoint behavior must be independently observed where included in the maintenance promise; Ready Pods do not prove those signals. No fabricated monitoring-recovery result from an unconfigured fixture."
+  },
+  "deadlineAssessment": {
+    "status": "unavailable",
+    "reviewAndAuthorizationBy30Seconds": "not run",
+    "issuanceInstallationAndRecoveryBy60Seconds": "not run",
+    "restorationAndRecoveryWithinReserved60Seconds": "not run",
+    "totalInterruptionWithin120Seconds": "not run",
+    "conclusion": "Neither achievable nor disproved by this task. No measured basis exists to authorize the current deadlines, declare them unrealistic, or substitute a larger numerical maintenance window.",
+    "ownerReviewProposal": "Keep the existing no-go gate. After applicable repeated measurements, review a fixed window that covers the full identity-review/authorization duration, installation and source/monitoring recovery, plus a separately measured worst-case abort/restore/recovery reserve, command timeouts, actual polling cadence and explicit variability margin. Change the schedule before execution if measurements exceed 30/60/120; preserve all identity, TLS, authorization and freshness checks. Do not extend a running canary clock."
+  },
+  "productionPreflight": {
+    "status": "not run",
+    "scope": "Partial preflight snapshot collected; complete protected gate not run and not permission to activate. Recollect immediately before any separately authorized future window.",
+    "snapshotUTC": {
+      "apiReadsStart": "2026-11-29T08:46:50.781593+00:00",
+      "apiReadsEnd": "2026-11-29T08:46:51.125656+00:00",
+      "networkAndMetricsObservedAt": "2026-11-29T08:47:46.493518+00:00",
+      "fluxObservedAt": "2026-11-29T08:45:24.341987+00:00"
+    },
+    "access": {
+      "adapter": "verified: read-only k8s-MCP; namespace-wide read scope, no Talos/workstation/CSR/replica APIs",
+      "defaultKubeconfig": "failed: server CA verification; no TLS bypass used",
+      "documentedEntraKubeconfig": "verified: authenticated strict-TLS read access; used for replica/engine inventory, source freshness and read-only Cilium status commands",
+      "talosRecovery": "unavailable: default talosconfig has no context/endpoints; documented talosconfig-entra and recovery talosconfig paths absent",
+      "protectedCompleteMetal8Config": "unavailable at documented private staging path",
+      "secondTerminalRecoveryAndOwnerInventory": "not run; owner-present independently authenticated recovery terminal, complete config/rollback and exact approved identity/SAN inventory remain required"
+    },
+    "target": {
+      "name": "metal8",
+      "Talos": "v1.13.3",
+      "kubelet": "v1.34.1",
+      "architecture": "amd64",
+      "nodeIdentitySHA256": "3c0a742898261140b32db8bd435a5b6e0b0082c636d50d800600378906b69ef2",
+      "privateInventoryLANAddressMatchesNode": true
+    },
+    "nodes": {
+      "status": "verified",
+      "count": 8,
+      "ready": 8,
+      "pressureOrNetworkUnavailable": []
+    },
+    "workloads": {
+      "status": "verified",
+      "podRecords": 202,
+      "phases": {
+        "Running": 172,
+        "Succeeded": 21,
+        "Failed": 9
+      },
+      "runningReady": 172,
+      "deploymentsAtDesiredReadyCount": 78,
+      "deploymentsTotal": 78,
+      "metal8Phases": {
+        "Running": 13,
+        "Succeeded": 6,
+        "Failed": 2
+      },
+      "metal8RunningReady": 13,
+      "metal8RunningPodBaseline": [
+        {
+          "namespace": "gpu-operator",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "8abe9d6156e02a294afb9b153ac0ba4fb2579563274e59f0433ee60aa9c29458",
+          "containers": [
+            {
+              "name": "worker",
+              "restartCount": 4
+            }
+          ]
+        },
+        {
+          "namespace": "kube-system",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "caac8955bdd4e684bcc4e41a1e3432a6f85fcdc40ae96516a4dc3901a21ecd23",
+          "containers": [
+            {
+              "name": "cilium-agent",
+              "restartCount": 4
+            }
+          ]
+        },
+        {
+          "namespace": "kube-system",
+          "ownerKinds": [
+            "ReplicaSet"
+          ],
+          "identitySHA256": "d5a60e00aef28aa5f0665aeace7803b9e99af7c99a4dd7d506c7553e51588b41",
+          "containers": [
+            {
+              "name": "coredns",
+              "restartCount": 5
+            }
+          ]
+        },
+        {
+          "namespace": "kube-system",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "583de74613c3e3078745af6058a58911190f4694a8af0ff2f57f9d9e9f0acfc7",
+          "containers": [
+            {
+              "name": "kube-proxy",
+              "restartCount": 6
+            }
+          ]
+        },
+        {
+          "namespace": "kubescape",
+          "ownerKinds": [
+            "ReplicaSet"
+          ],
+          "identitySHA256": "99e86f9028392ec397968d0539e9a430ada9b0bfa7a480df7a6912c879752c44",
+          "containers": [
+            {
+              "name": "kubescape",
+              "restartCount": 0
+            }
+          ]
+        },
+        {
+          "namespace": "kubescape",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "7d8cd9320f74f686be659423e84580ca8981730f2908c3d6a10b45b9eeca2d09",
+          "containers": [
+            {
+              "name": "node-agent",
+              "restartCount": 0
+            }
+          ]
+        },
+        {
+          "namespace": "kubescape",
+          "ownerKinds": [
+            "ReplicaSet"
+          ],
+          "identitySHA256": "ee9ef7f7ccc6f0bc4cb48fd8adc1cc624c142ac59eb16888727741c8c9f60053",
+          "containers": [
+            {
+              "name": "operator",
+              "restartCount": 0
+            }
+          ]
+        },
+        {
+          "namespace": "kubescape",
+          "ownerKinds": [
+            "ReplicaSet"
+          ],
+          "identitySHA256": "82dd8b24971795be063dd2e744c70b5199c8677700b7364ed4cd5fd814a7c7d4",
+          "containers": [
+            {
+              "name": "receiver",
+              "restartCount": 0
+            }
+          ]
+        },
+        {
+          "namespace": "longhorn-system",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "10da3de168688f8ec84e9342f00983449665789668cee78164fb8cca4f885a69",
+          "containers": [
+            {
+              "name": "engine-image-ei-2f3240cb",
+              "restartCount": 3
+            }
+          ]
+        },
+        {
+          "namespace": "longhorn-system",
+          "ownerKinds": [
+            "InstanceManager"
+          ],
+          "identitySHA256": "863b7f6b7a03badd7b6cce00e055c7ffea2fb959bce4e60ae4569b555003ec9b",
+          "containers": [
+            {
+              "name": "instance-manager",
+              "restartCount": 0
+            }
+          ]
+        },
+        {
+          "namespace": "longhorn-system",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "4ea505bc752cbd57b7a2c8aed64c0c8ae35990c0c1a14f83e194052299934d2a",
+          "containers": [
+            {
+              "name": "longhorn-csi-plugin",
+              "restartCount": 3
+            },
+            {
+              "name": "longhorn-liveness-probe",
+              "restartCount": 3
+            },
+            {
+              "name": "node-driver-registrar",
+              "restartCount": 3
+            }
+          ]
+        },
+        {
+          "namespace": "longhorn-system",
+          "ownerKinds": [
+            "DaemonSet"
+          ],
+          "identitySHA256": "8c60bc0c3baa8614d743de50f9d64575d639c55faf5d18488b3a4e047fc42b8c",
+          "containers": [
+            {
+              "name": "longhorn-manager",
+              "restartCount": 3
+            },
+            {
+              "name": "pre-pull-share-manager-image",
+              "restartCount": 3
+            }
+          ]
+        },
+        {
+          "namespace": "wger",
+          "ownerKinds": [
+            "ReplicaSet"
+          ],
+          "identitySHA256": "1ebdb9b08567913328564b6b2b07bcce015f7f21431f0064d5ee866f92db8800",
+          "containers": [
+            {
+              "name": "celery-worker",
+              "restartCount": 15
+            }
+          ]
+        }
+      ],
+      "metal8InstanceManagerDisruptionsAllowed": 0,
+      "limits": "Readiness and cumulative restart snapshot only; no application transaction/I/O acceptance or safe-drain/N-1 claim."
+    },
+    "existingTerminalFailuresOnMetal8": [
+      {
+        "namespace": "longhorn-system",
+        "job": "longhorn-latest-backup-retention-29932140",
+        "finishedAt": [
+          "2026-11-29T07:11:10Z"
+        ],
+        "exitCodes": [
+          1
+        ]
+      },
+      {
+        "namespace": "monitoring",
+        "job": "security-admission-observer-29932072",
+        "finishedAt": [
+          "2026-11-29T03:52:30Z"
+        ],
+        "exitCodes": [
+          1
+        ]
+      }
+    ],
+    "terminalFailureDisposition": "Unresolved baseline findings, not caused by this task. Latest successful replacement exists for the security-admission-observer; backup-retention failure still requires owner/ChatGPT classification. No cleanup, retry or repair performed.",
+    "longhorn": {
+      "status": "verified",
+      "volumeRecords": 47,
+      "attachedHealthy": 38,
+      "detachedUnknown": 9,
+      "degradedOrFaulted": 0,
+      "replicaRecords": 141,
+      "runningReplicas": 114,
+      "stoppedReplicas": 27,
+      "attachedVolumesVerifiedThreeRWOnDistinctNodes": 38,
+      "metal8RunningReplicas": 6,
+      "metal8StoppedReplicas": 2,
+      "metal8AttachedVolumes": 1,
+      "metal8Placement": [
+        {
+          "volumeSHA256": "597d5cd8d9de1e93370735081df9971289b407100d7a2689b1319b1cfbc860a1",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        },
+        {
+          "volumeSHA256": "e3e80c3a92fb1fbdd67e02570894767b723d3e1098d7be243e86d01a44c46691",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        },
+        {
+          "volumeSHA256": "e7de68fb950dd889a75892374bf603192bbbbd5956947f2bdef677862f6d238d",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        },
+        {
+          "volumeSHA256": "bf423ba94286def76c7fd21e69eeed4c0fd880846f4823906a767231603b3393",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        },
+        {
+          "volumeSHA256": "ea084e73673f6ab7f1bac2dd69d1790a53fc719da57c12f48a88916082e70362",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        },
+        {
+          "volumeSHA256": "22baa5db3ba963d4aa5c1f4eb626e017741a431870c6ded6bd145f015ed90f9e",
+          "runningRWNodes": [
+            "metal2",
+            "metal4",
+            "metal5"
+          ]
+        },
+        {
+          "volumeSHA256": "8579df006790a44959df6fac0d2e63d510b6b33bc778604d72a1948e98777afd",
+          "runningRWNodes": [
+            "metal6",
+            "metal7",
+            "metal8"
+          ]
+        }
+      ],
+      "allLonghornNodesReadyAndSchedulable": true,
+      "limits": "Detached/stopped records are retained separately, not represented as active healthy replicas. No data I/O, backup restore or node-failure test performed."
+    },
+    "network": {
+      "status": "verified",
+      "agentCount": 8,
+      "allAgentsKubernetesAndCiliumOK": true,
+      "allAgentsReportEightOfEightPeers": true,
+      "allAgentsPortmap": true,
+      "policyEnforcement": "never",
+      "ciliumNodeLANAddressesMatchKubernetes": true,
+      "allNodeInternalIPsInAcceptedLAN": true,
+      "kubeProxyClusterCIDRMatchesCilium": true,
+      "daemonsets": [
+        {
+          "name": "cilium",
+          "desired": 8,
+          "ready": 8
+        },
+        {
+          "name": "kube-proxy",
+          "desired": 8,
+          "ready": 8
+        }
+      ],
+      "talosCNIConflistAndPortmapFileRead": "unavailable without Talos recovery credential"
+    },
+    "monitoring": {
+      "status": "verified",
+      "meaning": "Source/readiness baseline only; monitoring recovery timing not run.",
+      "apiReadyz": "ok",
+      "metricsNodes": 8,
+      "metricsSampleAgeSecondsAtReadback": {
+        "metal0": 12.494,
+        "metal2": 11.494,
+        "metal3": 16.494,
+        "metal4": 10.494,
+        "metal5": 16.494,
+        "metal6": 7.494,
+        "metal7": 12.494,
+        "metal8": 15.494
+      },
+      "metricsWindows": [
+        "30.232s",
+        "30.569s",
+        "30.349s",
+        "30.209s",
+        "30.243s",
+        "30.301s",
+        "30.216s",
+        "30.191s"
+      ],
+      "gatusRunningReadyPods": 1,
+      "zabbixReadyPods": 4,
+      "zabbixContainerRestarts": 0,
+      "nativeZabbixItemTriggerAndGatusEndpointReadback": "not run; Pod readiness is not semantic monitoring acceptance"
+    },
+    "flux": {
+      "status": "verified",
+      "count": 27,
+      "readyAtSourceRevision": 27
+    },
+    "servingCSRInventory": {
+      "status": "verified",
+      "total": 0,
+      "pending": 0
+    },
+    "canaryObjects": {
+      "status": "verified",
+      "jobAbsent": true,
+      "serviceAccountAbsent": true,
+      "retainedFixtureSuspended": true
+    },
+    "privateRawReadbackSHA256": {
+      "nodes": "509013e960d263a16b49d53715c84ae61dcf640b6e3d156c31eea74117d711a2",
+      "pods": "3113e2778c968fc9b920cb616e8f2101a97aeaee74d0329d525d79a80083430b",
+      "replicas": "1107f484bb2660a96defcb74dc49b252942e48859dbc2e0881cd4305779888f5",
+      "engines": "21a9885901fe9b7e92eded2c494409f6c3e22ca2b5ceabd31ba4473ffb065281",
+      "volumes": "122592678f757fd40812b12ebc6496d6b9cc9602bb9b1802676073faeaa2294e",
+      "csr": "2b65052e46edb31ebae7ea1ecac326d5dca6040a12edf682161492101acabd5d",
+      "deployments": "a771357b4ce99d705fbd5015782ec23e85241a234b4527b5f62667d0fa849bbb",
+      "pdb": "d9849aeae0406da5ef8a42dbdce86bbde613c0b15ec2dfecc6ce38effd72a448"
+    },
+    "remainingGates": [
+      "Provision representative disposable Talos environment and retain measured normal/abort/restore/recovery evidence.",
+      "Make independently trusted Talos recovery access available and verify it read-only against metal8 from the recovery terminal.",
+      "Privately stage exact complete current config, one-field candidate, rollback, dry-run and owner-approved Node/requester/SAN inventory; none was staged by this task.",
+      "Classify pre-existing terminal Job failures and verify required recovery-point availability.",
+      "Obtain semantic native monitoring baseline and define actual recovery signals/cadences.",
+      "Recollect protected preflight immediately before a separately owner-authorized canary; this snapshot will age."
+    ]
+  },
+  "automaticApproverDecisions": {
+    "recommendedBySidero": {
+      "repository": "alex1989hu/kubelet-serving-cert-approver",
+      "release": "v0.12.1",
+      "commit": "f72897c68e38185aeca848952d10a094054642ba",
+      "decision": "failed SAN/node-ownership qualification; do not deploy as-is. Prefer upstream resolution or another maintained upstream with qualified identity controls; do not write a custom controller.",
+      "preserved": true
+    },
+    "maintainedAlternative": {
+      "repository": "postfinance/kubelet-csr-approver",
+      "release": "v1.2.15",
+      "commit": "4d9716dfd4174b81ba3c3a77e122fbcca192c19b",
+      "decision": "not accepted as a drop-in; do not enable DNS/hostname bypasses or solve identity validation with a local fork. Manual single-CSR canary remains bounded; unattended rotation remains a separate gate.",
+      "preserved": true
+    }
+  },
+  "documentation": {
+    "wikiCheckoutRevision": "ef7fc62eecf66e4bef68c5273a4125dce426a287",
+    "consultedPages": [
+      "Talos-Linux",
+      "Cilium",
+      "Longhorn-Maintenance",
+      "Backup-and-Recovery"
+    ],
+    "publication": "not run; explicitly prohibited; existing review-only Wiki patch unchanged"
+  },
+  "handoff": {
+    "reviewer": "ChatGPT",
+    "nextSmallestAction": "Provide the isolated amd64 fixture and separately make the protected Talos recovery credential available through the approved local mechanism, then run the retained qualification protocol. Keep production canary blocked.",
+    "issueState": "open; no rollout or acceptance gate closed"
+  },
+  "sources": [
+    "https://docs.siderolabs.com/talos/v1.13/platform-specific-installations/local-platforms/qemu",
+    "https://docs.siderolabs.com/talos/v1.13/platform-specific-installations/local-platforms/docker",
+    "https://github.com/siderolabs/talos/issues/13769",
+    "https://github.com/RovxBot/homelab-infra/blob/3b40001df329040e8c936e3c906dd71a27d1abc7/infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-review.json",
+    "https://github.com/RovxBot/homelab-infra/wiki/Talos-Linux",
+    "https://github.com/RovxBot/homelab-infra/wiki/Cilium"
+  ]
+}
