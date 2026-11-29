@@ -1,0 +1,581 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "issues": [
+    2343,
+    2340
+  ],
+  "qualifiedSourceCommit": "a91ef8e8404f3c4561fccc0a58a8f352171c53aa",
+  "scope": "Disposable fixtures; no production cluster contact or writes; not a Talos/container-runtime rollout.",
+  "status": "verified local qualification; production acceptance pending",
+  "sourceSha256": {
+    "infra/zabbix/server.yaml": "34f181140c7b9781d44c37ac9b0cdfea786b1684f2203063c25740c73e1447de",
+    "infra/zabbix/kustomization.yaml": "bddd0e92b5573402a05c3c1389b3933ca7c99f1d11c67939c80662ee1734e4b1",
+    "infra/zabbix/kubernetes/api-health.sh": "f16d9ce31592e2d769cbf06e95d53ef39ee841d62971579aa3ca15b702d72083",
+    "infra/zabbix/kubernetes/api-reader.yaml": "96e70b5f89aa9474d971df567884b07dec3781a970fecba7437f3b164416b572",
+    "scripts/zabbix/build_kubernetes_profile.py": "b6538d2edfb87d6e7ca2e77203bc53705eb5955f4dddd867d6ebb4a695eb2806"
+  },
+  "mechanisms": {
+    "httpAgent": "Zabbix 8.0.0 header strings go to curl_slist/HTTPHEADER; no supported bearer-file consumer.",
+    "secretText": "DB/config-cache value requires manual update.",
+    "vault": "Supported vault providers require infrastructure/credential management outside this scope.",
+    "externalCheck": "Native supported filename-only item keys preserve kube.get.livez and kube.get.readyz identities.",
+    "client": "Existing pinned image GNU Wget 1.25.0; curl absent. Configuration pipe rejected by this build; protected regular request file in bounded tmpfs is used instead."
+  },
+  "versionPins": {
+    "zabbixServerImage": "zabbix/zabbix-server-pgsql:ubuntu-8.0.0@sha256:1bbfd3fec8fa61ab1dc9bd048b0e46935724d09de315d825300274632d3af5a7",
+    "serverRevision": "c81e276e505924eaa115d0aa4bb81c388233f924",
+    "frontendImage": "zabbix/zabbix-web-nginx-pgsql:ubuntu-8.0.0@sha256:2f574332d548bc324ab7d5b96f93f3ff3d34ba7ca55edb7839a2dbba4dcb41ec",
+    "postgresImage": "postgres:17.12@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7",
+    "kubernetes": "1.34.1",
+    "kubeAPIServerSHA256": "a170577ea20f8c37a522114a259c36ec4ed397482d8f282c265248dedf2216c3",
+    "kubeletSHA256": "5a72c596c253ea0b0e5bcc6f29903fd41d1d542a7cadf3700c165a2a041a8d82",
+    "etcdArchiveSHA256": "4d5f3101daa534e45ccaf3eec8d21c19b7222db377bcfd5e5a9144155238c105",
+    "imageProvenance": "Reused verified extracted image layers recorded in 2026-11-29-rbac-correction.json; schema SHA256 checked, native binary/API report 8.0.0."
+  },
+  "resourceBudget": {
+    "newPods": 0,
+    "newContainers": 0,
+    "newImages": 0,
+    "newServices": 0,
+    "newPVCs": 0,
+    "newRequests": {
+      "cpu": "0",
+      "memory": "0"
+    },
+    "serverUnchanged": {
+      "requests": {
+        "cpu": "500m",
+        "memory": "1Gi"
+      },
+      "limits": {
+        "cpu": "1500m",
+        "memory": "2Gi"
+      }
+    },
+    "requestScratchMemoryCap": "1Mi inside server memory limit",
+    "wholeStackIncludingAccess": {
+      "cpuRequest": "1550m",
+      "cpuLimit": "4300m",
+      "memoryRequest": "3712Mi",
+      "memoryLimit": "6400Mi"
+    },
+    "observation": {
+      "scope": "one native-image request in namespace/bwrap, not production peak or aggregate process-tree memory",
+      "wallSeconds": 0.057,
+      "userCPUSeconds": 0.0089,
+      "systemCPUSeconds": 0.002,
+      "maximumProcessRSSKiB": 27252
+    },
+    "capacityGate": "No production peak/N-1 approval; measure poller queue, native freshness, normal/build peaks and DB growth after rollout."
+  },
+  "validation": {
+    "nativeSuite": "39 tests passed, no skips through committed disposable initializer",
+    "staticAndCIRouting": "50 CI-selector tests passed",
+    "schema": "18 valid, 0 invalid/errors; 2 unchanged Flux CRDs skipped",
+    "CEL": "7 passes, no fail/warn/error/skip on changed server and namespace; real 1.20.0 CLI",
+    "preservation": {
+      "baselineObjects": 19,
+      "proposedObjects": 20,
+      "unchangedExisting": 18,
+      "changed": [
+        [
+          "Deployment",
+          "zabbix-server"
+        ]
+      ],
+      "added": [
+        [
+          "ConfigMap",
+          "zabbix-api-checks-c6h2t28hfm"
+        ]
+      ]
+    },
+    "transport": {
+      "wrongCA": "verified rejection",
+      "wrongSAN": "verified rejection",
+      "expiredCertificate": "verified rejection",
+      "redirects": "verified not followed",
+      "reflectedAuthorization": "only normalized statuses left the helper; raw header not retained",
+      "processExposure": {
+        "result": "credential absent from observed argv/environment",
+        "processesObserved": 5
+      },
+      "requestFile": "tmpfs; mode 0600 while in use; removed on completion",
+      "directChecks": [
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 204,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 302,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 307,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 403,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 418,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 500,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 503,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 599,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        }
+      ]
+    },
+    "tlsNative": {
+      "scope": "controlled HTTPS responses; authentication statuses simulated in this TLS-only fixture",
+      "wrongCA": "verified rejection",
+      "wrongSAN": "verified rejection",
+      "expiredCertificate": "verified rejection",
+      "redirects": "verified not followed",
+      "reflectedAuthorization": "only normalized statuses left the helper; raw header not retained",
+      "directChecks": [
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 302,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 403,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 500,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 503,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        }
+      ],
+      "nativeZabbix": {
+        "itemIds": {
+          "kube.get.livez": "72129",
+          "kube.get.readyz": "72130"
+        },
+        "importAndReimport": "verified",
+        "historyContinuity": "seeded history retained; same item IDs",
+        "tlsFreshnessRecovery": {
+          "result": "verified; no saved values during TLS failure; remained open after two resumed polls",
+          "events": [
+            {
+              "eventid": "3",
+              "clock": "1795915896",
+              "value": "1",
+              "objectid": "33216"
+            },
+            {
+              "eventid": "4",
+              "clock": "1795915897",
+              "value": "1",
+              "objectid": "33217"
+            },
+            {
+              "eventid": "5",
+              "clock": "1795916049",
+              "value": "0",
+              "objectid": "33216"
+            },
+            {
+              "eventid": "6",
+              "clock": "1795916050",
+              "value": "0",
+              "objectid": "33217"
+            }
+          ]
+        }
+      }
+    },
+    "admissionAndRBAC": {
+      "readerPermissions": [
+        {
+          "method": "GET",
+          "path": "/livez",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/readyz",
+          "status": 200
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/nodes",
+          "status": 403
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/pods",
+          "status": 403
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/secrets",
+          "status": 403
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/namespaces/zabbix/serviceaccounts/zabbix-api-reader/token",
+          "status": 403
+        }
+      ],
+      "restrictedV1_34Admission": "server Pod accepted with dryRun=All",
+      "negativeControl": "hostNetwork rejected HTTP 403"
+    },
+    "authenticationStatusNative": {
+      "wrongCA": "verified rejection",
+      "wrongSAN": "verified rejection",
+      "expiredCertificate": "verified rejection",
+      "redirects": "verified not followed",
+      "reflectedAuthorization": "only normalized statuses left the helper; raw header not retained",
+      "processExposure": {
+        "result": "credential absent from observed argv/environment",
+        "processesObserved": 5
+      },
+      "requestFile": "tmpfs; mode 0600 while in use; removed on completion",
+      "directChecks": [
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 204,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 302,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 307,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 403,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 418,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 500,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 503,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 599,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": null,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        }
+      ],
+      "nativeZabbix": {
+        "itemIds": {
+          "kube.get.livez": "72129",
+          "kube.get.readyz": "72130"
+        },
+        "importAndReimport": "verified",
+        "historyContinuity": "seeded history retained; same item IDs"
+      },
+      "switchEvents": [
+        {
+          "eventid": "2",
+          "clock": "1795917129",
+          "value": "1",
+          "objectid": "33216"
+        },
+        {
+          "eventid": "3",
+          "clock": "1795917130",
+          "value": "1",
+          "objectid": "33217"
+        }
+      ]
+    },
+    "independentPodRevocation": {
+      "scope": "real Kubernetes 1.34.1 Pod-bound TokenRequests; separate unstarted disposable Pod",
+      "beforeDeletion": 200,
+      "oldCredentialAfterDeletionAndLeeway": 401,
+      "sameNameNewPodUID": true,
+      "newCredential": 200,
+      "oldCredentialStillRejected": 401,
+      "checks": [
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        }
+      ]
+    },
+    "shell": "POSIX sh -n and checksum-verified ShellCheck 0.11.0 passed",
+    "credentialLifecycle": {
+      "kubeletRotation": "verified",
+      "requestedAndActualTTLSeconds": 600,
+      "rotationAfterSeconds": 477,
+      "oldTokenElapsedExpiry": "401 after actual exp plus issuer leeway",
+      "wrongAudience": "401",
+      "podDeletionRevocation": "401",
+      "standardClient": "existing image GNU Wget 1.25.0; temporary regular config in memory volume",
+      "directChecks": [
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "readyz",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 401,
+          "result": "verified"
+        },
+        {
+          "endpoint": "livez",
+          "expectedStatus": 200,
+          "result": "verified"
+        }
+      ],
+      "nativeZabbix": {
+        "itemIds": {
+          "kube.get.livez": "72129",
+          "kube.get.readyz": "72130"
+        },
+        "importAndReimport": "verified",
+        "historyContinuity": "seeded history retained; same item IDs",
+        "rotationWithoutRestart": "verified; old credential expired, fresh 200 sampling continued",
+        "serverProcessRecreation": "verified with the same actual kubelet projection",
+        "expiryProblemRecovery": {
+          "result": "verified; remained open after two resumed polls",
+          "events": [
+            {
+              "eventid": "4",
+              "clock": "1795917009",
+              "value": "1",
+              "objectid": "33216"
+            },
+            {
+              "eventid": "5",
+              "clock": "1795917010",
+              "value": "1",
+              "objectid": "33217"
+            },
+            {
+              "eventid": "7",
+              "clock": "1795917216",
+              "value": "0",
+              "objectid": "33216"
+            },
+            {
+              "eventid": "8",
+              "clock": "1795917217",
+              "value": "0",
+              "objectid": "33217"
+            }
+          ]
+        },
+        "podRecreation": "new Pod UID/credential; old token 401, fresh token 200"
+      },
+      "containerRuntime": "disposable CRI stub; no containers executed",
+      "podExecution": "Pending; native image clients run with bwrap outside the Pod"
+    },
+    "exportIdentity": {
+      "UUIDs": 167,
+      "unchangedFingerprintSHA256": "4879c5f95a1a84f011fc3efa0cfcecca77d3801f9e4930b8954660dfe55f7238"
+    }
+  },
+  "sources": [
+    "https://www.zabbix.com/documentation/8.0/en/manual/config/items/itemtypes/http",
+    "https://github.com/zabbix/zabbix/blob/c81e276e505924eaa115d0aa4bb81c388233f924/src/libs/zbxhttp/http.c",
+    "https://www.zabbix.com/documentation/8.0/en/manual/config/items/itemtypes/external",
+    "https://github.com/zabbix/zabbix/blob/c81e276e505924eaa115d0aa4bb81c388233f924/src/libs/zbxpoller/checks_external.c",
+    "https://www.zabbix.com/documentation/8.0/en/manual/config/macros/secret_macros",
+    "https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/"
+  ],
+  "pendingGates": [
+    "ChatGPT/security review and hosted CI (not awaited)",
+    "Reviewed merge and Flux/Talos server Pod rollout",
+    "In-place native import with all delete-missing disabled; preserve IDs/history and verify effective host overrides",
+    "Production actual audience/lifetime, replacement and fresh sampling beyond old expiry; no macro changes or server restart during rotation",
+    "Remove remaining old host/global Secret-text override after acceptance; bounded old credential expiry or separately approved UID revocation",
+    "Existing broader #2343/#2340 capacity, coverage, backup/restore and historical measurement gates unchanged"
+  ],
+  "fixtureSafety": [
+    "Disposable private user/mount/network namespaces; loopback only, no production kubeconfig/context input",
+    "Actual kube-apiserver and kubelet binaries; CRI stub never executes containers; Pod remains Pending",
+    "Pinned native server/frontend/PostgreSQL/Wget in bwrap use the actual projected directory, including its symlink replacement",
+    "Initializer-created disposable credentials only; no default passwords or credential arguments",
+    "Native server PID is signalled for restarts; process groups and parent-death handling prevent stale workers retaining old mounts",
+    "Retained values are only expected statuses, item/event IDs, timestamps, booleans, hashes and bounded metadata"
+  ],
+  "qualificationRuns": [
+    {
+      "suite": "real API/kubelet/native 200/401 lifecycle",
+      "sourceCommit": "f21c203fd0195629d789c4317de8ec042cd91bbb"
+    },
+    {
+      "suite": "final expanded status, TLS, credential-exposure and tmpfs checks",
+      "sourceCommit": "eb275a37e01c98fdb62f71c6680b73a661a8f794"
+    },
+    {
+      "suite": "native credential-switch and process-group cleanup",
+      "sourceCommit": "a91ef8e8404f3c4561fccc0a58a8f352171c53aa"
+    }
+  ],
+  "migration": "Review/merge, verify Flux server rollout, import existing native templates with update-existing and all delete-missing disabled, verify IDs/history and fresh samples beyond old-token rejection without restart/macro change, then remove residual old host/global Secret-text override. Requested TTL alone is not production acceptance.",
+  "rollback": "Restore prior HTTP-agent profile in place before reverting server mounts, with delete-missing disabled and a newly issued bounded attended token if needed. Preserve PostgreSQL/PVC/PV/history, reader RBAC, collector and access. No destructive production negative test is authorized here."
+}
