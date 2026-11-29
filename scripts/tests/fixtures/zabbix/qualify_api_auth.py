@@ -587,7 +587,7 @@ def qualify_tls(args, work, stack, log):
         active[0] = server
         threading.Thread(target=server.serve_forever, daemon=True).start()
     start()
-    for status in [200, 302, 401, 403, 500, 503]:
+    for status in [200, 204, 302, 307, 401, 403, 418, 500, 503, 599]:
         state['code'] = status
         before = state['requests']
         check.check(credential, status)

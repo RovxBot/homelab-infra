@@ -35,7 +35,7 @@ unset token
     END {
         # Wget uses 6 for auth failure, 8 for HTTP errors/redirect limit.
         # Transport/TLS/read failures must not turn an earlier 200 into health.
-        if (code ~ /^[2-5][0-9][0-9]$/ && (rc==0 || rc==6 || rc==8))
+        if (code ~ /^[0-9][0-9][0-9]$/ && (rc==0 || rc==6 || rc==8))
             print "HTTP/1.1 " code
         else
             print "Kubernetes API transport or credential file unavailable"
