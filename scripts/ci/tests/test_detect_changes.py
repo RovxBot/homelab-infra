@@ -169,7 +169,10 @@ class ComponentSelectionTests(unittest.TestCase):
         ),
     }
     TEST_MODULES = {
-        'zabbix': {'test_zabbix_kubernetes', 'test_zabbix_access', 'test_zabbix_usage'},
+        'zabbix': {
+            'test_zabbix_kubernetes', 'test_zabbix_access',
+            'test_zabbix_kubelet_resource', 'test_zabbix_usage',
+        },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_bridge_manifest',
             'test_koito_export_lastfm', 'test_koito_prepare_lastfm_import',
@@ -213,6 +216,13 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         if owner == 'longhorn':
             paths.add('scripts/tests/helpers/longhorn_retention.py')
         if owner == 'zabbix':
+            paths.update({
+                'ops/kubelet-serving-trust/canary/access.yaml',
+                'ops/kubelet-serving-trust/canary/job.yaml',
+                'ops/kubelet-serving-trust/canary/kustomization.yaml',
+                'ops/kubelet-serving-trust/canary/probe.py',
+                'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
+            })
             paths.add('scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz')
             paths.add('scripts/tests/fixtures/zabbix/SOURCE.json')
             paths.add('scripts/tests/fixtures/zabbix/COPYING')
@@ -254,12 +264,31 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                     self.assert_ids(checks, self.owner_ids[owner])
                     self.assertEqual(json.loads(checks['script_tests']), [f'test_{owner}*.py'])
                     self.assertEqual(checks['unit_tests'], 'true')
-                    self.assertEqual(checks['manifests'], str(path in manifest_inputs).lower())
+                    self.assertEqual(checks['manifests'], str(path in manifest_inputs or
+                        path.startswith('ops/kubelet-serving-trust/canary/')).lower())
                     for flag in ('ci_tests', 'gitea_tests', 'shell', 'workflows', 'renovate',
                                  'terraform', 'public_edge'):
                         expected = flag == 'shell' and path.endswith('.sh')
                         self.assertEqual(checks[flag], str(expected).lower(), flag)
                     self.assertEqual(json.loads(checks['terraform_matrix']), {'stack': []})
+
+    def test_canary_probe_and_each_manifest_select_tests_without_root_discovery(self):
+        # Independent exact paths: a probe-only or manifest-only PR must select
+        # both gates even if no Kustomize roots were supplied by the caller.
+        for path in (
+            'ops/kubelet-serving-trust/canary/probe.py',
+            'ops/kubelet-serving-trust/canary/access.yaml',
+            'ops/kubelet-serving-trust/canary/job.yaml',
+            'ops/kubelet-serving-trust/canary/kustomization.yaml',
+            'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
+            'ops/kubelet-serving-trust/canary/future-input.json',
+        ):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(json.loads(checks['script_tests']), ['test_zabbix*.py'])
+                self.assert_ids(checks, self.owner_ids['zabbix'])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertEqual(checks['manifests'], 'true')
 
     def test_mixed_components_union_exact_ids_once(self):
         for koito in self.reviewed_paths('koito'):

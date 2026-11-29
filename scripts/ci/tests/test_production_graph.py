@@ -39,6 +39,21 @@ class CombinedGraphTests(unittest.TestCase):
     def errors(self, entries):
         return graph.validate(wotlk() + entries)[0]
 
+    def test_canary_must_be_rendered_and_excluded_from_production(self):
+        root = 'ops/kubelet-serving-trust/canary'
+        canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')
+        rendered = {root: [canary]}
+        self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
+        self.assertTrue(graph.validate_isolation({}, wotlk()))
+        self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
+        # Reject direct ownership, transitive composition, and a copied resource
+        # with changed desired state, rather than only equal YAML documents.
+        for entry in (owner('canary', [], path='./' + root),
+                      owner('other', [canary]),
+                      owner('other', [{**canary, 'spec': {'suspend': False}}])):
+            with self.subTest(entry=entry):
+                self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
+
     def test_valid_cross_owner_reference(self):
         entries = [owner('consumer', [consumer()]), owner('secrets', [resource(name='credentials')])]
         self.assertEqual(self.errors(entries), [])

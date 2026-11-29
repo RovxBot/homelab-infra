@@ -15,6 +15,7 @@ FILENAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
 REQUIRED_ROOTS = {
     "clusters/home", "secrets", "ops/security-collector/acceptance",
     "ops/security-collector/acceptance/base", "ops/security-collector/acceptance/trigger",
+    "ops/kubelet-serving-trust/canary",
 }
 FLUX_API = "kustomize.toolkit.fluxcd.io/v1"
 

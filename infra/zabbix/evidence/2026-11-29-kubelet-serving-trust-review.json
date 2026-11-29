@@ -1,0 +1,308 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "status": "review follow-up prepared and locally validated; no live execution authorized",
+  "relatedQualificationPR": "https://github.com/RovxBot/homelab-infra/pull/2357",
+  "productionWrites": "none; no Talos apply/patch, CSR approval, approver or canary deployment, RBAC grant, or monitoring import",
+  "protectedReview": {
+    "status": "verified",
+    "observedAt": "2026-11-29T08:02:53.086156+00:00",
+    "scope": "Authenticated read of current machineconfig on all eight nodes; effective kubeletspec on one node per Talos version. Protected plaintext and credentials never retained in Git.",
+    "talosVersions": {
+      "v1.12.8": [
+        "metal0",
+        "metal2",
+        "metal3",
+        "metal5",
+        "metal6",
+        "metal7"
+      ],
+      "v1.13.3": [
+        "metal4",
+        "metal8"
+      ]
+    },
+    "kubeletVersion": "v1.34.1",
+    "allEight": {
+      "serverTLSBootstrap": "unset",
+      "rotateServerCertificatesArg": "unset",
+      "staticServingFilesConfigured": false,
+      "nodeIPConfigured": true,
+      "skipNodeRegistration": false,
+      "customControllerManagerSigningFlags": []
+    },
+    "effectiveBothVersions": {
+      "rotateCertificates": true,
+      "serverTLSBootstrap": "unset (Kubernetes default false)",
+      "anonymousAuthentication": false,
+      "webhookTokenAuthentication": true,
+      "authorizationMode": "Webhook"
+    },
+    "recoverySnapshots": "Seven July machine configurations also leave serving bootstrap unset; snapshots were not used as proof of live state."
+  },
+  "trustPreflight": {
+    "observedAt": "2026-11-29T08:06:36.417920+00:00",
+    "node": "metal8",
+    "projectedCAEqualsProtectedClusterCA": true,
+    "currentServingTLS": "failed",
+    "verifyCode": 19,
+    "servingCSRInventory": {
+      "total": 0,
+      "pending": 0
+    },
+    "recoveryAPIBundleCertificates": 2,
+    "recoveryContainsCurrentSigningCA": true
+  },
+  "versionQualifiedChange": {
+    "setting": "machine.kubelet.extraConfig.serverTLSBootstrap=true",
+    "scope": "ONE approved worker initially; metal8 proposed, conditional on fresh storage/workload baseline",
+    "compatibility": "Both official 1.12 and 1.13 MachineConfig references support extraConfig. Exact v1.12.8/v1.13.3 kubelet_spec source preserves serverTLSBootstrap overrides and enforces webhook auth plus client rotation.",
+    "doNotUse": "Talos 1.14+ KubeletConfig document, deprecated rotate-server-certificates CLI form, custom CA harvested from network, or insecure client settings",
+    "clientVsServing": "rotateCertificates is already enforced true by Talos and handles client credentials. It does not enable serving bootstrap. Kubelet v1.34.1 server manager requests kubernetes.io/kubelet-serving and rotates installed serving certificates; each request still needs independent approval.",
+    "rotationAcceptance": "not run. First issuance is not unattended renewal acceptance. No forced expiry, PKI deletion, global signing-duration change, or CA rotation proposed."
+  },
+  "approverAssessment": {
+    "recommendedBySidero": {
+      "repository": "alex1989hu/kubelet-serving-cert-approver",
+      "release": "v0.12.1",
+      "commit": "f72897c68e38185aeca848952d10a094054642ba",
+      "releasePublishedAt": "2026-09-16T19:05:20Z",
+      "maintenance": "Repository main observed at f1911c09becdf9b16f6184fe605c1b4486c92a99 (2026-11-23); README includes Kubernetes 1.34 compatibility.",
+      "checksVerifiedInSource": [
+        "kubernetes.io/kubelet-serving signer only",
+        "skip deleted, signed or condition-bearing CSRs",
+        "X.509 organization exactly system:nodes",
+        "common name system:node: prefix and equal API-stamped spec.username",
+        "reject URI/email SANs; require DNS or IP SAN",
+        "usage allowlist (not an exact-set check despite helper name)",
+        "SubjectAccessReview for original requester create certificatesigningrequests"
+      ],
+      "highSeverityGate": "Does not retrieve Node objects, verify node existence, compare any DNS/IP SAN to Node addresses or protected inventory, or enforce node ownership of SANs. A CSR-create SAR proves authorization to submit a CSR, not ownership of the requested endpoint. Source-based threat assessment; no malicious production CSR submitted.",
+      "additionalLimits": [
+        "Does not explicitly require system:nodes in spec.groups",
+        "parseCSR does not call CheckSignature; approval helper is not a complete signer validator",
+        "No configurable per-node canary allowlist found in pinned source"
+      ],
+      "permissions": {
+        "cluster": [
+          "get/list/watch certificatesigningrequests",
+          "update certificatesigningrequests/approval",
+          "create subjectaccessreviews",
+          "approve signers limited to kubernetes.io/kubelet-serving"
+        ],
+        "namespace": [
+          "create/patch events in default; HA adds namespace lease permissions"
+        ],
+        "notGranted": [
+          "signer signing keys",
+          "Secrets",
+          "nodes/proxy",
+          "nodes/metrics",
+          "node patch rights"
+        ]
+      },
+      "compromiseImpact": "Approval capability for any valid kubelet-serving CSR is cluster-wide; cannot constrain future dynamically named CSRs to metal8 using resourceNames. Signer scope limits purpose, not node identity.",
+      "upstreamRuntime": {
+        "standaloneReplicas": 1,
+        "requests": {
+          "cpu": "10m",
+          "memory": "16Mi"
+        },
+        "limits": {
+          "cpu": "250m",
+          "memory": "32Mi"
+        },
+        "security": "nonroot, read-only root, no privilege escalation, drop ALL, RuntimeDefault, restricted namespace",
+        "unneededDefaults": "metrics Service, system-cluster-critical priority and broad control-plane tolerations are not automatically adopted"
+      },
+      "advisories": {
+        "checkedAt": "2026-11-29",
+        "repositoryPublishedAdvisories": 0,
+        "githubGlobalGoPackageAdvisoriesReturned": 0,
+        "securityPolicy": "No SECURITY.md observed",
+        "releaseGovulncheck": "success reported for pinned release run 35138422068 on 2026-09-16; historical, not a current scan",
+        "trivyWorkflow": "generates/uploads SARIF; workflow success alone is not a zero-findings assertion",
+        "freshImageAndTransitiveScan": "not run; no image selected for deployment",
+        "imageSignatureVerification": "not run; release commit GitHub verification=true and Cosign publishing workflow observed, which do not establish verification of a deployed image"
+      },
+      "decision": "failed SAN/node-ownership qualification; do not deploy as-is. Prefer upstream resolution or another maintained upstream with qualified identity controls; do not write a custom controller."
+    },
+    "maintainedAlternative": {
+      "repository": "postfinance/kubelet-csr-approver",
+      "release": "v1.2.15",
+      "commit": "4d9716dfd4174b81ba3c3a77e122fbcca192c19b",
+      "positive": "Configurable DNS regex, DNS-to-IP resolution, DNS-count and IP-prefix checks, requester/CN match, and expiration ceiling.",
+      "gaps": "ProviderChecks returns true without attestation; no Node lookup. IP-only CSRs skip all DNS/hostname checks and are allowed anywhere in configured IP prefixes. Hostname comparison uses prefix matching. A LAN CIDR plus a node regex does not bind each node identity to its own address.",
+      "permissions": "CSR get/list/watch, approval update and kubelet-serving signer approval; default manifest also grants cluster-wide leases and event creation. No node inventory permission or validation.",
+      "advisories": "No repository-published or GitHub global Go package advisories returned on 2026-11-29; current image/dependency scan not run.",
+      "decision": "not accepted as a drop-in; do not enable DNS/hostname bypasses or solve identity validation with a local fork. Manual single-CSR canary remains bounded; unattended rotation remains a separate gate."
+    }
+  },
+  "stagedCanary": {
+    "status": "prepared, not deployed",
+    "path": "ops/kubelet-serving-trust/canary",
+    "productionGraph": "No reference from production Flux roots; Job suspended; no approver included.",
+    "privileges": "Dedicated kubelet-resource-canary SA, automount=false, one-hour Pod-bound projected token, get nodes/metrics resourceNames=[metal8]. No token Secret, nodes/proxy, inventory, or CSR permissions.",
+    "trust": "Projected kube-root-ca.crt confirmed equal to protected current signing CA; client verifies CA, validity and IP SAN before opening the credential file. TokenReview uses default API audience, to be confirmed in canary.",
+    "probe": "Fixed /metrics/resource plus /pods and /stats/summary negative controls; anonymous request; no redirects/proxies; 2MiB payload cap; timestamps, node sample presence and resource_scrape_error checked. Only counts/status/fingerprint/timing emitted.",
+    "rollback": "Issuance window: restore only metal8 from the exact pre-staged complete protected config in no-reboot mode immediately on a stop/cutoff; do not wait for Flux cleanup because no collector is active. Confirm config and saved health/monitoring by T+120s; issued material may persist and restoration does not revoke it. A later separately approved collector window uses its prepared Flux revert to revoke only canary collection rights. Preserve PKI, client credentials, workloads and Longhorn data.",
+    "stopConditions": [
+      "CSR identity/SAN/signature mismatch or unexpected pending backlog",
+      "dry-run requires reboot or changes any other field",
+      "new Node pressure, NotReady, workload disruption, Cilium degradation, Longhorn replica degradation",
+      "Metrics API sample loss beyond the explicitly approved short single-node issuance window",
+      "authorization, trust or freshness negative control fails"
+    ],
+    "productionPositiveTLSAuthenticatedCollection": "not run; gated",
+    "productionNegativeAuthorization": "not run; gated",
+    "projectedTokenActualRotation": "not run; gated",
+    "servingCertificateActualRenewal": "not run; gated",
+    "attendedProcedure": {
+      "status": "prepared; not run; security-sensitive Wiki diff remains unpublished",
+      "review": "Pre-review procedure and exact commit with ChatGPT before the window; owner and authorized operator attend synchronously and individually verify/authorize the actual CSR. Additional asynchronous review requires rollback first.",
+      "protectedStaging": "Before starting: stage current complete config, exact one-field candidate, complete rollback, authenticated second-terminal access, private dry-run, verified full CA bundle and independent owner node/SAN/client-identity inventory. No protected config was restaged or retained by this preparation update.",
+      "identityBinding": "Exact Node UID and DNS/IP inventory; API requester username/UID/groups/extra, signer, exact usages/expiry, PKCS#10 subject/signature/key/SANs; actual CSR name/object UID/resourceVersion/request DER and key SHA-256. Re-fetch Node and entire CSR spec/status; approve using UID/resourceVersion-bound approval PUT only after actual owner authorization.",
+      "clock": {
+        "start": "monotonic, before Talos apply submission",
+        "individualReviewAndAuthorizationCutoffSeconds": 30,
+        "issuanceInstallationAndRecoveryCutoffSeconds": 60,
+        "reservedRollbackAndRecoverySeconds": 60,
+        "totalInterruptionLimitSeconds": 120
+      },
+      "timingGate": "not run; no-go until applicable controlled qualification proves no-reboot restore plus recovery verification fits the reserved 60 seconds, including command timeouts. Dry-run alone is insufficient. Missing either cutoff means immediate rollback; T+120 recovery failure invokes protected incident/recovery procedure.",
+      "sanInventoryVerification": "not run against fresh protected/live inventory; executable Node/IP/DNS consistency gate and exact actual-CSR SAN comparison required before individual approval",
+      "liveApprovalAndActivation": "not run; prohibited by current task"
+    }
+  },
+  "resourceReassessment": {
+    "status": "planning estimate for direct-source candidate, not final collector acceptance; do not reuse discarded experiment measurements as direct-source measurements",
+    "thisPRRuntime": {
+      "pods": 0,
+      "RBACGrants": 0,
+      "imagesDeployed": 0,
+      "PVCs": 0
+    },
+    "canaryWhenApproved": {
+      "jobs": 1,
+      "requests": {
+        "cpu": "10m",
+        "memory": "32Mi"
+      },
+      "limits": {
+        "cpu": "100m",
+        "memory": "64Mi"
+      },
+      "maxRunSeconds": 90,
+      "payloadLimitMiB": 2,
+      "PVCs": 0
+    },
+    "proposedSteadyCollector": "External checks in existing Zabbix server; no DaemonSet/exporter or new always-on collector deployment. No approver included in budget; re-budget a qualified approver separately.",
+    "requestModel": "N direct resource GETs plus 5 bounded inventory list requests (nodes, Pods before/after, ReplicaSets, Jobs), so 13/min at N=8 and 60s cadence, before pagination, token rotation, and negative tests. Inventory rights require a separate reviewed identity; the canary metrics identity gets none.",
+    "sourceSeriesModel": "Without optional swap families: approximately 3*N+2*P+3*C = 971 for N=8/P=172/C=201; optional swap adds N+P+2*C = 582. Count actual payload and running init/ephemeral containers; raw series are not Zabbix saved items.",
+    "itemModel": "Proposed CPU, working-set and coverage items per node/pod/container/namespace/workload/cluster, plus source age per node: 4*N+3*(P+C+A+W+1). Avoid duplicate capacity/requests/limits inventory in the new profile; preserve existing IDs/history.",
+    "cohort": {
+      "nodes": 8,
+      "pods": 172,
+      "applicationContainers": 201,
+      "namespaces": 26,
+      "logicalWorkloads": 101,
+      "source": "prior #2357 read-only cohort; not a new payload measurement"
+    },
+    "proposedNumericItems": 1535,
+    "nominalNumericVPSAt60s": 25.583,
+    "storageEstimate": {
+      "rowCostSource": "#2357 disposable PostgreSQL 17.12: 94.13 to 101.5 bytes/history row including index; estimate only",
+      "historyMiBPerDayRange": [
+        198.4,
+        214.0
+      ],
+      "retention": "Node/namespace/cluster 30d+365d trends; workload 14d+90d trends; Pod/container 2d and no trends; disable lost objects immediately; raw masters history=0.",
+      "steadyHistoryRows": 14212800,
+      "steadyHistoryGiBRange": [
+        1.246,
+        1.344
+      ],
+      "trendRows": 1644360,
+      "trendGiBAssuming160BytesPerRow": 0.245,
+      "excluded": "WAL, bloat, indexes varying by insertion order, existing monitoring, metadata/churn/lost retention, backups, Longhorn replicas and global retention overrides"
+    },
+    "sourceCorrectnessGate": "Resource endpoint has no Pod UID. Join to independently trusted inventory before/after collection; reject UID/start-time changes, missing samples and scrape errors. First CPU sample, restart/reset or stale pair is unavailable, never zero. Compute delta core-seconds using source timestamps, not arbitrary wall-clock arrival. No forced equality between Pod/cgroup and summed container accounting.",
+    "actualMeasurementsRequired": [
+      "direct payload bytes/series and sample freshness on both Talos versions",
+      "60-second CPU counter-pair correctness and reset cases in native Zabbix",
+      "collector process-tree CPU/RSS/PSS, API TokenReview/SAR cost and kubelet scrape duration",
+      "Zabbix preprocessing/cache/queue/VPS and PostgreSQL history+WAL growth",
+      "actual projected credential replacement and serving renewal",
+      "seven representative days plus controlled existing-quota build peaks; no N-1 acceptance from snapshots"
+    ]
+  },
+  "validation": {
+    "offlineMetal8Candidate": "verified with installed talosctl validate --mode metal; not a server-side apply or deployed-version binary execution",
+    "focusedTLSAndManifestTests": "verified: 9 passed; complete selected Zabbix suite ran 48 tests with 2 opt-in disposable native API tests skipped (46 passed)",
+    "render": "verified: Kustomize v5.5.0 rendered five canary resources",
+    "syntax": "verified: changed Python sources compile and workflow YAML parses",
+    "productionDirectCollection": "not run",
+    "productionWrites": "none",
+    "hostedCI": "not run locally; pending after push",
+    "diffCheck": "verified",
+    "ciSelectorTests": "verified: 51 passed",
+    "productionGraphUnitTests": "verified: 25 passed",
+    "retainedRootUnitTests": "verified: 30 passed",
+    "schema": "verified: kubeconform v0.6.7, strict Kubernetes 1.34.0 schema; 5 valid, 0 skipped/errors",
+    "workloadCEL": "verified: Kyverno v1.20.0 explicit workloads.yaml: 6 pass, 0 fail/warn/error/skip; missing-owner negative control rejected; empty directory-policy invocation rejected by no-pass guard",
+    "productionIsolation": "verified: retained for CI rendering, outside all 27 production Flux owners; Job remains suspended",
+    "procedureOffline": "verified: Wiki patch applies to existing page base; Bash blocks parse and embedded Python compiles; synthetic Node/CSR identity, backlog and replay checks pass. No live qualification.",
+    "protectedConfigStagingAndSANInventory": "not run; mandatory operator preflight before any future clock start",
+    "boundedRollbackRecovery": "not run; live execution no-go until qualified"
+  },
+  "sources": [
+    "https://docs.siderolabs.com/talos/v1.12/reference/configuration/v1alpha1/config#kubelet",
+    "https://docs.siderolabs.com/talos/v1.13/reference/configuration/v1alpha1/config#kubelet",
+    "https://docs.siderolabs.com/kubernetes-guides/monitoring-and-observability/deploy-metrics-server",
+    "https://github.com/siderolabs/talos/blob/v1.12.8/internal/app/machined/pkg/controllers/k8s/kubelet_spec.go",
+    "https://github.com/siderolabs/talos/blob/v1.13.3/internal/app/machined/pkg/controllers/k8s/kubelet_spec.go",
+    "https://v1-34.docs.kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/",
+    "https://v1-34.docs.kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/",
+    "https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/kubelet/certificate/kubelet.go",
+    "https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/kubelet/metrics/collectors/resource_metrics.go",
+    "https://github.com/alex1989hu/kubelet-serving-cert-approver/blob/f72897c68e38185aeca848952d10a094054642ba/controller/certificatesigningrequest/helper.go",
+    "https://github.com/alex1989hu/kubelet-serving-cert-approver/blob/f72897c68e38185aeca848952d10a094054642ba/controller/certificatesigningrequest/controller.go",
+    "https://github.com/alex1989hu/kubelet-serving-cert-approver/blob/f72897c68e38185aeca848952d10a094054642ba/deploy/standalone-install.yaml",
+    "https://github.com/alex1989hu/kubelet-serving-cert-approver/security/advisories",
+    "https://github.com/alex1989hu/kubelet-serving-cert-approver/actions/runs/35138422068",
+    "https://github.com/postfinance/kubelet-csr-approver/tree/4d9716dfd4174b81ba3c3a77e122fbcca192c19b/internal/controller",
+    "https://github.com/postfinance/kubelet-csr-approver/security/advisories"
+  ],
+  "sourceSHA256": {
+    "ops/kubelet-serving-trust/canary/access.yaml": "f67e48f8b678523a20d503cbd70399d4d082fea79471ac2ff2b43e272814e993",
+    "ops/kubelet-serving-trust/canary/job.yaml": "0f9afcd98cd1d88d55b125aef8e5287efd2167173eafe72fac726cf08a0119b2",
+    "ops/kubelet-serving-trust/canary/kustomization.yaml": "d88bb13c008fed96474edb997be3ed467114a670d395ed0c5dd5c01644e2cdd0",
+    "ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml": "9193f31052599f16c0b9b65b0d8251031bff7ac5764ca459b9af5e0b248e39e5",
+    "ops/kubelet-serving-trust/canary/probe.py": "282056a592f92ea00b4d8be15febfe32de850e3aebe35e989938951dd6b47385",
+    "scripts/tests/test_zabbix_kubelet_resource.py": "3a0ded7bf89f4bc9fd24319fd2576fda8f5e413f184a23b2da5abaf209c37098",
+    ".github/workflows/ci.yml": "f5193f9e70536143bde4972730b80acf5e71f01a7b9082778d67fc769d3a8b10",
+    "scripts/ci/detect_changes.py": "a57e481d7bec71834f79239998ce026d88308530bb682777d7e5551dce59fbd5",
+    "scripts/ci/tests/test_detect_changes.py": "17e34b913a755dca8166c50ebb5847cfcec7d01f37a4ab80a74329cb12700fd7",
+    "scripts/ci/kustomize_inputs.py": "5d0e234b6b884d71b4d3bcedcd753818991e6a408d1be202738c20f0105c32d6",
+    "scripts/ci/check_production_graph.py": "10df9a50e4b1daf8446904a9cf47db552d0464373e4395292aebac5a6cbf0f43",
+    "scripts/ci/tests/test_production_graph.py": "7328b98388ffc8a4f8a5cd229b3c110fba16bd4aef0be36249fe629a391fdf53",
+    "infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-wiki.patch": "a4312c0fb01ec49a2114b8cf186e6a008b24e7e2688b0702f1a0e6d81492b2fa"
+  },
+  "documentation": {
+    "status": "unpublished security-sensitive review diff",
+    "pages": [
+      "Talos-Linux.md",
+      "Monitoring-and-Alerts.md"
+    ],
+    "patch": "infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-wiki.patch",
+    "gate": "AGENTS.md: For security-sensitive or architectural decisions requiring review, present a Wiki diff for approval first."
+  },
+  "ciCoverage": {
+    "status": "verified locally; hosted CI pending",
+    "selection": "Every current canary input and test_zabbix_kubelet_resource.py explicitly map to test_zabbix*.py. Canary prefix also selects unit and manifest validation for future inputs without relying on Kustomize-root discovery.",
+    "regressions": "Independent exact-path inventory, complete discovered owner test IDs, isolated changes and real Git add/delete selection; production graph rejects missing isolated render, direct ownership and copied/composed canary identities.",
+    "manifestGate": "Required retained render; strict Kubernetes 1.34 schema; explicit workloads.yaml CEL input with no-pass failure; production isolation from 27 Flux owners.",
+    "qualificationFix": "Added required homelab owner label to suspended Job pod template. No policy or exception changes.",
+    "cliLimit": "Kyverno v1.20.0 directory input skipped CEL policies in local execution; canary gate names workloads.yaml explicitly and fails when no policies pass. Full governance VAP evaluation has an unrelated offline request.namespace error on cluster-scoped resources; canary CEL qualification is scoped to the applicable workload policies, not a claim of full admission equivalence."
+  }
+}

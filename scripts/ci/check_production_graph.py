@@ -41,6 +41,23 @@ SCOPE_GROUPS = {
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
+ISOLATED_ROOTS = {'ops/kubelet-serving-trust/canary'}
+
+
+def validate_isolation(rendered, entries):
+    """Review fixtures must be rendered but never owned by production Flux."""
+    errors = []
+    scopes = scopes_for([doc for _, docs in entries for doc in docs] +
+                        [doc for root in ISOLATED_ROOTS for doc in rendered.get(root, [])])
+    production = {normalized_resource(ks, doc, scopes)[0] for ks, docs in entries for doc in docs}
+    owners = {Path(ks['spec']['path']).as_posix() for ks, _ in entries}
+    for root in ISOLATED_ROOTS:
+        if not rendered.get(root):
+            errors.append(f'Missing isolated render: {root}')
+        elif root in owners or any(normalized_resource({'spec': {}}, doc, scopes)[0]
+                                   in production for doc in rendered[root]):
+            errors.append(f'Isolated fixture included in production: {root}')
+    return errors
 
 
 def scopes_for(documents):
@@ -132,6 +149,7 @@ def main():
         rendered = render_roots(args.repo_root.resolve())
         entries = production_entries(args.repo_root.resolve(), rendered)
         errors, receipt = validate(entries)
+        errors.extend(validate_isolation(rendered, entries))
         receipt['roots'] = list(rendered)
         receipt['rootCount'] = len(rendered)
         print(json.dumps(receipt, indent=2))  # identities/counts only; no resource payloads
