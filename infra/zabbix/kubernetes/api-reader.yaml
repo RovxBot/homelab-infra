@@ -1,5 +1,5 @@
 # Only the two API health requests retained by the cluster-state profile.
-# This identity is never mounted into a Pod and cannot read objects.
+# Explicitly projected into only the server; it cannot read objects.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

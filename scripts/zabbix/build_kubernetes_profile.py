@@ -131,25 +131,36 @@ def build(raw):
                     item, 'Kubernetes Cluster: State telemetry unavailable or stale')]
                 changes.append({'key': key, 'transport': 'native HTTPS agent; no credentials'})
             elif key in {'kube.get.livez', 'kube.get.readyz'}:
-                # Read status, not the response body (a 401/500 body is not
-                # "ok"/"fail"). Empty status_codes accepts all HTTP responses;
-                # redirects remain disabled and their 3xx status is unhealthy.
-                item.update(verify_peer='YES', verify_host='YES', status_codes='',
-                            follow_redirects='NO', delay='1m', history='1h',
-                            retrieve_mode='HEADERS',
+                # ExternalScripts uses these exact existing keys as filenames.
+                # Preserve UUID/key/history/triggers; no token enters Zabbix DB.
+                for field in ('url', 'headers', 'query_fields', 'request_method',
+                              'post_type', 'posts', 'http_proxy', 'authtype',
+                              'username', 'password', 'verify_peer', 'verify_host',
+                              'status_codes', 'follow_redirects', 'retrieve_mode',
+                              'output_format', 'ssl_cert_file', 'ssl_key_file',
+                              'ssl_key_password'):
+                    item.pop(field, None)
+                # The helper returns only status, including unhealthy 3xx/4xx/5xx.
+                # Its fixed transport failure text fails native preprocessing.
+                item.update(type='EXTERNAL', delay='1m', history='1h', timeout='10s',
                             preprocessing=[{'type': 'REGEX', 'parameters': [
                                 r'^HTTP/[0-9.]+[ \t]+([0-9]{3})\b', r'\1']}],
                             valuemap={'name': 'HTTP health status'})
                 label = 'Livez' if key == 'kube.get.livez' else 'Readyz'
                 item['triggers'] = [collection_trigger(
                     item, f'Kubernetes Cluster: {label} HTTP check failed or stale', http_status=True)]
-                changes.append({'key': key, 'health': 'HTTP status + freshness; three-poll recovery'})
+                item['description'] = ('Projected Pod-bound API credential read on every external check. '
+                                       'Fixed HTTPS API URL, verified CA/hostname, no redirects. '
+                                       'HTTP status + freshness; three-poll recovery.')
+                changes.append({'key': key, 'transport': 'native external check; rotating token file',
+                                'health': 'HTTP status + freshness; three-poll recovery'})
         for discovery in template.get('discovery_rules', []):
             if node:
                 discovery['status'] = 'DISABLED'
                 for trigger in discovery.get('trigger_prototypes', []):
                     trigger['status'] = 'DISABLED'
         if not node:
+            template['macros'] = [m for m in template['macros'] if m['macro'] != '{$KUBE.API.TOKEN}']
             template['valuemaps'].append({
                 'uuid': uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-http-health-status').hex,
                 'name': 'HTTP health status',
