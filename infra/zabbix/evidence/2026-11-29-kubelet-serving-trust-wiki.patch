@@ -18,13 +18,13 @@ index 847c98e..03d6df1 100644
 +Before accepting a collector, measure direct payload bytes/series, process-tree CPU/RSS/PSS, kubelet scrape time, TokenReview/SAR load, Zabbix queues/cache/preprocessing/VPS and PostgreSQL history/WAL growth. Qualify both Talos versions, real projected-token rotation, and certificate renewal. Retain at least seven representative days and controlled existing-quota build peaks before capacity or N-1 conclusions. Preserve all existing template/host/item identities and history; review additive import and rollback separately.
 +
 diff --git a/Talos-Linux.md b/Talos-Linux.md
-index 07d24e2..908dc78 100644
+index 07d24e2..7311793 100644
 --- a/Talos-Linux.md
 +++ b/Talos-Linux.md
 @@ -56,0 +57,53 @@ A node reinstall or disk replacement may require hardware-specific installation
 +## Kubelet serving trust — proposed canary, not deployed
 +
-+This section is a **review draft** for the separate certificate workstream following [qualification-only PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357). No certificate infrastructure or collector is accepted for production. Retained [review evidence and limits](https://github.com/RovxBot/homelab-infra/blob/codex/kubelet-serving-trust-review/infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-review.json) distinguish authenticated inspection, offline tests and unexecuted production gates. Publish an accepted-state update only after review and verified rollout.
++This section is a **review draft** for [certificate review PR #2358](https://github.com/RovxBot/homelab-infra/pull/2358) following [qualification-only PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357). No certificate infrastructure or collector is accepted for production. Retained [review evidence and limits](https://github.com/RovxBot/homelab-infra/blob/codex/kubelet-serving-trust-review/infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-review.json) distinguish authenticated inspection, offline tests and unexecuted production gates. Publish an accepted-state update only after review and verified rollout.
 +
 +Authenticated inspection on 29 November 2026 found serving bootstrap unset on all eight nodes, which run Talos 1.12.8 or 1.13.3 with kubelet 1.34.1. Effective kubelet configuration on both versions already rotates **client** certificates, disables anonymous authentication, and enables token webhook authentication and webhook authorization. Client rotation does not enable serving-certificate bootstrap.
 +
