@@ -1,0 +1,389 @@
+{
+  "date": "2026-11-29",
+  "timezone": "Australia/Adelaide",
+  "issues": [
+    2343,
+    2341
+  ],
+  "status": "verified bounded source and disposable-native qualification; production implementation blocked",
+  "qualifiedBaseCommit": "94089715ec58b8173fe527c070c78bd5119e7868",
+  "sourceSHA256": {
+    "scripts/zabbix/qualify_usage_sources.py": "7815ffcc021a9b2e5e6ce7bf09c3fc71f813f278fa9e805d74f7ed294059af91",
+    "scripts/tests/test_zabbix_usage.py": "e3b612d1cc25ea7204bb41dc160d5d41944495d835b0a9df3b333ddb8c9fdcb8",
+    "scripts/tests/fixtures/zabbix/build_usage_template.py": "0eaccc13880fa35696dabdf7422107ffbb85ce198a7ea56b550ea0343745ceff",
+    "scripts/tests/fixtures/zabbix/normalise_usage.js": "85ffeecbac7ada4a6fc8c11ff4960bad9e5d81dc2a58bc928678926197cd413d",
+    "scripts/tests/fixtures/zabbix/qualify_usage.py": "48d38377676456bd68602c1516321547ad21011d5cb3a24c3c430c2fbbd10ab6",
+    "scripts/tests/fixtures/zabbix/usage-snapshot.sh": "f0eeb13e9e53a8ce0ab1cd6d0282b795b0955c3538491cc68d8889c896c2b345",
+    "scripts/tests/fixtures/zabbix/usage_cases.py": "17b0d6e697b64c8922625d0779e75c545df0c9e6d87a843054dab246718bb4ba",
+    "scripts/ci/detect_changes.py": "1c1326c997dfb22f4a3c3d8f3fd391c38f98c33ae213556e083c2122cff226b4",
+    "scripts/ci/tests/test_detect_changes.py": "bd9d74eb354a4390fedc5fc6adffc6675f6fa3f11075ffbf87a14c6eef4ca3c3"
+  },
+  "decision": {
+    "metricsServer": "Do not deploy the experiment. Upstream v0.9.1 explicitly excludes accurate monitoring. Metrics API quantities are autoscaling snapshots; unit conversion tests cannot establish source accuracy.",
+    "officialClusterTemplate": "Exact 8.0.0 kube.resource.metrics uses API nodes/<node>/proxy/metrics/resource, incompatible with the explicit nodes/proxy prohibition. Existing usage items remain disabled.",
+    "officialNodeTemplate": "Requires node-exporter; not deployed. No demonstrated need for another agent/exporter.",
+    "supportedNextCandidate": "Direct existing kubelet /metrics/resource, native Prometheus parsing and counter rate preprocessing, projected token plus resourceNames-scoped get nodes/metrics for the eight nodes. This is a candidate, not a verified implementation or granted permission.",
+    "blocker": "All eight kubelets fail verification with the Kubernetes API CA at InternalIP:10250 (code 19). A separate unauthenticated certificate inspection of metal7 showed a node-specific issuer and DNS-only SAN. That inspection is not an authenticated trust anchor.",
+    "nextSmallestAction": "ChatGPT/security review the serving-certificate trust and rotation path in the protected Talos configuration, plus endpoint identity validation and CSR approval policy. Qualify one node before preparing the accurate collector PR; no insecure fallback, arbitrary CA pinning or node rollout here."
+  },
+  "productionReadOnly": {
+    "observedAt": "2026-11-29T02:38:31.363227+00:00",
+    "scope": "Read-only snapshot; not history, accuracy or N-1 acceptance",
+    "inventory": {
+      "nodes": 8,
+      "totalPods": 202,
+      "activePods": 172,
+      "applicationContainers": 201,
+      "namespacesWithPods": 26,
+      "logicalWorkloads": 101
+    },
+    "metricsAPI": {
+      "nodesReporting": 8,
+      "podsReporting": 172,
+      "nodeCPUCoreSnapshot": 9.831259481,
+      "nodeWorkingSetBytesSnapshot": 47238541312,
+      "nodeSamples": [
+        {
+          "node": "metal0",
+          "timestamp": "2026-11-29T02:38:04Z",
+          "window": "30.245s",
+          "cpuCores": 0.610348817,
+          "memoryWorkingSetBytes": 4982857728,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 8162562048,
+          "allocatableMemoryBytes": 7520833536
+        },
+        {
+          "node": "metal2",
+          "timestamp": "2026-11-29T02:38:04Z",
+          "window": "30.501s",
+          "cpuCores": 1.348283662,
+          "memoryWorkingSetBytes": 4640309248,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 8162570240,
+          "allocatableMemoryBytes": 7520841728
+        },
+        {
+          "node": "metal3",
+          "timestamp": "2026-11-29T02:38:07Z",
+          "window": "30.288s",
+          "cpuCores": 0.747226624,
+          "memoryWorkingSetBytes": 3499925504,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 8162557952,
+          "allocatableMemoryBytes": 7520829440
+        },
+        {
+          "node": "metal4",
+          "timestamp": "2026-11-29T02:38:01Z",
+          "window": "30.225s",
+          "cpuCores": 3.497724168,
+          "memoryWorkingSetBytes": 19539132416,
+          "capacityCPU": 12.0,
+          "allocatableCPU": 11.95,
+          "capacityMemoryBytes": 33549533184,
+          "allocatableMemoryBytes": 33042022400
+        },
+        {
+          "node": "metal5",
+          "timestamp": "2026-11-29T02:38:02Z",
+          "window": "30.193s",
+          "cpuCores": 1.892756599,
+          "memoryWorkingSetBytes": 4189413376,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 8051056640,
+          "allocatableMemoryBytes": 7543545856
+        },
+        {
+          "node": "metal6",
+          "timestamp": "2026-11-29T02:38:04Z",
+          "window": "30.257s",
+          "cpuCores": 0.573619327,
+          "memoryWorkingSetBytes": 3746725888,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 8188424192,
+          "allocatableMemoryBytes": 7680913408
+        },
+        {
+          "node": "metal7",
+          "timestamp": "2026-11-29T02:38:04Z",
+          "window": "30.185s",
+          "cpuCores": 0.78621832,
+          "memoryWorkingSetBytes": 4210225152,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 16494686208,
+          "allocatableMemoryBytes": 15987175424
+        },
+        {
+          "node": "metal8",
+          "timestamp": "2026-11-29T02:38:00Z",
+          "window": "30.196s",
+          "cpuCores": 0.375081964,
+          "memoryWorkingSetBytes": 2429952000,
+          "capacityCPU": 4.0,
+          "allocatableCPU": 3.95,
+          "capacityMemoryBytes": 16604655616,
+          "allocatableMemoryBytes": 16097144832
+        }
+      ],
+      "containersReporting": 201,
+      "containerCPUCoreSnapshot": 8.077510798,
+      "containerWorkingSetBytesSnapshot": 41707315200,
+      "oldestNodeSampleAgeSeconds": 31.4
+    },
+    "kubeletTLSUsingAPICAAndInternalIP": [
+      {
+        "node": "metal0",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal2",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal3",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal4",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal5",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal6",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal7",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      },
+      {
+        "node": "metal8",
+        "verification": "failed",
+        "verifyCode": 19,
+        "reason": "self-signed certificate in certificate chain"
+      }
+    ],
+    "experimentalBudget": {
+      "numericItems": 3365,
+      "nominalNumericVPS": 56.08,
+      "additionalNonNumeric": "one master + six discovery rules",
+      "caveats": "Estimate excludes init/ephemeral containers, churn and the existing inventory items; not deployed"
+    },
+    "decision": "blocked: Metrics Server excludes accurate monitoring; qualify direct kubelet /metrics/resource with trusted serving certificates first"
+  },
+  "existingMetricsServer": {
+    "image": "registry.k8s.io/metrics-server/metrics-server:v0.9.1@sha256:9b0ba1926e1d3089673f45461c3c1416109dea33b3ba3434048defd380df329b",
+    "metricResolution": "30s",
+    "kubeletInsecureTLS": true,
+    "aggregatedAPIServiceInsecureSkipTLSVerify": true,
+    "requests": {
+      "cpu": "50m",
+      "memory": "64Mi"
+    },
+    "limits": {
+      "cpu": "250m",
+      "memory": "256Mi"
+    },
+    "changed": false
+  },
+  "nativeExperiment": {
+    "scope": "Synthetic API responses; native Zabbix 8.0.0/PostgreSQL 17.12 runtime; private loopback network",
+    "nativeCases": [
+      "healthy",
+      "missing-node",
+      "missing-container",
+      "missing-pod",
+      "stale-source",
+      "future-source",
+      "bad-quantity",
+      "negative-quantity",
+      "zero-is-valid",
+      "quantity-exponent",
+      "terminal-pod",
+      "terminating-running-pod",
+      "pending-pod",
+      "reused-pod-name",
+      "restarted-container",
+      "owner-uid-mismatch",
+      "no-name-heuristics",
+      "pagination",
+      "empty-nodes",
+      "stale-collection",
+      "slow-collection",
+      "wrong-list-kind",
+      "init-sidecar-and-ephemeral"
+    ],
+    "nativePreprocessingBatchWallSeconds": 0.1454,
+    "timing": "Only disposable master delay accelerated to 5s; no elapsed 5m/three-poll availability or retention claim",
+    "identity": {
+      "existingItemsRetained": 36,
+      "nodeHostsRetained": 8,
+      "seededHistoryRetained": true,
+      "usageReimport": true,
+      "logicalWorkloadItemRetained": true
+    },
+    "lifecycle": {
+      "terminalPodDisabled": true,
+      "replacementUIDDiscovered": true,
+      "oldPodHistoryRetained": true,
+      "elapsedDeletionRetention": "not run"
+    },
+    "failure": {
+      "missingUsageDiscarded": true,
+      "coverageZeroSaved": true,
+      "httpErrorAndRedirectRejected": true,
+      "scratchRemoved": true
+    },
+    "client": {
+      "wallSeconds": 0.3112,
+      "cpuSeconds": 0.0512,
+      "responseBytes": 496479,
+      "requestsPerPoll": 6,
+      "maximumProcessRSSKiB": 13916,
+      "cpuScope": "includes disposable bwrap/Python measurement launch overhead",
+      "rssScope": "maximum individual child, not aggregate process-tree peak or production"
+    },
+    "cardinality": {
+      "fixtureActiveNumericItems": 3365,
+      "fixtureNominalVPS": 56.083333333333336,
+      "observedNativeNumericRows": 4257,
+      "scaledSyntheticCohort": {
+        "nodes": 8,
+        "pods": 172,
+        "containers": 201,
+        "namespaces": 26,
+        "workloads": 101
+      }
+    },
+    "storageProbe": {
+      "history": {
+        "rows": 100000,
+        "tableAndIndexBytes": 10149888,
+        "meanRowBytes": 51.99997
+      },
+      "history_uint": {
+        "rows": 100000,
+        "tableAndIndexBytes": 9412608,
+        "meanRowBytes": 48.77121
+      }
+    },
+    "nativeCollection": {
+      "elapsedSeconds": 32.43,
+      "before": {
+        "databaseBytes": 89478835,
+        "numericHistoryBytes": 32768,
+        "numericRows": 1
+      },
+      "after": {
+        "databaseBytes": 105952947,
+        "numericHistoryBytes": 540672,
+        "numericRows": 4257
+      },
+      "caveats": "5s disposable cadence; database includes native configuration/events; history growth includes index/page allocation"
+    },
+    "databaseBytes": 125531827
+  },
+  "resourceBudget": {
+    "thisPR": {
+      "newPods": 0,
+      "newImages": 0,
+      "newServices": 0,
+      "newPVCs": 0,
+      "newRBACGrants": 0,
+      "runtimeConfigurationChanges": 0,
+      "additionalRuntimeRequests": {
+        "cpu": "0",
+        "memory": "0"
+      },
+      "existingServerRequests": {
+        "cpu": "500m",
+        "memory": "1Gi"
+      },
+      "existingServerLimits": {
+        "cpu": "1500m",
+        "memory": "2Gi"
+      }
+    },
+    "experimentalOnly": {
+      "requestsPerMinute": 6,
+      "scratchTmpfsCapMiB": 16,
+      "sourceInventoryListCap": 500,
+      "APIClientTLS": "verified CA and hostname; redirects refused; upstream aggregator/kubelet exceptions remain",
+      "cardinalityFormula": "5 + 13*N + 7*(P+C) + 5*(namespaces+logicalWorkloads+2); excludes the master, six discovery rules, init/ephemeral containers, existing inventory and retained lost objects",
+      "scaledFixtureNumericItems": 3365,
+      "nominalNumericVPS": 56.083333333333336,
+      "retention": {
+        "nodeNamespaceCluster": "30d history / 365d trends / disable immediately when lost / delete after 400d",
+        "logicalWorkload": "14d history / 90d trends / disable immediately / delete after 100d",
+        "podContainer": "2d history / no trends / disable immediately / delete after 3d",
+        "rawObjects": "history=0; not stored; no labels/specs/env/commands/Secret references in normalised output"
+      },
+      "storageModel": {
+        "status": "estimated from measured PostgreSQL 17.12 disposable history table/index bytes; constant cohort; no production-growth claim",
+        "floatBytesPerHistoryRowIncludingIndex": 101.5,
+        "uintBytesPerHistoryRowIncludingIndex": 94.13,
+        "steadyRetainedHistoryRows": 28457280,
+        "steadyHistoryGiB": 2.583,
+        "historyInsertionMiBPerDay": 449.6,
+        "trendRowsAtSteadyRetention": 3228240,
+        "trendBudgetGiBAssuming160BytesPerRow": 0.481,
+        "trendStorageMeasurement": "not run; 160 B/row is a planning assumption, not a native hourly-growth measurement",
+        "excluded": "WAL, bloat, configuration/discovery churn, housekeeper/global retention overrides, backups, indexes varying with insertion order, existing monitoring, and Longhorn replicas. No storage/headroom approval."
+      },
+      "unavailableMeasurements": [
+        "actual production Zabbix VPS, queue, DB growth and total collector/server process-tree CPU/PSS",
+        "multi-day normal baseline",
+        "game-server build peaks and short-lived jobs between polls",
+        "StackRox overlap and N-1 scheduling acceptance",
+        "native dashboard rendering; configuration import only",
+        "elapsed lost-item deletion/retention and new 5m/three-poll trigger timing"
+      ]
+    }
+  },
+  "validation": {
+    "nativeSuite": "44 tests passed, no skips in disposable native 8.0.0/frontend/PostgreSQL initializer",
+    "nativeDuktapeCases": 23,
+    "CISelection": "50 tests passed",
+    "syntax": "Python compile, POSIX shell syntax and ShellCheck passed",
+    "diffCheck": "passed",
+    "preservation": "git diff against base confirms all infra/apps/clusters/secrets/ops/renovate configuration unchanged; existing UUID fingerprint contract passed",
+    "hostedCI": "not awaited",
+    "productionWrites": "none"
+  },
+  "migration": "Qualification-only PR: merge does not activate collection or import anything. Never import the Disposable experiment into production. Future accurate collection needs reviewed TLS trust/rotation, one-node read-only canary, permission negative controls, identity/history export, additive import with every delete-missing option off, verified source timestamps/coverage and owner acceptance before an eight-node rollout.",
+  "rollback": "This PR has no runtime migration to roll back. Revert qualification tooling if needed. Any future collector rollback must disable only its new collection items, preserve template/host/item IDs and PostgreSQL/PVC/history, retain accepted #2356 projected auth and the existing inventory/access configuration; review its concrete rollback before deployment.",
+  "capacityMeasurementGate": "After an accurate source is accepted, collect at least seven representative normal days and controlled existing-quota game builds with start/end markers. Retain one-minute history and hourly min/avg/max; record data gaps and source windows. Compare per-node actual cores/working set and namespace/logical workload peaks with separate requests/limits/capacity/allocatable. Sampled maxima miss sub-minute spikes and jobs entirely between polls; working set is not RSS. No StackRox approval or N-1 fit conclusion from this snapshot.",
+  "sources": [
+    "https://raw.githubusercontent.com/kubernetes-sigs/metrics-server/v0.9.1/README.md",
+    "https://raw.githubusercontent.com/zabbix/zabbix/c81e276e505924eaa115d0aa4bb81c388233f924/templates/app/kubernetes_cluster_http/template_kubernetes_cluster.yaml",
+    "https://kubernetes.io/docs/reference/external-api/metrics.v1beta1/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/kubelet-authn-authz/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/",
+    "https://www.zabbix.com/documentation/8.0/en/manual/config/items/itemtypes/external",
+    "https://www.zabbix.com/documentation/8.0/en/manual/discovery/low_level_discovery"
+  ]
+}
