@@ -63,7 +63,8 @@ class KubernetesMonitoringContract(unittest.TestCase):
     def test_collectors_cannot_read_secrets_or_configs(self):
         self.assertNotIn('secrets', self.values['collectors'])
         self.assertNotIn('configmaps', self.values['collectors'])
-        self.assertEqual(self.values['rbac']['extraRules'], [])
+        self.assertNotIn('extraRules', self.values['rbac'])
+        # The additive infrastructure values are qualified separately.
         self.assertEqual(self.values['metricLabelsAllowlist'], [])
         self.assertEqual(self.values['metricAnnotationsAllowList'], [])
 

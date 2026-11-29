@@ -1,0 +1,520 @@
+# Supported KSM 2.18 custom-resource state; no new process or credentials.
+# Export only explicit fields; never URLs, errors, annotations or Secret references.
+# Each GVK has unique metric families: duplicate HELP blocks break native parsing.
+customResourceState:
+  enabled: true
+  config:
+    kind: CustomResourceStateMetrics
+    spec:
+      resources:
+      - groupVersionKind:
+          group: kustomize.toolkit.fluxcd.io
+          version: v1
+          kind: Kustomization
+        metricNamePrefix: homelab_flux_kustomization
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: generation
+          help: 'Qualified infrastructure state: generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - generation
+        - name: observed_generation
+          help: 'Qualified infrastructure state: observed_generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - observedGeneration
+        - name: suspended
+          help: 'Qualified infrastructure state: suspended'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - suspend
+              nilIsZero: true
+      - groupVersionKind:
+          group: helm.toolkit.fluxcd.io
+          version: v2
+          kind: HelmRelease
+        metricNamePrefix: homelab_flux_helmrelease
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: generation
+          help: 'Qualified infrastructure state: generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - generation
+        - name: observed_generation
+          help: 'Qualified infrastructure state: observed_generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - observedGeneration
+        - name: suspended
+          help: 'Qualified infrastructure state: suspended'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - suspend
+              nilIsZero: true
+      - groupVersionKind:
+          group: source.toolkit.fluxcd.io
+          version: v1
+          kind: GitRepository
+        metricNamePrefix: homelab_flux_gitrepository
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: generation
+          help: 'Qualified infrastructure state: generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - generation
+        - name: observed_generation
+          help: 'Qualified infrastructure state: observed_generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - observedGeneration
+        - name: suspended
+          help: 'Qualified infrastructure state: suspended'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - suspend
+              nilIsZero: true
+      - groupVersionKind:
+          group: source.toolkit.fluxcd.io
+          version: v1
+          kind: OCIRepository
+        metricNamePrefix: homelab_flux_ocirepository
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: generation
+          help: 'Qualified infrastructure state: generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - generation
+        - name: observed_generation
+          help: 'Qualified infrastructure state: observed_generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - observedGeneration
+        - name: suspended
+          help: 'Qualified infrastructure state: suspended'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - suspend
+              nilIsZero: true
+      - groupVersionKind:
+          group: source.toolkit.fluxcd.io
+          version: v1
+          kind: HelmRepository
+        metricNamePrefix: homelab_flux_helmrepository
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: generation
+          help: 'Qualified infrastructure state: generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - generation
+        - name: observed_generation
+          help: 'Qualified infrastructure state: observed_generation'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - observedGeneration
+        - name: suspended
+          help: 'Qualified infrastructure state: suspended'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - suspend
+              nilIsZero: true
+      - groupVersionKind:
+          group: longhorn.io
+          version: v1beta2
+          kind: Volume
+        metricNamePrefix: homelab_longhorn_volume
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: robustness
+          help: 'Qualified infrastructure state: robustness'
+          each:
+            type: StateSet
+            stateSet:
+              path:
+              - status
+              - robustness
+              labelName: state
+              list:
+              - healthy
+              - degraded
+              - faulted
+              - unknown
+        - name: state
+          help: 'Qualified infrastructure state: state'
+          each:
+            type: StateSet
+            stateSet:
+              path:
+              - status
+              - state
+              labelName: state
+              list:
+              - attached
+              - detached
+              - attaching
+              - detaching
+              - creating
+              - deleting
+        - name: last_backup
+          help: 'Qualified infrastructure state: last_backup'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - lastBackupAt
+        - name: replicas
+          help: 'Qualified infrastructure state: replicas'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - spec
+              - numberOfReplicas
+      - groupVersionKind:
+          group: longhorn.io
+          version: v1beta2
+          kind: BackupTarget
+        metricNamePrefix: homelab_longhorn_target
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: available
+          help: 'Qualified infrastructure state: available'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - available
+      - groupVersionKind:
+          group: longhorn.io
+          version: v1beta2
+          kind: SystemBackup
+        metricNamePrefix: homelab_longhorn_archive
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: created
+          help: 'Qualified infrastructure state: created'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - metadata
+              - creationTimestamp
+          labelsFromPath:
+            state:
+            - status
+            - state
+            policy:
+            - spec
+            - volumeBackupPolicy
+      - groupVersionKind:
+          group: longhorn.io
+          version: v1beta2
+          kind: Node
+        metricNamePrefix: homelab_longhorn_node
+        labelsFromPath:
+          namespace:
+          - metadata
+          - namespace
+          name:
+          - metadata
+          - name
+        metrics:
+        - name: info
+          help: 'Qualified infrastructure state: info'
+          each:
+            type: Info
+            info:
+              labelsFromPath:
+                name:
+                - metadata
+                - name
+        - name: ready
+          help: 'Qualified infrastructure state: ready'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - conditions
+              - '[type=Ready]'
+              - status
+        - name: disk_available
+          help: 'Qualified infrastructure state: disk_available'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - diskStatus
+              labelFromKey: disk
+              valueFrom:
+              - storageAvailable
+        - name: disk_capacity
+          help: 'Qualified infrastructure state: disk_capacity'
+          each:
+            type: Gauge
+            gauge:
+              path:
+              - status
+              - diskStatus
+              labelFromKey: disk
+              valueFrom:
+              - storageMaximum
+rbac:
+  extraRules:
+  - apiGroups:
+    - kustomize.toolkit.fluxcd.io
+    resources:
+    - kustomizations
+    verbs:
+    - list
+    - watch
+  - apiGroups:
+    - helm.toolkit.fluxcd.io
+    resources:
+    - helmreleases
+    verbs:
+    - list
+    - watch
+  - apiGroups:
+    - source.toolkit.fluxcd.io
+    resources:
+    - gitrepositories
+    - ocirepositories
+    - helmrepositories
+    verbs:
+    - list
+    - watch
+  - apiGroups:
+    - longhorn.io
+    resources:
+    - volumes
+    - nodes
+    - backuptargets
+    - systembackups
+    verbs:
+    - list
+    - watch
+selfMonitor:
+  enabled: true
