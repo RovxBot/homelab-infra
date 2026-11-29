@@ -501,5 +501,6 @@
     "Review existing retention blocker and physical disk capacity; no guard bypass or automatic cleanup.",
     "Separately authorize Flux rollout/native import, compare real identities/values and expected existing problems, verify private application backup-job freshness, preserve monitoring history and perform production acceptance.",
     "Global retention/DB growth, normal/build history, native maintenance/SLA, isolated backup restoration and silent-cache/controller freshness remain outside this bounded acceptance."
-  ]
+  ],
+  "pullRequest": "https://github.com/RovxBot/homelab-infra/pull/2360"
 }

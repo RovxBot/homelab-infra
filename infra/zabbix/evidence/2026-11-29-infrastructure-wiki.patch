@@ -1,5 +1,5 @@
 diff --git a/Backup-and-Recovery.md b/Backup-and-Recovery.md
-index c718b7d..1ad9e0a 100644
+index c718b7d..93d88aa 100644
 --- a/Backup-and-Recovery.md
 +++ b/Backup-and-Recovery.md
 @@ -93,3 +93,10 @@ Gatus monitors Gitea's `/backupz` endpoint for recent successful captures and re
@@ -10,11 +10,11 @@ index c718b7d..1ad9e0a 100644
 +
 +## Longhorn retention source qualification — 29 November 2026
 +
-+Read-only source qualification for https://github.com/RovxBot/homelab-infra/compare/main...codex/zabbix-infrastructure-health found the weekly data-and-configuration archive Ready at Longhorn v1.13.0, the default backup target available, and all 47 volume `lastBackupAt` timestamps from 29 November. The retention CronJob last succeeded on 11 October; its latest run stopped with the protected engine/clone/restore/migration guard on `maintenance-20261012-ha-recovery`. That detached retained recovery clone has `cloneMode=full-copy` and a snapshot data source. The guard runs before the retention deletion loops. This is a blocked cleanup attempt, not evidence that today's volume backups failed or that restoration has been accepted.
++Read-only source qualification for https://github.com/RovxBot/homelab-infra/pull/2360 found the weekly data-and-configuration archive Ready at Longhorn v1.13.0, the default backup target available, and all 47 volume `lastBackupAt` timestamps from 29 November. The retention CronJob last succeeded on 11 October; its latest run stopped with the protected engine/clone/restore/migration guard on `maintenance-20261012-ha-recovery`. That detached retained recovery clone has `cloneMode=full-copy` and a snapshot data source. The guard runs before the retention deletion loops. This is a blocked cleanup attempt, not evidence that today's volume backups failed or that restoration has been accepted.
 +
 +The monitoring proposal uses existing CronJob last-success status, which survives failed Job/Pod TTL, separately from volume/archive age and target availability. No guard, clone metadata, volume, backup or snapshot was modified. The next storage action is owner review of the retained recovery clone's lifecycle and recovery purpose under the existing maintenance procedure; this monitoring task does not authorize removing it or bypassing the guard. See [proposed monitoring migration](Monitoring-and-Alerts#proposed-native-zabbix-infrastructure-profile--pending-review) and the linked qualification evidence. Production activation/recovery evidence remains pending.
 diff --git a/Monitoring-and-Alerts.md b/Monitoring-and-Alerts.md
-index 847c98e..44dd1de 100644
+index 847c98e..f7fef23 100644
 --- a/Monitoring-and-Alerts.md
 +++ b/Monitoring-and-Alerts.md
 @@ -81,3 +81,42 @@ For recovery failure or short-success flapping, follow the [Gatus recovery runbo
@@ -25,7 +25,7 @@ index 847c98e..44dd1de 100644
 +
 +## Proposed native Zabbix infrastructure profile — pending review
 +
-+The additive proposal for [#2343](https://github.com/RovxBot/homelab-infra/issues/2343) is **unpublished and not deployed/accepted**. Code PR: https://github.com/RovxBot/homelab-infra/compare/main...codex/zabbix-infrastructure-health. Retained source and native-fixture evidence: [qualification](https://github.com/RovxBot/homelab-infra/blob/codex/zabbix-infrastructure-health/infra/zabbix/evidence/2026-11-29-infrastructure-qualification.json).
++The additive proposal for [#2343](https://github.com/RovxBot/homelab-infra/issues/2343) is **unpublished and not deployed/accepted**. Code PR: https://github.com/RovxBot/homelab-infra/pull/2360. Retained source and native-fixture evidence: [qualification](https://github.com/RovxBot/homelab-infra/blob/codex/zabbix-infrastructure-health/infra/zabbix/evidence/2026-11-29-infrastructure-qualification.json).
 +
 +The existing kube-state-metrics 2.18 instance uses its supported custom-resource mode for explicit Flux and Longhorn fields. Its existing projected API credentials, HTTPS certificate and resource limits remain in place. The chart adds read-only LIST/WATCH for nine selected CR types and CRD discovery; no Secret, ConfigMap, Pod exec, mutation, host agent, extra collector or incident bridge is introduced. A TLS telemetry port exposes native list/watch counters. Existing Kubernetes item identities, API authentication, Entra, Cloudflare, Cilium, Kyverno, Gatus and Upptime remain intact. Kubelet certificate implementation is deferred pending representative Talos qualification and protected recovery access; #2359 is evidence, not a rollout gate closure.
 +
