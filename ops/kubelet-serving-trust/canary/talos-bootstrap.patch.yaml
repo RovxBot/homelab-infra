@@ -1,0 +1,7 @@
+# Review input for ONE protected node configuration, not a Kubernetes resource.
+# Never add to this directory's Kustomization or to cluster.extraManifests.
+# ChatGPT review and owner approval required before any live Talos change.
+machine:
+  kubelet:
+    extraConfig:
+      serverTLSBootstrap: true

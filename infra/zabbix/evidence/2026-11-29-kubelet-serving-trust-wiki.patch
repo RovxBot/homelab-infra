@@ -1,0 +1,77 @@
+diff --git a/Monitoring-and-Alerts.md b/Monitoring-and-Alerts.md
+index 847c98e..03d6df1 100644
+--- a/Monitoring-and-Alerts.md
++++ b/Monitoring-and-Alerts.md
+@@ -78,0 +79,14 @@ For recovery failure or short-success flapping, follow the [Gatus recovery runbo
++## Direct kubelet resource collection — review only
++
++[PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357) retains qualification tooling only. Do not import its disposable Metrics Server usage experiment. Accurate historical utilisation remains blocked on the [serving-certificate canary](Talos-Linux#kubelet-serving-trust--proposed-canary-not-deployed), direct authentication/authorization and collector correctness. Existing Metrics Server, Zabbix, Gatus, Cilium, Longhorn and workloads remain unchanged.
++
++The direct-source proposal uses the existing kubelet `/metrics/resource` endpoint, a dedicated projected identity and per-node `get nodes/metrics`, with no `nodes/proxy`. Its separate inventory reader would require its own reviewed minimal grant. Kubelet series lack Pod UID: correlate inventory before/after collection, reject changed UIDs/start times, compute CPU counter deltas using source timestamps, and suppress first/reset/missing/stale samples instead of storing zeros. Working set is not RSS, and cgroup Pod accounting need not equal the sum of application containers.
++
++Re-budget the actual design instead of adopting the discarded experiment's costs. At the prior observed cohort (8 nodes, 172 Pods, 201 application containers, 26 namespaces, 101 logical workloads), a lean proposal with CPU, working set and coverage per entity plus per-node source age produces **1,535 numeric items / 25.58 values per second** at 60 seconds. This is a proposed item model, not an implemented template. Running init/ephemeral containers, retained lost objects and churn add more; raw source series, master items and discovery rules are separate from numeric history.
++
++Eight node reads plus five inventory requests imply at least **13 requests/minute**, before pagination and authentication/negative-test overhead. No exporter/DaemonSet or new always-on collector is proposed. The short canary requests 10m CPU/32Mi and caps at 100m/64Mi; it has no PVC. No automatic approver is included or budgeted.
++
++Applying the earlier disposable PostgreSQL row-cost measurements to this smaller candidate predicts approximately **198–214 MiB/day** of history inserts and **1.25–1.34 GiB** retained history under the proposed retention policy, plus approximately **0.25 GiB** of trends using an unmeasured 160-byte planning assumption. These are estimates, excluding WAL, bloat, existing monitoring, metadata/churn, lost-object retention, backups and Longhorn replication. They are not storage/headroom approval.
++
++Before accepting a collector, measure direct payload bytes/series, process-tree CPU/RSS/PSS, kubelet scrape time, TokenReview/SAR load, Zabbix queues/cache/preprocessing/VPS and PostgreSQL history/WAL growth. Qualify both Talos versions, real projected-token rotation, and certificate renewal. Retain at least seven representative days and controlled existing-quota build peaks before capacity or N-1 conclusions. Preserve all existing template/host/item identities and history; review additive import and rollback separately.
++
+diff --git a/Talos-Linux.md b/Talos-Linux.md
+index 07d24e2..908dc78 100644
+--- a/Talos-Linux.md
++++ b/Talos-Linux.md
+@@ -56,0 +57,53 @@ A node reinstall or disk replacement may require hardware-specific installation
++## Kubelet serving trust — proposed canary, not deployed
++
++This section is a **review draft** for the separate certificate workstream following [qualification-only PR #2357](https://github.com/RovxBot/homelab-infra/pull/2357). No certificate infrastructure or collector is accepted for production. Retained [review evidence and limits](https://github.com/RovxBot/homelab-infra/blob/codex/kubelet-serving-trust-review/infra/zabbix/evidence/2026-11-29-kubelet-serving-trust-review.json) distinguish authenticated inspection, offline tests and unexecuted production gates. Publish an accepted-state update only after review and verified rollout.
++
++Authenticated inspection on 29 November 2026 found serving bootstrap unset on all eight nodes, which run Talos 1.12.8 or 1.13.3 with kubelet 1.34.1. Effective kubelet configuration on both versions already rotates **client** certificates, disables anonymous authentication, and enables token webhook authentication and webhook authorization. Client rotation does not enable serving-certificate bootstrap.
++
++Both deployed Talos versions support this narrowly scoped change to a complete protected machine configuration:
++
++```yaml
++machine:
++  kubelet:
++    extraConfig:
++      serverTLSBootstrap: true
++```
++
++The [Talos 1.12](https://docs.siderolabs.com/talos/v1.12/reference/configuration/v1alpha1/config#kubelet) and [1.13](https://docs.siderolabs.com/talos/v1.13/reference/configuration/v1alpha1/config#kubelet) references document `extraConfig`. Sidero's [current guide](https://docs.siderolabs.com/kubernetes-guides/monitoring-and-observability/deploy-metrics-server) explicitly uses that setting through 1.13; its separate `KubeletConfig` document is for newer Talos. Avoid the deprecated kubelet command-line flag.
++
++Kubelet requests a `kubernetes.io/kubelet-serving` certificate and later requests renewals. Kubernetes' built-in approver does not approve those requests. Each approval must establish requester identity and ownership of every SAN; issuance alone does not establish unattended rotation. See the [Kubernetes 1.34 bootstrap requirements](https://v1-34.docs.kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/).
++
++### Approver review decision
++
++The maintained Sidero-recommended `alex1989hu/kubelet-serving-cert-approver` was inspected at v0.12.1, commit `f72897c68e38185aeca848952d10a094054642ba`. It checks signer, requester/common-name agreement, organization, permitted usages, SAN presence/type and CSR-create authorization. It **does not validate SAN ownership against Node addresses or independent inventory**. Its approval grant covers kubelet-serving CSRs cluster-wide, and it has no per-node allowlist. Do not deploy it as-is for this workstream. Its SubjectAccessReview proves CSR-create permission; it does not attest to endpoint ownership.
++
++The PostFinance maintained alternative at v1.2.15 adds DNS resolution, regex, IP-prefix and expiry checks. It still lacks independent node attestation, and IP-only CSRs bypass DNS/hostname checks. A LAN prefix plus a name regex does not establish per-node address ownership. Do not deploy it as a drop-in or enable validation bypass flags.
++
++No published repository or GitHub Go-package advisory entries were returned for either project on the review date. This is not a vulnerability-free assessment: the release's successful vulnerability workflow is historical, fresh image/transitive scanning and image-signature verification were not performed, and workflow success alone does not prove an empty SARIF report. Recheck advisories, exact image digest, signature and dependencies before any future deployment. Prefer a maintained upstream that passes the required identity/SAN controls; do not introduce a local certificate controller.
++
++### Single-node canary gates
++
++**ChatGPT review and owner approval are required before any Talos configuration change, production CSR approval, or approver deployment.** The proposal starts with worker `metal8` (Talos 1.13.3), conditional on a fresh workload and storage baseline. No approver is included. A later 1.12.8 worker requires a separate serial gate; the first canary does not authorize an eight-node rollout.
++
++1. Record the approved code commit, node identity, maintenance window, operator and rollback owner. Preserve an exact, current, complete protected machine configuration and functioning Talos recovery access. Validate that its only proposed semantic change is `serverTLSBootstrap=true`. An offline validation of the complete `metal8` candidate passed; server-side dry-run and live behavior are not yet qualified.
++2. Check Node readiness/pressure, workload readiness and restarts, Cilium/kube-proxy, Metrics Server samples for every node, existing Zabbix/Gatus checks, and Longhorn healthy three-replica placements with no rebuild. Confirm the existing independently verified recovery point. Stop on any unhealthy baseline. Do not drain, reboot, relocate replicas, delete storage or adjust networking.
++3. In the approved window, have the authorized operator perform a private dry-run and then the single-node change using `no-reboot` mode. Reject any reboot requirement or unrelated delta. Expect kubelet service reconciliation and a possible brief serving-TLS interruption until issuance; agree a maximum two-minute interruption beforehand. This can temporarily affect that node's Metrics Server/exec/logs connections. If a zero-gap requirement applies, do not start without a separately qualified approach. Never bypass TLS to cover the gap.
++4. Inspect the one resulting CSR. Verify API-stamped requester `system:node:metal8`, membership in `system:nodes`, exact common name and organization, signer, PKCS#10 signature, serving-only usages, and every IP/DNS SAN against **both** protected owner inventory and the current Node addresses. No wildcard, unrelated IP/name, URI or email SANs. Record Node UID independently: CSR `spec.uid` is an authenticator UID and is not the Node UID. Confirm the existing kubelet client identity and expected request timing; investigate unexpected requests rather than approving them.
++5. Present the exact CSR name/UID/request fingerprint, SAN verification result and expiry policy to ChatGPT and the owner. Only the owner-authorized operator may approve that individual reviewed request after rechecking identity/resource version and conditions. No selectors, blanket loops, auto-approver or shortened cluster-wide signing lifetime. If issuance exceeds the agreed window, roll back.
++6. Verify the issued leaf's chain against the current signing CA obtained over authenticated Talos access, endpoint IP SAN, server-auth purpose, validity and CSR public key. Confirm the kubelet actually presents that issued leaf. The proposed projected CA matched that signing CA during inspection; recheck the complete CA bundle before the test. The recovery kubeconfig contains old and current CAs, so comparing only the first certificate is insufficient. Unauthenticated network certificates cannot establish a trust anchor.
++7. Through a separately reviewed Flux change, activate only the new canary resources. The [staged fixture](https://github.com/RovxBot/homelab-infra/tree/codex/kubelet-serving-trust-review/ops/kubelet-serving-trust/canary) is currently unreferenced by production and its Job is suspended. Its dedicated service account receives only `get nodes/metrics` for `metal8`, with a one-hour Pod-bound projected token and no automatic token mount. Confirm TokenReview's accepted audience. Credentials remain in the projected volume and never enter arguments, evidence, history or logs.
++8. Require verified direct `https://<approved-node-IP>:10250/metrics/resource` success, fresh source timestamps, `resource_scrape_error=0`, then 403 for `/pods` and `/stats/summary` and 401 for anonymous/invalid/expired/wrong-audience credentials. Verify no effective `nodes/proxy`, other-node metrics, object listing, Secret or CSR rights. Use authorized operator permission checks for other nodes while their serving TLS remains unqualified; a TLS failure is not an authorization-denial result. Test another trusted node's actual 403 when one is available. No TLS skip, redirect, proxy or HTTP fallback.
++9. The supplied 90-second Job proves only a bounded transport/auth/source-shape read. Separately review a longer same-Pod test to observe actual projected-token replacement and successful rereading without credential copies. Collect counter pairs at a 60-second interval and qualify CPU rates, resets/restarts and sample gaps in native Zabbix before any monitoring import. Require observed certificate request, approval, signing and installation at real renewal before claiming unattended rotation. Do not force production expiry or delete PKI to accelerate the test. Until a maintained approver qualifies, renewal remains individually reviewed/manual.
++
++`nodes/metrics` authorizes the kubelet's metrics subpaths generally; Kubernetes RBAC cannot limit it to `/metrics/resource`. The client fixes the path, and `resourceNames` limits which node it can read. The canary grants no inventory permissions and does not reuse the existing Zabbix API-health identity.
++
++### Explicit rollback
++
++Stop on any CSR mismatch, TLS/authentication failure, source freshness failure, unexpected workload restart, Node pressure/NotReady, Cilium disruption, Longhorn replica degradation, or interruption beyond the approved limit. Keep the other seven nodes untouched.
++
++First stop the new collection and revert its Flux composition/binding so its credential loses the metrics grant; retain sanitized evidence, then remove only the canary's new Job/account/role/binding/ConfigMap through GitOps. Never delete existing Zabbix objects, IDs/history, PostgreSQL/PVCs or accepted monitoring credentials.
++
++The authorized Talos operator then restores the exact protected pre-change node configuration using `no-reboot` mode, reverting the added bootstrap field while preserving every existing kubelet option. Do not delete kubelet PKI files, client certificates or issued serving material. Verify the old serving behavior, Node/workload health, all-node Metrics API coverage, Cilium and three healthy Longhorn replicas against the saved baseline. This rollback has not been exercised; unexpected restoration failure requires the existing protected recovery procedure, not a forced reboot or storage repair.
++
++Stopping an approver or deleting a CSR does not revoke an already issued certificate. Any unexpected issuance requires a separate security assessment; do not initiate a cluster CA rotation as routine canary cleanup. After an accepted deployment, refresh encrypted recovery material using the protected repository procedure and publish observed results here. Keep all private configuration and recovery material out of the public Wiki.
++

@@ -1,0 +1,74 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kubelet-resource-canary
+  namespace: zabbix
+spec:
+  # ChatGPT review + owner approval required before activation through GitOps.
+  suspend: true
+  backoffLimit: 0
+  activeDeadlineSeconds: 90
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kubelet-resource-canary
+    spec:
+      serviceAccountName: kubelet-resource-canary
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: metal8
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: qualify
+          # Reuse the immutable Python image already retained by acceptance tooling.
+          image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+          command: [python3, -B, /probe/probe.py]
+          env:
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: credential
+              mountPath: /credential
+              readOnly: true
+            - name: probe
+              mountPath: /probe
+              readOnly: true
+      volumes:
+        - name: credential
+          projected:
+            defaultMode: 0440
+            sources:
+              # Default API-server audience: kubelet delegates TokenReview.
+              # Verify effective audience against the live server before use.
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              # Compare this public CA with protected cluster signing CA first.
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        - name: probe
+          configMap:
+            name: kubelet-resource-canary-probe
+            defaultMode: 0444
