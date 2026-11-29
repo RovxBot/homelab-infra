@@ -28,6 +28,7 @@ spec:
       labels:
         app: zabbix-server
     spec:
+      serviceAccountName: zabbix-api-reader
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 120
@@ -50,9 +51,40 @@ spec:
         runAsNonRoot: true
         runAsUser: 1997
         runAsGroup: 1995
+        fsGroup: 1995
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       volumes:
+        # Wget requires a regular configuration file. Per-request header files
+        # are mode 0600, removed by the check, and never written to node disk.
+        - name: api-request
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        # Explicit Pod-bound TokenRequest, API audience by default. The whole
+        # directory is mounted so kubelet's atomic token replacement is visible.
+        - name: api-credential
+          projected:
+            defaultMode: 0444
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        - name: api-checks
+          configMap:
+            name: zabbix-api-checks
+            defaultMode: 0555
+            items:
+              - key: api-health.sh
+                path: kube.get.livez
+              - key: api-health.sh
+                path: kube.get.readyz
         # Vendor entrypoint copies these CAs into its writable hashed CA directory.
         - name: cluster-ca
           configMap:
@@ -81,6 +113,14 @@ spec:
             - name: ZBX_ENABLEGLOBALSCRIPTS
               value: "0"
           volumeMounts:
+            - name: api-request
+              mountPath: /var/run/zabbix-api-request
+            - name: api-credential
+              mountPath: /var/run/zabbix-api
+              readOnly: true
+            - name: api-checks
+              mountPath: /usr/lib/zabbix/externalscripts
+              readOnly: true
             - name: cluster-ca
               mountPath: /var/lib/zabbix/ssl/ssl_ca/kubernetes.crt
               subPath: ca.crt

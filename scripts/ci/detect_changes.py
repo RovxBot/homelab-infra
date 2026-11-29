@@ -66,6 +66,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/fixtures/zabbix/role-permissions-8.0.0.json',
         'scripts/tests/fixtures/zabbix/modules-8.0.0.json',
         'scripts/tests/fixtures/zabbix/run_native.py',
+        'scripts/tests/fixtures/zabbix/qualify_api_auth.py',
     },
     'test_koito*.py': {
         'scripts/koito-audit-lastfm.py',

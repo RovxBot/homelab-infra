@@ -220,6 +220,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             paths.add('scripts/tests/fixtures/zabbix/role-permissions-8.0.0.json')
             paths.add('scripts/tests/fixtures/zabbix/modules-8.0.0.json')
             paths.add('scripts/tests/fixtures/zabbix/run_native.py')
+            paths.add('scripts/tests/fixtures/zabbix/qualify_api_auth.py')
         return paths
 
     def assert_ids(self, checks, expected):

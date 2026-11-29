@@ -3,12 +3,14 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import unittest
 import uuid
 
 import yaml
+import test_zabbix_access as access_tests
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('profile', ROOT / 'scripts/zabbix/build_kubernetes_profile.py')
@@ -36,6 +38,27 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertFalse(docs[0]['automountServiceAccountToken'])
         self.assertEqual(docs[1]['rules'], [{'nonResourceURLs': ['/livez', '/readyz'], 'verbs': ['get']}])
         self.assertEqual(docs[2]['subjects'][0]['name'], docs[0]['metadata']['name'])
+
+    def test_api_projection_is_explicit_rotating_and_server_only(self):
+        pod = next(d for d in yaml.safe_load_all((ROOT / 'infra/zabbix/server.yaml').read_text())
+                   if d['kind'] == 'Deployment')['spec']['template']['spec']
+        self.assertFalse(pod['automountServiceAccountToken'])
+        self.assertEqual(pod['serviceAccountName'], 'zabbix-api-reader')
+        volumes = {v['name']: v for v in pod['volumes']}
+        projection = volumes['api-credential']['projected']
+        self.assertEqual(projection['sources'][0], {'serviceAccountToken': {
+            'path': 'token', 'expirationSeconds': 600}})
+        self.assertEqual(projection['sources'][1]['configMap']['name'], 'kube-root-ca.crt')
+        self.assertEqual(volumes['api-request']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '1Mi'})
+        self.assertEqual(pod['securityContext']['fsGroup'], pod['securityContext']['runAsGroup'])
+        mounts = {m['name']: m for m in pod['containers'][0]['volumeMounts']}
+        self.assertTrue(mounts['api-credential']['readOnly'])
+        self.assertNotIn('subPath', mounts['api-credential'])
+        self.assertEqual(mounts['api-checks']['mountPath'], '/usr/lib/zabbix/externalscripts')
+        # The frontend/connector and DB must never receive the API credential.
+        for path in ('infra/zabbix/frontend.yaml', 'infra/zabbix/postgres.yaml',
+                     'infra/zabbix-access/frontend.yaml'):
+            self.assertNotIn('api-credential', (ROOT / path).read_text())
 
     def test_collectors_cannot_read_secrets_or_configs(self):
         self.assertNotIn('secrets', self.values['collectors'])
@@ -181,14 +204,15 @@ class NativeTemplateContract(unittest.TestCase):
         self.assertTrue(all(t['status'] == 'DISABLED' for t in item['triggers']))
 
     def test_health_uses_status_not_body_and_retains_all_failure_statuses(self):
+        self.assertNotIn('{$KUBE.API.TOKEN}', {m['macro'] for m in self.cluster['macros']})
         for key in ('kube.get.livez', 'kube.get.readyz'):
             with self.subTest(key=key):
                 item = self.items[key]
-                self.assertEqual(item['status_codes'], '')
-                self.assertEqual(item['retrieve_mode'], 'HEADERS')
+                self.assertEqual(item['type'], 'EXTERNAL')
+                self.assertEqual(item['timeout'], '10s')
+                self.assertFalse({'url', 'headers', 'status_codes', 'retrieve_mode'} & item.keys())
                 self.assertEqual(item['preprocessing'], [{'type': 'REGEX', 'parameters': [
                     r'^HTTP/[0-9.]+[ \t]+([0-9]{3})\b', r'\1']}])
-                self.assertEqual(item['headers'], [{'name': 'Authorization', 'value': 'Bearer {$KUBE.API.TOKEN}'}])
                 self.assertEqual((item['delay'], item['history']), ('1m', '1h'))
                 self.assertEqual(len(item['triggers']), 1)
                 path = '/Homelab Kubernetes Cluster state by HTTP/' + key
@@ -212,7 +236,7 @@ class NativeTemplateContract(unittest.TestCase):
                     self.assertEqual(re.search(pattern, response)[1], str(status))
 
     def test_transport_controls_and_unsupported_coverage_are_preserved(self):
-        for key in ('kube.state.metrics', 'kube.get.livez', 'kube.get.readyz'):
+        for key in ('kube.state.metrics',):
             item = self.items[key]
             self.assertEqual((item['verify_peer'], item['verify_host'], item['follow_redirects']),
                              ('YES', 'YES', 'NO'))
@@ -228,6 +252,39 @@ class NativeTemplateContract(unittest.TestCase):
             self.assertEqual(self.items[key]['preprocessing'], before['preprocessing'])
         self.assertEqual(next(d for d in self.cluster['discovery_rules'] if d['key']=='kube.node.discovery')
                          ['host_prototypes'][0]['host'], 'cooked-k8s Node {#UUID}')
+
+
+@unittest.skipUnless(any(os.environ.get(name) for name in access_tests.NATIVE_FIXTURE_ENV),
+                     'Opt-in: disposable native 8.0.0 fixture only')
+class NativeAPIImportContract(unittest.TestCase):
+    def call(self, method, params, token=None):
+        return access_tests.NativeAccessContract.call(self, method, params, token)
+
+    def test_native_final_profile_import_and_reimport(self):
+        self.url, username, password = access_tests.native_fixture_config(os.environ)
+        self.assertEqual(self.call('apiinfo.version', {}), '8.0.0')
+        session = self.call('user.login', {'username': username, 'password': password})
+        raw = gzip.decompress((ROOT / 'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz').read_bytes())
+        data, _ = profile.build(raw)
+        rules = {k: {'createMissing': True, 'updateExisting': True} for k in
+                 ['template_groups', 'host_groups', 'templates', 'items', 'discoveryRules', 'triggers', 'valueMaps']}
+        rules['templateLinkage'] = {'createMissing': True}
+        ids = []
+        for _ in range(2):
+            self.assertTrue(self.call('configuration.import', {
+                'format': 'yaml', 'rules': rules, 'source': profile.serialize(data)}, session))
+            template = self.call('template.get', {'filter': {'host': list(profile.NAMES.values())[0]},
+                'output': ['templateid'], 'selectMacros': 'extend'}, session)[0]
+            self.assertNotIn('{$KUBE.API.TOKEN}', {m['macro'] for m in template['macros']})
+            items = self.call('item.get', {'templateids': [template['templateid']],
+                'filter': {'key_': ['kube.get.livez', 'kube.get.readyz']},
+                'output': ['itemid', 'uuid', 'key_', 'type', 'url', 'headers', 'history', 'delay']}, session)
+            self.assertEqual(len(items), 2)
+            for item in items:
+                self.assertEqual((item['type'], item['url'], item['headers'], item['history'], item['delay']),
+                                 ('10', '', [], '1h', '1m'))
+            ids.append(sorted((i['itemid'], i['uuid'], i['key_']) for i in items))
+        self.assertEqual(ids[0], ids[1])
 
 
 if __name__ == '__main__':

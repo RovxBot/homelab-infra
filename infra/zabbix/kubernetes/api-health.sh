@@ -1,0 +1,42 @@
+#!/bin/sh
+# ExternalScripts filenames are the existing item keys; accept no arguments.
+# Keep the JWT in memory only. Never enable shell tracing here.
+set +x
+export LC_ALL=C
+exec 2>/dev/null
+fail() { printf '%s\n' 'Kubernetes API transport or credential file unavailable'; exit 1; }
+[ "$#" -eq 0 ] || fail
+case "${0##*/}" in
+    kube.get.livez) endpoint=livez ;;
+    kube.get.readyz) endpoint=readyz ;;
+    *) fail ;;
+esac
+token=$(cat /var/run/zabbix-api/token) || fail
+# Reject empty/multiline/config injection before feeding Wget's config parser.
+case "$token" in ''|*[!A-Za-z0-9_.-]*) fail ;; esac
+umask 077
+config=$(mktemp /var/run/zabbix-api-request/request.XXXXXXXXXX) || fail
+trap 'rm -f "$config"' EXIT
+trap 'exit 1' HUP INT TERM
+printf 'header = Authorization: Bearer %s\n' "$token" >"$config" || fail
+unset token
+# Wget is already present in the pinned server image. A new process opens the
+# projected symlink each poll; neither an open fd nor a copied token is cached.
+# --config replaces wgetrc; fixed CLI options override config and environment.
+{
+    /usr/bin/wget --config="$config" --no-netrc --no-proxy --no-hsts \
+        --no-cookies --no-cache --tries=1 --timeout=3 --max-redirect=0 \
+        --ca-certificate=/var/run/zabbix-api/ca.crt --server-response \
+        --output-document=/dev/null "https://kubernetes.default.svc/$endpoint" 2>&1
+    printf 'WGET_EXIT=%s\n' "$?"
+} | awk '
+    /^  HTTP\/[0-9.]+ [0-9][0-9][0-9] / { code=$2 }
+    /^WGET_EXIT=/ { split($0, result, "="); rc=result[2] }
+    END {
+        # Wget uses 6 for auth failure, 8 for HTTP errors/redirect limit.
+        # Transport/TLS/read failures must not turn an earlier 200 into health.
+        if (code ~ /^[0-9][0-9][0-9]$/ && (rc==0 || rc==6 || rc==8))
+            print "HTTP/1.1 " code
+        else
+            print "Kubernetes API transport or credential file unavailable"
+    }'
