@@ -58,14 +58,37 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
           docker push "ghcr.io/rovxbot/kubernetes-mcp:${REVISION}"
           docker inspect "ghcr.io/rovxbot/kubernetes-mcp:${REVISION}" --format '{{index .RepoDigests 0}}' > image-digest.txt
+          docker buildx imagetools inspect --raw "$(cat image-digest.txt)" > image-manifest.json
           python3 - <<'PY'
-          import os,re
+          import hashlib
+          import json
+          import os
+          import re
           from pathlib import Path
-          ref=Path("image-digest.txt").read_text().strip()
-          match=re.fullmatch(r"ghcr[.]io/rovxbot/kubernetes-mcp@(sha256:[a-f0-9]{64})",ref)
+
+          ref = Path("image-digest.txt").read_text().strip()
+          match = re.fullmatch(r"ghcr[.]io/rovxbot/kubernetes-mcp@(sha256:[a-f0-9]{64})", ref)
           assert match, "Unrecognized published image reference"
-          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
-              out.write("digest="+match.group(1)+"\n")
+          digest = match.group(1)
+          raw_manifest = Path("image-manifest.json").read_bytes()
+          assert "sha256:" + hashlib.sha256(raw_manifest).hexdigest() == digest, "Published manifest digest mismatch"
+          manifest = json.loads(raw_manifest)
+          media_type = manifest["mediaType"]
+          if media_type in {"application/vnd.oci.image.index.v1+json",
+                            "application/vnd.docker.distribution.manifest.list.v2+json"}:
+              # Scan the immutable linux/amd64 image manifest inside the published index.
+              # Keep the index reference in the artifact, including any build attestations.
+              runtime = [entry["digest"] for entry in manifest["manifests"]
+                         if entry.get("platform", {}).get("os") == "linux"
+                         and entry.get("platform", {}).get("architecture") == "amd64"]
+              assert len(runtime) == 1, "Expected one linux/amd64 image manifest"
+              digest = runtime[0]
+          else:
+              assert media_type in {"application/vnd.oci.image.manifest.v1+json",
+                                    "application/vnd.docker.distribution.manifest.v2+json"}
+          assert re.fullmatch(r"sha256:[a-f0-9]{64}", digest), "Invalid scan manifest digest"
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write("digest=" + digest + "\n")
           PY
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
