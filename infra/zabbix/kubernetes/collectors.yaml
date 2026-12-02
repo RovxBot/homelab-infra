@@ -38,13 +38,17 @@ spec:
       valuesKey: values.yaml
   values:
     fullnameOverride: zabbix-kube-state-metrics
-    # 2.18 uses Kubernetes client 1.34; exact binary/API/TLS qualified locally.
-    # Umbrella release/8.0 defaults to 2.20, whose amd64 child was unavailable.
+    # Pin the image independently of the chart's appVersion.
     image:
       registry: registry.k8s.io
       repository: kube-state-metrics/kube-state-metrics
       tag: v2.20.0
       sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+    # Zabbix alerts use both list and watch counters. Keep the initial list
+    # separate so client-go continues to emit list telemetry.
+    env:
+      - name: KUBE_FEATURE_WatchListClient
+        value: "false"
     replicas: 1
     revisionHistoryLimit: 2
     updateStrategy: Recreate
