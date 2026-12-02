@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: invoiceninja
-          image: invoiceninja/invoiceninja:5.13.56@sha256:39a2835e53dd19446966be4a99445419c9badfaab6035390cb9ef2a2cb0b654b
+          image: invoiceninja/invoiceninja:5.14.1@sha256:c1413780c9f428468ab7ea9b8d09ee8f76569d4a883a6a7a575b07382555471b
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 9000
