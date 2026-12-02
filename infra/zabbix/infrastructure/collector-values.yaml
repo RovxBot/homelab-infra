@@ -1,4 +1,4 @@
-# Supported KSM 2.18 custom-resource state; no new process or credentials.
+# Additive kube-state-metrics custom-resource state.
 # Export only explicit fields; never URLs, errors, annotations or Secret references.
 # Each GVK has unique metric families: duplicate HELP blocks break native parsing.
 customResourceState:
