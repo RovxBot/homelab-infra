@@ -1,5 +1,10 @@
 name: Gitea Linux toolchain
 on:
+  pull_request:
+    paths:
+      - ops/gitea/images/Dockerfile
+      - ops/gitea/images/recovery-toolchain.cmake
+      - .github/workflows/gitea-toolchain-image.yml
   workflow_dispatch:
   push:
     branches: [main]
@@ -13,7 +18,23 @@ concurrency:
   group: gitea-toolchain-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  pr-validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test the recovery toolchain
+        run: |
+          set -euo pipefail
+          docker build --pull --tag gitea-linux:review --file ops/gitea/images/Dockerfile ops/gitea/images
+          timeout 90s docker run --rm --init --shm-size=256m gitea-linux:review bash -ec 'python3 --version; clang --version; cmake --version; ninja --version; git lfs version; node --version; xvfb-run -a -e /dev/stderr glxinfo -B'
   build:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -29,7 +50,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          image="ghcr.io/${OWNER,,}/gitea-linux:ubuntu24.04-${REVISION}"
+          image="ghcr.io/${OWNER,,}/gitea-linux:ubuntu26.04-${REVISION}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
           docker build --pull --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --tag "$image" --file ops/gitea/images/Dockerfile ops/gitea/images
