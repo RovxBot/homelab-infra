@@ -446,7 +446,7 @@ spec:
     kubescape:
       image:
         repository: quay.io/kubescape/kubescape
-        tag: v4.0.20@sha256:439bab2d738f8bd27c742b15444cde77e607ce7d769e805ee1bc25605b355060
+        tag: v4.0.21@sha256:f7961c65df9c51ae7720fed0596b9a5c831103a4efa68aea4c3f372b3b83ed33
       downloadArtifacts: false
       skipUpdateCheck: true
       serviceMonitor:
@@ -461,7 +461,7 @@ spec:
     operator:
       image:
         repository: quay.io/kubescape/operator
-        tag: v0.2.209@sha256:b280f5154451d1d075d49e3fade361e934063fe5dc26e18e673f67a4cca3a558
+        tag: v0.2.279@sha256:e81b69844f0db5a1b1c003c118a301560aba506cea84091deacce32a4cc0a6d8
       triggerSecurityFramework: false
       rulesUpdateConfig:
         enabled: false
@@ -480,7 +480,7 @@ spec:
       enabled: true
       image:
         repository: quay.io/kubescape/storage
-        tag: v0.0.382@sha256:270e22b65e95de4054d6b9ed3aad2d63296e4941ba1aa49b356d5be94d41863b
+        tag: v0.0.425@sha256:d38d6529a986081e7d10dddb793059fc0e960ddda58726edd38c2f44182b6885
       mtls:
         enabled: true
       hostNetwork: false
