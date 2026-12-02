@@ -2,8 +2,8 @@ FROM restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e77
 FROM ubuntu:26.04@sha256:2431ef40ba297198424288808116592542a461063c4abe97e2bbe048582b8d49
 COPY --from=certificates --chmod=0644 /etc/ssl/certs/ca-certificates.crt /tmp/ubuntu-snapshot-ca.crt
 
-# Snapshot repositories keep rebuilds independent of GitHub and package churn.
-ARG UBUNTU_SNAPSHOT=20261030T000000Z
+# Keep the snapshot at or after the pinned base image's package set.
+ARG UBUNTU_SNAPSHOT=20261201T000000Z
 ARG NODE_VERSION=24.21.0
 ARG SDL_URL=https://codeload.github.com/libsdl-org/SDL/tar.gz/7f3ae3d57459e59943a4ecfefc8f6277ec6bf540
 ENV DEBIAN_FRONTEND=noninteractive
