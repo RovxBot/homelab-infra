@@ -1,6 +1,6 @@
 FROM restic/restic:0.20.0@sha256:93999df80d4ac6cb148e82d2ef1fe6a81996f17ff535e772723538211b31555a AS certificates
 FROM ubuntu:26.04@sha256:2431ef40ba297198424288808116592542a461063c4abe97e2bbe048582b8d49
-COPY --from=certificates /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=certificates --chmod=0644 /etc/ssl/certs/ca-certificates.crt /tmp/ubuntu-snapshot-ca.crt
 
 # Snapshot repositories keep rebuilds independent of GitHub and package churn.
 ARG UBUNTU_SNAPSHOT=20261030T000000Z
@@ -9,7 +9,8 @@ ARG SDL_URL=https://codeload.github.com/libsdl-org/SDL/tar.gz/7f3ae3d57459e59943
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-euxo", "pipefail", "-c"]
 RUN sed -i -E "s@https?://(archive|security).ubuntu.com/ubuntu/?@https://snapshot.ubuntu.com/ubuntu/${UBUNTU_SNAPSHOT}/@g" /etc/apt/sources.list.d/ubuntu.sources \
-    && apt-get update \
+    && printf '%s\n' 'Acquire::https::snapshot.ubuntu.com::CAInfo "/tmp/ubuntu-snapshot-ca.crt";' > /etc/apt/apt.conf.d/99snapshot-tls \
+    && apt-get -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends \
        ca-certificates curl xz-utils bash coreutils tar git git-lfs openssh-client \
        python3 python3-venv build-essential clang-18 libclang-rt-18-dev \
@@ -31,6 +32,7 @@ RUN sed -i -E "s@https?://(archive|security).ubuntu.com/ubuntu/?@https://snapsho
     && curl -fsSL "$SDL_URL" -o /opt/dependencies/sdl3.tar.gz \
     && echo '7a8347c770b90b33daac2352858ca03f9c9a2ccc8ce711054870361d1a6b32e5  /opt/dependencies/sdl3.tar.gz' | sha256sum -c - \
     && tar -xzf /opt/dependencies/sdl3.tar.gz -C /opt/dependencies/sdl3 --strip-components=1 \
+    && rm /etc/apt/apt.conf.d/99snapshot-tls /tmp/ubuntu-snapshot-ca.crt \
     && rm -rf /var/lib/apt/lists/* /tmp/node* \
     && mkdir -p /workspace /home/ubuntu \
     && chown -R 1000:1000 /workspace /home/ubuntu

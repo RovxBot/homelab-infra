@@ -13,7 +13,6 @@ on:
       - .github/workflows/gitea-toolchain-image.yml
 permissions:
   contents: read
-  packages: write
 concurrency:
   group: gitea-toolchain-${{ github.ref }}
   cancel-in-progress: false
@@ -35,6 +34,9 @@ jobs:
           timeout 90s docker run --rm --init --shm-size=256m gitea-linux:review bash -ec 'python3 --version; clang --version; cmake --version; ninja --version; git lfs version; node --version; xvfb-run -a -e /dev/stderr glxinfo -B'
   build:
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
