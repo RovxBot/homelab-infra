@@ -4,6 +4,7 @@ import hashlib
 import re
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -13,6 +14,7 @@ import httpx2 as httpx
 import jwt
 import pytest
 import yaml
+from authlib.integrations.base_client.errors import OAuthError
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastmcp.server.auth.jwt_issuer import JWTIssuer
@@ -22,7 +24,7 @@ import diagnostics
 from diagnostics import LogQuery
 from pilot import (
     AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_ISSUER, PILOT_RESOURCES,
-    PILOT_PATH, PRIVATE_PATHS, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA, PilotOAuth, make_pilot_app,
+    PILOT_PATH, PRIVATE_PATHS, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA, SCOPE, PilotOAuth, make_pilot_app,
 )
 from server import CHATGPT_CALLBACK, PUBLIC_BASE, StrictAzureJWTVerifier
 
@@ -34,6 +36,9 @@ TENANT = '00000000-0000-0000-0000-000000000002'
 ENTRA_CLIENT = '00000000-0000-0000-0000-000000000001'
 ENTRA_ISSUER = f'https://login.microsoftonline.com/{TENANT}/v2.0'
 VERIFIER = 'a' * 43
+TOKEN_ENDPOINT = PILOT_ISSUER + '/token'
+FIXTURE_POD = 'fixture-web-544596b956-h9sd6'
+FIXTURE_DEPLOYMENT = 'fixture-web'
 
 
 def challenge(verifier):
@@ -42,6 +47,10 @@ def challenge(verifier):
 
 @pytest.fixture
 def auth():
+    return new_pilot_auth()
+
+
+def new_pilot_auth():
     return PilotOAuth(
         private_host=PRIVATE_HOST, cloudflare_id=CLIENT_ID, cloudflare_secret=CLIENT_SECRET, owner_id=OWNER,
         tenant_id=TENANT, client_id=ENTRA_CLIENT, client_secret='test-only-entra-secret',
@@ -56,13 +65,42 @@ def backend(tmp_path, monkeypatch):
     monkeypatch.setattr(diagnostics, 'TOKEN', token)
     paths = []
 
+    def metadata(name):
+        return {'name': name, 'namespace': FIXTURE_NAMESPACE, 'annotations': {'fixture': 'omit-annotation'}}
+
+    container = {'name': 'web', 'image': 'example.invalid/fixture:1',
+                 'env': [{'name': 'SYNTHETIC', 'value': 'omit-environment'}],
+                 'readinessProbe': {'httpGet': {'path': '/ready', 'port': 8080}}}
+    pod = {'kind': 'Pod', 'metadata': metadata(FIXTURE_POD), 'spec': {'containers': [container]},
+           'status': {'phase': 'Running', 'containerStatuses': [{'name': 'web', 'ready': True, 'restartCount': 1}]}}
+    deployment = {'kind': 'Deployment', 'metadata': metadata(FIXTURE_DEPLOYMENT),
+                  'spec': {'replicas': 2, 'template': {'spec': {'containers': [container]}}},
+                  'status': {'readyReplicas': 1, 'availableReplicas': 1,
+                             'conditions': [{'type': 'Available', 'status': 'False', 'reason': 'MinimumReplicasUnavailable'}]}}
+    now = datetime.now(timezone.utc)
+
+    def event(name, age):
+        return {'kind': 'Event', 'metadata': metadata(name), 'type': 'Warning', 'reason': 'Unhealthy',
+                'message': 'Synthetic readiness probe failure', 'lastTimestamp': (now - timedelta(seconds=age)).isoformat(),
+                'involvedObject': {'kind': 'Pod', 'name': FIXTURE_POD, 'namespace': FIXTURE_NAMESPACE,
+                                   'uid': 'omit-object-uid'}}
+
+    pods = f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/pods'
+    deployments = f'/apis/apps/v1/namespaces/{FIXTURE_NAMESPACE}/deployments'
+    events = f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/events'
+    responses = {pods: {'items': [pod]}, f'{pods}/{FIXTURE_POD}': pod,
+                 deployments: {'items': [deployment]}, f'{deployments}/{FIXTURE_DEPLOYMENT}': deployment,
+                 events: {'items': [event('fixture-earlier', 45), event('fixture-expired', 300), event('fixture-recent', 5)]}}
+
     def serve(request):
         assert request.method == 'GET'
         assert request.headers['authorization'] == 'Bearer fixture-backend-identity'
+        if request.url.path == events:
+            assert request.url.params['fieldSelector'] == f'type=Warning,involvedObject.kind=Pod,involvedObject.name={FIXTURE_POD}'
         paths.append(request.url.path)
-        return httpx.Response(200, json={'items': [{
-            'metadata': {'name': 'fixture', 'namespace': FIXTURE_NAMESPACE}, 'status': {'phase': 'Running'},
-        }]})
+        if request.url.path == events:
+            assert request.url.params['fieldSelector'] == f'type=Warning,involvedObject.kind=Pod,involvedObject.name={FIXTURE_POD}'
+        return httpx.Response(200, json=responses[request.url.path])
 
     client = httpx.AsyncClient(base_url='https://kubernetes.default.svc', transport=httpx.MockTransport(serve))
     return client, paths
@@ -100,28 +138,32 @@ async def begin_login(browser, auth):
     return upstream
 
 
-def stub_entra(auth, claims_overrides, monkeypatch):
+@pytest.fixture
+def entra(auth, monkeypatch):
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     public_key = private_key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
     ).decode()
-    claims = {'iss': ENTRA_ISSUER, 'aud': ENTRA_CLIENT, 'tid': TENANT, 'oid': OWNER, 'sub': OWNER,
-              'exp': int(time.time()) + 600, 'scp': 'diagnostics.read', 'roles': ['Diagnostics.Reader']}
     auth._token_validator = StrictAzureJWTVerifier(
         public_key=public_key, issuer=ENTRA_ISSUER, audience=ENTRA_CLIENT,
         algorithm='RS256', required_scopes=['diagnostics.read'],
     )
-    fetch_token = AsyncMock(return_value={
-        'access_token': jwt.encode({**claims, **claims_overrides}, private_key, algorithm='RS256'),
-        'expires_in': 600, 'token_type': 'Bearer', 'scope': 'diagnostics.read', 'refresh_token': 'fixture-refresh',
-    })
+
+    def response(*, refresh_token='fixture-refresh', **overrides):
+        claims = {'iss': ENTRA_ISSUER, 'aud': ENTRA_CLIENT, 'tid': TENANT, 'oid': OWNER, 'sub': OWNER,
+                  'exp': int(time.time()) + 600, 'scp': SCOPE, 'roles': ['Diagnostics.Reader']}
+        return {'access_token': jwt.encode({**claims, **overrides}, private_key, algorithm='RS256'),
+                'expires_in': 600, 'token_type': 'Bearer', 'scope': SCOPE, 'refresh_token': refresh_token}
+
+    fetch_token = AsyncMock(return_value=response())
+    refresh_token = AsyncMock(return_value=response(refresh_token='fixture-refresh-rotated'))
 
     @asynccontextmanager
     async def upstream_client():
-        yield SimpleNamespace(fetch_token=fetch_token)
+        yield SimpleNamespace(fetch_token=fetch_token, refresh_token=refresh_token)
 
     monkeypatch.setattr(auth, '_upstream_oauth_client', upstream_client)
-    return fetch_token
+    return SimpleNamespace(fetch_token=fetch_token, refresh_token=refresh_token, response=response)
 
 
 async def get_grant(browser, auth, fetch_token, app):
@@ -145,6 +187,24 @@ async def get_grant(browser, auth, fetch_token, app):
             'resource': auth.resource}
 
 
+async def issue_tokens(browser, auth, entra, app):
+    grant = await get_grant(browser, auth, entra.fetch_token, app)
+    response = await browser.post(TOKEN_ENDPOINT, data=grant)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def refresh_grant(auth, tokens):
+    return {'grant_type': 'refresh_token', 'client_id': CLIENT_ID, 'client_secret': CLIENT_SECRET,
+            'refresh_token': tokens['refresh_token'], 'resource': auth.resource}
+
+
+async def mcp_call(browser, auth, bearer, method, params=None):
+    return await browser.post(auth.resource, headers={
+        'Authorization': f'Bearer {bearer}', 'Accept': 'application/json, text/event-stream',
+    }, json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}})
+
+
 @pytest.mark.asyncio
 async def test_pilot_discovery_and_host_boundaries(auth, browser):
     async with browser:
@@ -156,6 +216,7 @@ async def test_pilot_discovery_and_host_boundaries(auth, browser):
         assert metadata['token_endpoint_auth_methods_supported'] == ['client_secret_post']
         assert metadata['authorization_response_iss_parameter_supported'] is True
         assert 'registration_endpoint' not in metadata
+        assert 'revocation_endpoint' not in metadata
         resource_metadata = f'https://{PRIVATE_HOST}{RESOURCE_METADATA}'
         resource = (await browser.get(resource_metadata)).json()
         assert resource['resource'] == auth.resource
@@ -200,19 +261,19 @@ async def test_pilot_rejects_inexact_callbacks_resources_and_pkce(auth, browser)
     {'oid': 'unassigned-user'}, {'roles': []}, {'roles': 'Diagnostics.Reader'}, {'aud': 'legacy-app'},
     {'iss': 'https://unexpected.example.invalid'}, {'tid': 'different-tenant'}, {'scp': 'different-scope'},
 ])
-async def test_pilot_rejects_wrong_entra_identity_before_issuing_tokens(app, auth, browser, monkeypatch, changes):
+async def test_pilot_rejects_wrong_entra_identity_before_issuing_tokens(app, auth, browser, entra, changes):
+    entra.fetch_token.return_value = entra.response(**changes)
     async with browser:
-        grant = await get_grant(browser, auth, stub_entra(auth, changes, monkeypatch), app)
-        response = await browser.post(PILOT_ISSUER + '/token', data=grant)
+        grant = await get_grant(browser, auth, entra.fetch_token, app)
+        response = await browser.post(TOKEN_ENDPOINT, data=grant)
         assert response.status_code == 400
         assert response.json() == {'error': 'invalid_grant', 'error_description': 'Upstream diagnostics identity was denied'}
 
 
 @pytest.mark.asyncio
-async def test_pilot_grant_and_tool_calls(app, auth, browser, backend, monkeypatch):
+async def test_pilot_grant_and_tool_calls(app, auth, browser, backend, entra):
     async with browser:
-        grant = await get_grant(browser, auth, stub_entra(auth, {}, monkeypatch), app)
-        token_endpoint = PILOT_ISSUER + '/token'
+        grant = await get_grant(browser, auth, entra.fetch_token, app)
         for changes, error in (
             ({'client_secret': 'wrong-secret'}, 'invalid_client'),
             ({'client_secret': ''}, 'invalid_client'),
@@ -221,13 +282,13 @@ async def test_pilot_grant_and_tool_calls(app, auth, browser, backend, monkeypat
             ({'resource': PUBLIC_BASE + '/mcp'}, 'invalid_target'),
             ({'resource': [auth.resource, auth.resource]}, 'invalid_target'),
         ):
-            response = await browser.post(token_endpoint, data={**grant, **changes})
+            response = await browser.post(TOKEN_ENDPOINT, data={**grant, **changes})
             assert response.status_code in (400, 401)
             assert response.json()['error'] == error
 
         # Omitted resource indicators still bind the token to the single configured resource.
         exchange = {key: value for key, value in grant.items() if key != 'resource'}
-        responses = await asyncio.gather(*(browser.post(token_endpoint, data=exchange) for _ in range(2)))
+        responses = await asyncio.gather(*(browser.post(TOKEN_ENDPOINT, data=exchange) for _ in range(2)))
         issued, duplicate = sorted(responses, key=lambda response: response.status_code)
         assert issued.status_code == 200, issued.text
         assert duplicate.json()['error'] == 'invalid_grant'
@@ -235,17 +296,14 @@ async def test_pilot_grant_and_tool_calls(app, auth, browser, backend, monkeypat
         claims = auth.jwt_issuer.verify_token(token)
         assert claims['aud'] == auth.resource
         assert claims['iss'] == PILOT_ISSUER
-        assert (await browser.post(token_endpoint, data=grant)).json()['error'] == 'invalid_grant'
-        refresh = await browser.post(token_endpoint, data={
-            'grant_type': 'refresh_token', 'client_id': CLIENT_ID, 'client_secret': CLIENT_SECRET,
-            'refresh_token': issued.json()['refresh_token'], 'resource': PUBLIC_BASE + '/mcp',
-        })
+        assert (await browser.post(TOKEN_ENDPOINT, data=grant)).json()['error'] == 'invalid_grant'
+        refresh = await browser.post(TOKEN_ENDPOINT, data={**refresh_grant(auth, issued.json()),
+                                                           'resource': PUBLIC_BASE + '/mcp'})
         assert (refresh.status_code, refresh.json()['error']) == (400, 'invalid_target')
+        entra.refresh_token.assert_not_awaited()
 
         async def call(method, params=None, bearer=token):
-            return await browser.post(auth.resource, headers={
-                'Authorization': f'Bearer {bearer}', 'Accept': 'application/json, text/event-stream',
-            }, json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}})
+            return await mcp_call(browser, auth, bearer, method, params)
 
         async with app.app.app.router.lifespan_context(app.app.app):
             for issuer, audience in [(PUBLIC_BASE, auth.resource), (PILOT_ISSUER, PUBLIC_BASE + '/mcp')]:
@@ -277,11 +335,162 @@ async def test_pilot_grant_and_tool_calls(app, auth, browser, backend, monkeypat
                     allow_logs=False, client=backend[0]).logs(
                     LogQuery(namespace=FIXTURE_NAMESPACE, pod='fixture', container='app'))
             assert backend[1] == []
-            result = (await call('tools/call', {'name': 'list_resources', 'arguments': {
-                'resource': 'pods', 'namespace': FIXTURE_NAMESPACE,
-            }})).json()['result']
-            assert 'fixture' == result['structuredContent']['items'][0]['name']
-            assert backend[1] == [f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/pods']
+
+
+@pytest.mark.asyncio
+async def test_pilot_refresh_rotates_grants_and_retains_valid_access(app, auth, browser, entra, monkeypatch):
+    async with browser, app.app.app.router.lifespan_context(app.app.app):
+        original = await issue_tokens(browser, auth, entra, app)
+        grant = refresh_grant(auth, original)
+        for changes, error in (({'client_secret': 'wrong-secret'}, 'invalid_client'),
+                               ({'scope': 'diagnostics.write'}, 'invalid_scope')):
+            response = await browser.post(TOKEN_ENDPOINT, data={**grant, **changes})
+            assert response.status_code in (400, 401)
+            assert response.json()['error'] == error
+        entra.refresh_token.assert_not_awaited()
+
+        refresh_started = asyncio.Event()
+        replay_loaded = asyncio.Event()
+        load_refresh_token = auth.load_refresh_token
+
+        async def upstream_refresh(**kwargs):
+            refresh_started.set()
+            await asyncio.wait_for(replay_loaded.wait(), timeout=5)
+            return entra.refresh_token.return_value
+
+        async def load_overlapping_grant(client, token):
+            stored = await load_refresh_token(client, token)
+            if refresh_started.is_set():
+                replay_loaded.set()
+            return stored
+
+        monkeypatch.setattr(auth, 'load_refresh_token', load_overlapping_grant)
+        entra.refresh_token.side_effect = upstream_refresh
+        first = asyncio.create_task(browser.post(TOKEN_ENDPOINT, data=grant))
+        await asyncio.wait_for(refresh_started.wait(), timeout=5)
+        responses = await asyncio.gather(first, browser.post(TOKEN_ENDPOINT, data=grant))
+        accepted, replay = sorted(responses, key=lambda response: response.status_code)
+        assert accepted.status_code == 200, accepted.text
+        assert (replay.status_code, replay.json()['error']) == (400, 'invalid_grant')
+        entra.refresh_token.assert_awaited_once()
+        upstream = entra.refresh_token.call_args.kwargs
+        assert upstream['url'] == f'https://login.microsoftonline.com/{TENANT}/oauth2/v2.0/token'
+        assert upstream['refresh_token'] == 'fixture-refresh'
+        assert set(upstream['scope'].split()) == {f'api://{ENTRA_CLIENT}/{SCOPE}', 'openid', 'profile', 'offline_access'}
+        assert 'resource' not in upstream
+
+        rotated = accepted.json()
+        assert rotated['scope'] == SCOPE
+        assert rotated['expires_in'] == 900
+        assert rotated['access_token'] != original['access_token']
+        assert rotated['refresh_token'] != original['refresh_token']
+        claims = auth.jwt_issuer.verify_token(rotated['access_token'])
+        assert (claims['aud'], claims['iss']) == (auth.resource, PILOT_ISSUER)
+        for tokens in (original, rotated):
+            assert (await mcp_call(browser, auth, tokens['access_token'], 'tools/list')).status_code == 200
+            assert (await mcp_call(browser, auth, tokens['refresh_token'], 'tools/list')).status_code == 401
+
+        next_grant = refresh_grant(auth, rotated)
+        del next_grant['resource']  # Cloudflare may omit RFC 8707 resource indicators.
+        refreshed = await browser.post(TOKEN_ENDPOINT, data=next_grant)
+        assert refreshed.status_code == 200, refreshed.text
+        assert entra.refresh_token.call_args.kwargs['refresh_token'] == 'fixture-refresh-rotated'
+        assert auth.jwt_issuer.verify_token(refreshed.json()['access_token'])['aud'] == auth.resource
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('claims', [{'oid': None}, {'oid': 'different-user'}, {'roles': []}, {'exp': 0}])
+async def test_pilot_refresh_denies_removed_identity_or_role(app, auth, browser, entra, claims):
+    async with browser, app.app.app.router.lifespan_context(app.app.app):
+        original = await issue_tokens(browser, auth, entra, app)
+        entra.refresh_token.return_value = entra.response(**claims)
+        bearer = original['access_token']
+        # Changing Entra claims does not change the signed JWT already in storage.
+        assert (await mcp_call(browser, auth, bearer, 'tools/list')).status_code == 200
+        entra.refresh_token.assert_not_awaited()
+
+        response = await browser.post(TOKEN_ENDPOINT, data=refresh_grant(auth, original))
+        assert response.status_code == 400
+        assert response.json() == {'error': 'invalid_grant', 'error_description': 'Upstream diagnostics identity was denied'}
+        assert (await mcp_call(browser, auth, bearer, 'tools/list')).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_pilot_upstream_refresh_revocation_leaves_unexpired_access_until_upstream_expiry(
+        app, auth, browser, entra, monkeypatch):
+    async with browser, app.app.app.router.lifespan_context(app.app.app):
+        original = await issue_tokens(browser, auth, entra, app)
+        assert (await browser.post(PILOT_ISSUER + '/revoke', data={'token': original['refresh_token']})).status_code == 404
+        entra.refresh_token.side_effect = OAuthError(error='invalid_grant')
+        response = await browser.post(TOKEN_ENDPOINT, data=refresh_grant(auth, original))
+        assert (response.status_code, response.json()['error']) == (400, 'invalid_grant')
+        bearer = original['access_token']
+        assert (await mcp_call(browser, auth, bearer, 'tools/list')).status_code == 200
+
+        # Move past the upstream JWT expiry while the 900-second proxy token still lives.
+        future = time.time() + 601
+        monkeypatch.setattr(time, 'time', lambda: future)
+        assert auth.jwt_issuer.verify_token(bearer)['exp'] > future
+        assert (await mcp_call(browser, auth, bearer, 'tools/list')).status_code == 401
+        assert entra.refresh_token.await_count == 2  # Explicit and then transparent refresh.
+
+
+@pytest.mark.asyncio
+async def test_pilot_replacement_loses_ephemeral_grants(app, auth, browser, entra, backend):
+    async with browser:
+        tokens = await issue_tokens(browser, auth, entra, app)
+    replacement = new_pilot_auth()  # Same configuration and signing key, empty state.
+    app = make_pilot_app(replacement, backend[0])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app)) as new_browser:
+        assert (await mcp_call(new_browser, replacement, tokens['access_token'], 'tools/list')).status_code == 401
+        response = await new_browser.post(TOKEN_ENDPOINT, data=refresh_grant(replacement, tokens))
+        assert (response.status_code, response.json()['error']) == (400, 'invalid_grant')
+    entra.refresh_token.assert_not_awaited()
+    assert backend[1] == []
+
+
+@pytest.mark.asyncio
+async def test_pilot_reads_synthetic_pods_deployments_and_events(app, auth, browser, backend, entra):
+    async with browser, app.app.app.router.lifespan_context(app.app.app):
+        tokens = await issue_tokens(browser, auth, entra, app)
+
+        async def read(tool, **arguments):
+            response = await mcp_call(browser, auth, tokens['access_token'], 'tools/call', {
+                'name': tool, 'arguments': {'namespace': FIXTURE_NAMESPACE, **arguments},
+            })
+            assert response.status_code == 200
+            result = response.json()['result']
+            assert not result.get('isError'), result
+            return result['structuredContent']['items']
+
+        for resource, name in (('pods', FIXTURE_POD), ('deployments', FIXTURE_DEPLOYMENT)):
+            listed = await read('list_resources', resource=resource)
+            inspected = await read('inspect_resource', resource=resource, name=name)
+            assert listed == inspected
+            [item] = inspected
+            assert (item['name'], item['namespace']) == (name, FIXTURE_NAMESPACE)
+            assert item['containers'][0]['probes']['readinessProbe']['handler'] == 'httpGet'
+            assert 'omit-' not in str(item)
+            if resource == 'pods':
+                assert item['phase'] == 'Running'
+                assert item['containerStatus'][0]['restartCount'] == 1
+            else:
+                assert item['desired']['replicas'] == 2
+                assert item['status']['readyReplicas'] == 1
+                assert item['conditions'][0]['reason'] == 'MinimumReplicasUnavailable'
+
+        events = await read('get_events', involved_kind='Pod', involved_name=FIXTURE_POD, since_seconds=120)
+        assert [item['name'] for item in events] == ['fixture-recent', 'fixture-earlier']
+        assert all(item['type'] == 'Warning' and item['reason'] == 'Unhealthy' for item in events)
+        assert all(item['involvedObject'] == {'kind': 'Pod', 'name': FIXTURE_POD, 'namespace': FIXTURE_NAMESPACE}
+                   for item in events)
+        assert backend[1] == [
+            f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/pods',
+            f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/pods/{FIXTURE_POD}',
+            f'/apis/apps/v1/namespaces/{FIXTURE_NAMESPACE}/deployments',
+            f'/apis/apps/v1/namespaces/{FIXTURE_NAMESPACE}/deployments/{FIXTURE_DEPLOYMENT}',
+            f'/api/v1/namespaces/{FIXTURE_NAMESPACE}/events',
+        ]
 
 
 def test_pilot_manifests_match_backend_scope_and_start_scaled_to_zero():
