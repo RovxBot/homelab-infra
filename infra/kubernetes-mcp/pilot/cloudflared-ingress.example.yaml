@@ -1,0 +1,12 @@
+# Proposed entries for the existing locally managed tunnel.
+# Insert before the public hostname catch-all only in a separately reviewed activation.
+- hostname: git.cooked.beer
+  path: ^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$
+  service: https://kubernetes-mcp-pilot.diagnostics-pilot.svc.cluster.local:443
+  originRequest:
+    originServerName: <private-origin-fqdn>
+    httpHostHeader: git.cooked.beer
+    noTLSVerify: false
+- hostname: git.cooked.beer
+  path: ^(/kubernetes-portal(/.*)?|/\.well-known/oauth-protected-resource/kubernetes-portal(/.*)?)$
+  service: http_status:404

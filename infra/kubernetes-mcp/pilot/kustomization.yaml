@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Preparation only. Keep out of every Flux Kustomization until independent qualification.
+resources:
+  - namespaces.yaml
+  - rbac.yaml
+  - deployment.yaml
+labels:
+  - includeSelectors: false
+    includeTemplates: true
+    pairs:
+      homelab.cooked.beer/owner: sam
