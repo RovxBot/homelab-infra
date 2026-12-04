@@ -619,7 +619,7 @@
       "enabled": false
     },
     {
-      "description": "Update cert-manager's chart and matching pinned images together for independent admission and CRD review.",
+      "description": "Update cert-manager's chart and matching pinned images together. Hold v1.21.0 through v1.21.3 for the controller dependency fixes.",
       "matchFileNames": [
         "infra/cert-manager/ocirepository.yaml",
         "infra/cert-manager/helmrelease.yaml"
@@ -630,6 +630,7 @@
       ],
       "groupName": "cert-manager",
       "groupSlug": "cert-manager",
+      "allowedVersions": "!/^v?1\\.21\\.[0-3]$/",
       "automerge": false,
       "dependencyDashboardApproval": true,
       "separateMajorMinor": false

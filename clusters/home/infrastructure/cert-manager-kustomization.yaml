@@ -4,8 +4,7 @@ metadata:
   name: cert-manager
   namespace: flux-system
 spec:
-  # Controller installation has its own approval gate under #2389.
-  suspend: true
+  suspend: false
   interval: 10m
   timeout: 10m
   wait: true

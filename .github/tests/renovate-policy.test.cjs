@@ -10,7 +10,7 @@ const { pathToFileURL } = require('node:url');
 const { createRequire } = require('node:module');
 const root = resolve(__dirname, '../..');
 const raw = JSON.parse(readFileSync(join(root, 'renovate.json')));
-let config, merge, applyRules, branchify, extractRegex, extractKubernetes, extractDockerfile, extractFlux, compile, scheduled, luxon, getVersioning;
+let config, merge, applyRules, branchify, extractRegex, extractKubernetes, extractDockerfile, extractFlux, compile, scheduled, luxon, getVersioning, filterVersions;
 let renovateDir;
 
 before(async () => {
@@ -34,6 +34,7 @@ before(async () => {
   ({ compile } = await load('util/template/index.js'));
   ({ isScheduledNow: scheduled } = await load('workers/repository/update/branch/schedule.js'));
   ({ get: getVersioning } = await load('modules/versioning/index.js'));
+  ({ filterVersions } = await load('workers/repository/process/lookup/filter.js'));
   luxon = await import(pathToFileURL(join(renovateDir, '../luxon/build/es6/luxon.mjs')));
   config = merge(getConfig(), (await resolveConfigPresets(raw)).config);
   Object.assign(config, { repoIsOnboarded: true, errors: [], warnings: [], baseBranch: 'main' });
@@ -548,9 +549,21 @@ test('cert-manager chart and image pins share a gated Renovate update', async ()
     assert.equal((await effective(update(image.depName, releaseFile, 'minor', { manager: 'flux' }))).enabled, false);
   }
   const fixtures = [
-    update(chart.depName, sourceFile, 'minor', { manager: 'flux' }),
-    ...images.map(image => update(image.depName, releaseFile, 'minor', { manager: 'custom.regex' })),
+    update(chart.depName, sourceFile, 'minor', { manager: 'flux', currentValue: 'v1.20.5', newValue: 'v1.21.4' }),
+    ...images.map(image => update(image.depName, releaseFile, 'minor', {
+      manager: 'custom.regex', currentValue: 'v1.20.5', newValue: 'v1.21.4',
+    })),
   ];
+  const releases = ['v1.20.6', 'v1.21.0', 'v1.21.3', '1.21.3', 'v1.21.4', 'v1.22.0-alpha.0']
+    .map(version => ({ version }));
+  for (const fixture of fixtures) {
+    const policy = await effective(fixture);
+    assert.deepEqual(
+      filterVersions(policy, 'v1.20.5', 'v1.21.4', releases, getVersioning('docker')).map(r => r.version),
+      ['v1.20.6', 'v1.21.4'],
+      fixture.dep.depName,
+    );
+  }
   const result = await branches(fixtures);
   assert.equal(result.length, 1);
   assert.equal(result[0].branchName, 'renovate/cert-manager');

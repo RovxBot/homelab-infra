@@ -190,7 +190,9 @@ def classify_changes(paths: list[str], *, full: bool = False,
             for path in paths
         ),
         "renovate": full or any(
-            path == "renovate.json" or path.startswith((".github/tests/renovate-", ".github/tests/fixtures/renovate-"))
+            path == "renovate.json" or path.startswith((
+                ".github/tests/renovate-", ".github/tests/fixtures/renovate-", "infra/cert-manager/",
+            ))
             for path in paths
         ),
     }
