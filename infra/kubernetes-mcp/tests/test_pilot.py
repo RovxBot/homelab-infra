@@ -399,6 +399,70 @@ async def test_pilot_refresh_rotates_grants_and_retains_valid_access(app, auth, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('explicit_first', [True, False], ids=['explicit-first', 'transparent-first'])
+async def test_pilot_transparent_and_explicit_refresh_share_rotation(app, auth, browser, entra, monkeypatch,
+                                                                   explicit_first):
+    async with browser, app.app.app.router.lifespan_context(app.app.app):
+        original = await issue_tokens(browser, auth, entra, app)
+        grant = refresh_grant(auth, original)
+        # The Entra JWT has expired. The proxy access token is still valid.
+        future = time.time() + 601
+        monkeypatch.setattr(time, 'time', lambda: future)
+        upstream_started = asyncio.Event()
+        competing_request = asyncio.Event()
+        finish_first_refresh = asyncio.Event()
+
+        async def upstream_refresh(*, refresh_token, **kwargs):
+            if refresh_token == 'fixture-refresh':
+                upstream_started.set()
+                await asyncio.wait_for(finish_first_refresh.wait(), timeout=5)
+                return entra.response(refresh_token='fixture-refresh-rotated')
+            assert refresh_token == 'fixture-refresh-rotated'
+            return entra.response(refresh_token='fixture-refresh-next')
+
+        get_refresh_lock = auth._get_refresh_lock
+        load_refresh_token = auth.load_refresh_token
+
+        def observe_transparent_refresh(token_id):
+            if explicit_first:
+                competing_request.set()
+            return get_refresh_lock(token_id)
+
+        async def observe_explicit_refresh(client, token):
+            result = await load_refresh_token(client, token)
+            if not explicit_first:
+                competing_request.set()
+            return result
+
+        monkeypatch.setattr(auth, '_get_refresh_lock', observe_transparent_refresh)
+        monkeypatch.setattr(auth, 'load_refresh_token', observe_explicit_refresh)
+        entra.refresh_token.side_effect = upstream_refresh
+        explicit = browser.post(TOKEN_ENDPOINT, data=grant)
+        transparent = mcp_call(browser, auth, original['access_token'], 'tools/list')
+        async with asyncio.TaskGroup() as requests:
+            if explicit_first:
+                exchange = requests.create_task(explicit)
+                await asyncio.wait_for(upstream_started.wait(), timeout=5)
+                access = requests.create_task(transparent)
+            else:
+                access = requests.create_task(transparent)
+                await asyncio.wait_for(upstream_started.wait(), timeout=5)
+                exchange = requests.create_task(explicit)
+            await asyncio.wait_for(competing_request.wait(), timeout=5)
+            finish_first_refresh.set()
+
+        assert access.result().status_code == 200
+        assert exchange.result().status_code == 200, exchange.result().text
+        used = [call.kwargs['refresh_token'] for call in entra.refresh_token.await_args_list]
+        assert used == (['fixture-refresh'] if explicit_first else ['fixture-refresh', 'fixture-refresh-rotated'])
+        replay = await browser.post(TOKEN_ENDPOINT, data=grant)
+        assert (replay.status_code, replay.json()['error']) == (400, 'invalid_grant')
+        rotated = exchange.result().json()
+        assert (await mcp_call(browser, auth, rotated['access_token'], 'tools/list')).status_code == 200
+        assert entra.refresh_token.await_count == len(used)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('claims', [{'oid': None}, {'oid': 'different-user'}, {'roles': []}, {'exp': 0}])
 async def test_pilot_refresh_denies_removed_identity_or_role(app, auth, browser, entra, claims):
     async with browser, app.app.app.router.lifespan_context(app.app.app):

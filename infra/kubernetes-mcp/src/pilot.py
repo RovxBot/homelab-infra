@@ -1,7 +1,6 @@
 """Owner-only Cloudflare portal pilot using the existing diagnostic adapter."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -9,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from anyio import Lock
 from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
 from mcp.server.auth.handlers.metadata import MetadataHandler
 from mcp.server.auth.handlers.token import TokenHandler
@@ -54,7 +54,7 @@ class PilotOAuth(RestrictedAzureProvider):
             raise ValueError('A confidential portal OAuth client is required')
         self.private_host = private_host
         self.resource = f'https://{private_host}{MCP_PATH}'
-        self.token_exchange_lock = asyncio.Lock()
+        self.token_exchange_lock = Lock()
         self.portal_client = OAuthClientInformationFull(
             client_id=cloudflare_id, client_secret=cloudflare_secret,
             redirect_uris=[CLOUDFLARE_CALLBACK], token_endpoint_auth_method='client_secret_post',
@@ -91,6 +91,12 @@ class PilotOAuth(RestrictedAzureProvider):
         # so a replay cannot rotate the same refresh token a second time.
         async with self.token_exchange_lock:
             return await super().exchange_refresh_token(client, refresh_token, scopes)
+
+    def _get_refresh_lock(self, token_id):
+        # The pinned FastMCP proxy holds this lock while re-reading and updating
+        # upstream state for transparent refresh. Explicit refresh writes the
+        # same state. The owner-only pilot runs in a single process.
+        return self.token_exchange_lock
 
     async def _extract_upstream_claims(self, idp_tokens):
         # The pinned proxy calls this hook before returning explicit grants. On
