@@ -33,6 +33,8 @@ SCOPE_GROUPS = {
     # Helm-installed CRDs absent from Flux source renders. Verified against:
     # longhorn/longhorn v1.13.0 chart/templates/crds.yaml
     ('longhorn.io', 'Namespaced'): 'BackupTarget Node RecurringJob Setting',
+    # cert-manager v1.20.5 chart/templates/crds.yaml
+    ('cert-manager.io', 'Namespaced'): 'Issuer Certificate',
     # kubescape-operator 1.42.0 charts/kubescape-alert-crd/crds/runtime-rule-binding.crd.yaml
     ('kubescape.io', 'Cluster'): 'RuntimeRuleAlertBinding',
     # kyverno/kyverno v1.20.0 config/crds/policies.kyverno.io/*.yaml
@@ -41,7 +43,7 @@ SCOPE_GROUPS = {
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
-ISOLATED_ROOTS = {'ops/kubelet-serving-trust/canary'}
+ISOLATED_ROOTS = {'ops/kubelet-serving-trust/canary', 'infra/kubernetes-mcp/pilot'}
 
 
 def validate_isolation(rendered, entries):
