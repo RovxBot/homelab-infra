@@ -33,8 +33,8 @@ spec:
       enabled: false
     image:
       repository: quay.io/jetstack/cert-manager-controller
-      tag: v1.21.3
-      digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+      tag: v1.20.5
+      digest: sha256:62df7490e10bc668edc34d4083a5439b4b684073eb78ddadf58cf35e655d8298
     resources:
       requests:
         cpu: 50m
@@ -45,8 +45,8 @@ spec:
     webhook:
       image:
         repository: quay.io/jetstack/cert-manager-webhook
-        tag: v1.21.3
-        digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+        tag: v1.20.5
+        digest: sha256:85367b4b5a6662e5a05c0f2465815e2dd9e4eb1957a2123be2b20f9de5135252
       resources:
         requests:
           cpu: 25m
@@ -55,10 +55,15 @@ spec:
           cpu: 250m
           memory: 128Mi
     cainjector:
+      extraArgs:
+        - --namespace=cert-manager
+        - --enable-certificates-data-source=false
+        - --enable-customresourcedefinitions-injectable=false
+        - --enable-apiservices-injectable=false
       image:
         repository: quay.io/jetstack/cert-manager-cainjector
-        tag: v1.21.3
-        digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+        tag: v1.20.5
+        digest: sha256:d08d2695ad3714ba42a04c07f3a15fef6e1accd02716a5ac66ba1fa8f99afca6
       resources:
         requests:
           cpu: 25m
@@ -69,8 +74,8 @@ spec:
     startupapicheck:
       image:
         repository: quay.io/jetstack/cert-manager-startupapicheck
-        tag: v1.21.3
-        digest: sha256:1c519d4afca1413d1e4ccd78bdc756184418ab55a34569a3b3de39d32f9974e1
+        tag: v1.20.5
+        digest: sha256:edbbd82da8e9110bc2f2ee8b4a6ef0155cbc097c0dbc0b85f8b6cd2f8c96edb3
       resources:
         requests:
           cpu: 10m
@@ -81,8 +86,8 @@ spec:
     acmesolver:
       image:
         repository: quay.io/jetstack/cert-manager-acmesolver
-        tag: v1.21.3
-        digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+        tag: v1.20.5
+        digest: sha256:ad8df9de893f0200eec00f288550ddd82b99f84aa4085b8dc0339758bb119fac
   postRenderers:
     - kustomize:
         patches:
@@ -99,3 +104,46 @@ spec:
                 value:
                   tcpSocket:
                     port: http-healthz
+          # Watch admission configurations to reconcile the chart's two
+          # webhooks. Restrict writes to those names and remove other targets.
+          - target:
+              group: rbac.authorization.k8s.io
+              version: v1
+              kind: ClusterRole
+              name: cert-manager-cainjector
+            patch: |
+              - op: replace
+                path: /rules
+                value:
+                  - apiGroups: [""]
+                    resources: ["events"]
+                    verbs: ["get", "create", "update", "patch"]
+                  - apiGroups: ["admissionregistration.k8s.io"]
+                    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+                    verbs: ["get", "list", "watch"]
+                  - apiGroups: ["admissionregistration.k8s.io"]
+                    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+                    resourceNames: ["cert-manager-webhook"]
+                    verbs: ["update", "patch"]
+          # The Secret informer is namespaced and the direct CA read targets
+          # the webhook's own Secret.
+          - target:
+              group: rbac.authorization.k8s.io
+              version: v1
+              kind: Role
+              name: cert-manager-cainjector:leaderelection
+              namespace: cert-manager
+            patch: |
+              - op: add
+                path: /rules/-
+                value:
+                  apiGroups: [""]
+                  resources: ["secrets"]
+                  verbs: ["list", "watch"]
+              - op: add
+                path: /rules/-
+                value:
+                  apiGroups: [""]
+                  resources: ["secrets"]
+                  resourceNames: ["cert-manager-webhook-ca"]
+                  verbs: ["get"]

@@ -125,6 +125,11 @@ class CheckSelectionTests(unittest.TestCase):
     def test_renovate_config_has_its_own_validation(self):
         self.assertEqual(self.selected(["renovate.json"]), {"renovate"})
 
+    def test_cert_manager_pin_changes_validate_chart_and_image_alignment(self):
+        for path in ("infra/cert-manager/ocirepository.yaml", "infra/cert-manager/helmrelease.yaml"):
+            with self.subTest(path=path):
+                self.assertEqual(self.selected([path]), {"manifests", "renovate"})
+
     def test_runner_allowance_changes_run_workflow_checks(self):
         for path in [".github/actionlint.yaml", ".github/actionlint.yml"]:
             with self.subTest(path=path):
