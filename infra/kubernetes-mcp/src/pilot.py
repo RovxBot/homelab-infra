@@ -1,0 +1,176 @@
+"""Owner-only Cloudflare portal pilot using the existing diagnostic adapter."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from fastmcp.server.auth.handlers.authorize import AuthorizationHandler
+from mcp.server.auth.handlers.metadata import MetadataHandler
+from mcp.server.auth.handlers.token import TokenHandler
+from mcp.server.auth.middleware.client_auth import ClientAuthenticator
+from mcp.server.auth.provider import TokenError
+from mcp.server.auth.routes import build_metadata, cors_middleware
+from mcp.server.auth.settings import RevocationOptions
+from mcp.shared.auth import OAuthClientInformationFull
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from diagnostics import Diagnostics, NAMESPACE, Resource
+from server import PUBLIC_BASE, RestrictedAzureProvider, make_app
+
+PILOT_PATH = '/kubernetes-portal'
+PUBLIC_HOST = urlsplit(PUBLIC_BASE).hostname
+PILOT_ISSUER = f'https://{PUBLIC_HOST}{PILOT_PATH}'
+AUTH_METADATA = '/.well-known/oauth-authorization-server' + PILOT_PATH
+MCP_PATH = PILOT_PATH + '/mcp'
+RESOURCE_METADATA = '/.well-known/oauth-protected-resource' + MCP_PATH
+CLOUDFLARE_CALLBACK = 'https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback'
+SCOPE = 'diagnostics.read'
+FIXTURE_NAMESPACE = 'mcp-pilot-fixtures'
+PILOT_RESOURCES = {Resource.pods, Resource.deployments, Resource.events}
+PUBLIC_PATHS = {AUTH_METADATA, *(PILOT_PATH + p for p in ('/authorize', '/token', '/consent', '/auth/callback'))}
+PRIVATE_PATHS = {MCP_PATH, RESOURCE_METADATA}
+
+
+def oauth_error(error):
+    return JSONResponse({'error': error}, status_code=400, headers={'Cache-Control': 'no-store'})
+
+
+class PilotOAuth(RestrictedAzureProvider):
+    """One confidential portal client. Every grant still requires Entra user auth."""
+
+    def __init__(self, *, private_host, cloudflare_id, cloudflare_secret, owner_id, **kwargs):
+        labels = private_host.split('.')
+        if (len(private_host) > 253 or len(labels) < 2 or labels[-1].isdigit() or
+                not all(re.fullmatch(NAMESPACE, label) for label in labels) or private_host == PUBLIC_HOST):
+            raise ValueError('An exact and separate private DNS hostname is required')
+        if (not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', cloudflare_id) or
+                not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', cloudflare_secret)):
+            raise ValueError('A confidential portal OAuth client is required')
+        self.private_host = private_host
+        self.resource = f'https://{private_host}{MCP_PATH}'
+        self.code_exchange_lock = asyncio.Lock()
+        self.portal_client = OAuthClientInformationFull(
+            client_id=cloudflare_id, client_secret=cloudflare_secret,
+            redirect_uris=[CLOUDFLARE_CALLBACK], token_endpoint_auth_method='client_secret_post',
+            grant_types=['authorization_code', 'refresh_token'], response_types=['code'], scope=SCOPE,
+        )
+        super().__init__(
+            allowed_user_ids={str(UUID(owner_id))}, required_scopes=[SCOPE], base_url=PILOT_ISSUER,
+            resource_base_url=f'https://{private_host}{PILOT_PATH}',
+            allowed_client_redirect_uris=[CLOUDFLARE_CALLBACK], require_authorization_consent=True,
+            enable_cimd=False, forward_resource=False,
+            additional_authorize_scopes=['openid', 'profile', 'offline_access'],
+            fastmcp_access_token_expiry_seconds=900, fallback_refresh_token_expiry_seconds=86400,
+            **kwargs,
+        )
+        self.client_registration_options.enabled = False
+
+    async def get_client(self, client_id):
+        if client_id == self.portal_client.client_id:
+            return self.portal_client
+        return None
+
+    async def exchange_authorization_code(self, client, authorization_code):
+        # AzureProvider validates on resource use. Verify the assigned user before issuance as well.
+        # A single writer guards the library's read-and-delete operation against concurrent exchanges.
+        async with self.code_exchange_lock:
+            code = await self._code_store.get(key=authorization_code.code)
+            token = code.idp_tokens.get('access_token') if code else None
+            if not token or not self.has_diagnostics_identity(await self._token_validator.verify_token(token)):
+                raise TokenError('invalid_grant', 'Upstream diagnostics identity was denied')
+            return await super().exchange_authorization_code(client, authorization_code)
+
+    async def handle_authorize(self, request):
+        query = request.query_params
+        if query.getlist('resource') not in ([], [self.resource]):
+            return oauth_error('invalid_target')
+        if query.getlist('redirect_uri') != [CLOUDFLARE_CALLBACK]:
+            return oauth_error('invalid_request')
+        challenges = query.getlist('code_challenge')
+        if (query.getlist('code_challenge_method') != ['S256'] or len(challenges) != 1 or
+                not re.fullmatch(r'[A-Za-z0-9_-]{43}', challenges[0])):
+            return oauth_error('invalid_request')
+        return await AuthorizationHandler(provider=self, base_url=self.base_url, issuer_url=self.issuer_url,
+                                          server_name=None, server_icon_url=None).handle(request)
+
+    async def handle_token(self, request):
+        if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'application/x-www-form-urlencoded':
+            return oauth_error('invalid_request')
+        form = await request.form()
+        if form.getlist('resource') not in ([], [self.resource]):
+            return oauth_error('invalid_target')
+        if form.get('grant_type') == 'authorization_code':
+            verifiers = form.getlist('code_verifier')
+            if (form.getlist('redirect_uri') != [CLOUDFLARE_CALLBACK] or len(verifiers) != 1 or
+                    not re.fullmatch(r'[A-Za-z0-9._~-]{43,128}', verifiers[0])):
+                return oauth_error('invalid_request')
+        return await TokenHandler(provider=self, client_authenticator=ClientAuthenticator(self)).handle(request)
+
+    def get_routes(self, mcp_path=None):
+        routes = super().get_routes(mcp_path)
+        metadata = build_metadata(self.issuer_url, None, self.client_registration_options, RevocationOptions())
+        metadata.token_endpoint_auth_methods_supported = ['client_secret_post']
+        metadata.authorization_response_iss_parameter_supported = True
+        replacements = {
+            '/authorize': Route('/authorize', self.handle_authorize, methods=['GET']),
+            '/token': Route('/token', cors_middleware(self.handle_token, ['POST', 'OPTIONS']),
+                            methods=['POST', 'OPTIONS']),
+        }
+        result = []
+        for route in routes:
+            if route.path.startswith('/.well-known/oauth-authorization-server'):
+                result.append(Route(route.path, MetadataHandler(metadata).handle, methods=['GET']))
+            else:
+                result.append(replacements.get(route.path, route))
+        return result
+
+
+class PilotHosts:
+    def __init__(self, app, private_host):
+        self.app = app
+        self.paths = {PUBLIC_HOST.encode(): PUBLIC_PATHS, private_host.encode(): PRIVATE_PATHS}
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http' and scope['path'] != '/healthz':
+            hosts = [value.lower().removesuffix(b':443') for key, value in scope['headers'] if key == b'host']
+            # Deny path aliases and ignore forwarded host headers. Ingress has its own path allowlist.
+            path = scope['path']
+            if (len(hosts) != 1 or path not in self.paths.get(hosts[0], ()) or
+                    scope.get('raw_path', path.encode()) != path.encode()):
+                return await Response(status_code=404)(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+def make_pilot_app(auth, client=None):
+    diagnostics = Diagnostics(allowed_namespaces={FIXTURE_NAMESPACE}, allowed_resources=PILOT_RESOURCES,
+                              allow_logs=False, client=client)
+    return PilotHosts(make_app(auth, diagnostics), auth.private_host)
+
+
+def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
+    config = json.loads((directory / 'config.json').read_text())
+    return PilotOAuth(
+        private_host=config['private_host'], tenant_id=config['tenant_id'],
+        client_id=config['client_id'], owner_id=config['owner_id'], cloudflare_id=config['cloudflare_id'],
+        client_secret=(directory / 'client-secret').read_text().strip(),
+        cloudflare_secret=(directory / 'cloudflare-secret').read_text().strip(),
+        jwt_signing_key=(directory / 'signing-key').read_text().strip(),
+    )
+
+
+if __name__ == '__main__':
+    import uvicorn
+
+    logging.basicConfig(level=logging.INFO, format='%(message)s')
+    # OAuth exceptions can include transaction data. Keep only the adapter's body-free request audit.
+    for logger in ('fastmcp', 'mcp', 'httpx', 'httpx2', 'authlib'):
+        logging.getLogger(logger).setLevel(logging.CRITICAL)
+    uvicorn.run(make_pilot_app(load_pilot_auth()), host='0.0.0.0', port=8443, access_log=False,
+                log_level='warning', proxy_headers=False, ssl_certfile='/var/run/pilot-tls/tls.crt',
+                ssl_keyfile='/var/run/pilot-tls/tls.key')

@@ -220,10 +220,13 @@ def summarize(obj: dict, resource: Resource) -> dict:
 
 
 class Diagnostics:
-    def __init__(self, *, allowed_namespaces: set[str], client=None):
+    def __init__(self, *, allowed_namespaces: set[str], allowed_resources: set[Resource] | None = None,
+                 allow_logs: bool = True, client=None):
         if not allowed_namespaces:
             raise ValueError('Namespace authorization must be explicit')
         self.allowed_namespaces = allowed_namespaces
+        self.allowed_resources = set(Resource) if allowed_resources is None else allowed_resources
+        self.allow_logs = allow_logs
         self.client = client or httpx.AsyncClient(
             base_url='https://kubernetes.default.svc', verify=ssl.create_default_context(cafile=CA),
             timeout=12, follow_redirects=False, trust_env=False,
@@ -234,6 +237,8 @@ class Diagnostics:
             raise PermissionError('A permitted namespace is required; cross-namespace reads are disabled')
 
     def path(self, resource: Resource, query: Query):
+        if resource not in self.allowed_resources:
+            raise PermissionError('This resource is outside the diagnostic scope')
         prefix, plural, scoped = ROUTES[resource]
         self.authorize_namespace(query.namespace, scoped)
         if query.namespace and not scoped:
@@ -297,6 +302,8 @@ class Diagnostics:
                 'items': items, 'continue_token': raw.get('metadata', {}).get('continue', '')[:8192]}
 
     async def logs(self, query: LogQuery):
+        if not self.allow_logs:
+            raise PermissionError('Pod logs are disabled')
         self.authorize_namespace(query.namespace)
         path = '/api/v1/namespaces/' + query.namespace + '/pods/' + query.pod + '/log'
         params = {'container': query.container, 'previous': str(query.previous).lower(),

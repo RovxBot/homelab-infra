@@ -21,7 +21,8 @@ from fastmcp.server.auth.providers.jwt import JWTVerifier
 from fastmcp.server.auth.middleware import RequireAuthMiddleware
 from fastmcp.server.dependencies import get_access_token
 from fastmcp.server.middleware import Middleware
-from pydantic import AnyHttpUrl, Field, ValidationError
+from mcp.server.auth.routes import build_resource_metadata_url
+from pydantic import Field, ValidationError
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
@@ -74,15 +75,18 @@ class RestrictedAzureProvider(AzureProvider):
 
     async def load_access_token(self, token):
         validated = await super().load_access_token(token)
-        if not validated:
-            return None
-        # Use the freshly validated Entra claims, never the client-supplied identity.
-        claims = validated.claims
-        if (claims.get('tid') != self.allowed_tenant or
-                claims.get('oid') not in self.allowed_user_ids or
-                'Diagnostics.Reader' not in claims.get('roles', [])):
+        if not self.has_diagnostics_identity(validated):
             return None
         return validated
+
+    def has_diagnostics_identity(self, validated):
+        # Use freshly validated Entra claims, never the client-supplied identity.
+        if validated is None:
+            return False
+        claims = validated.claims
+        roles, oid = claims.get('roles'), claims.get('oid')
+        return (claims.get('tid') == self.allowed_tenant and isinstance(oid, str) and
+                oid in self.allowed_user_ids and isinstance(roles, list) and 'Diagnostics.Reader' in roles)
 
 
 def make_auth():
@@ -150,8 +154,10 @@ class DiagnosticControls(Middleware):
 
 class HTTPControls:
     """Global limits cover unauthenticated OAuth endpoints as well as MCP."""
-    def __init__(self, app, *, per_minute=240, max_body=32768):
+    def __init__(self, app, *, mount_path='/kubernetes', per_minute=240, max_body=32768):
         self.app, self.per_minute, self.max_body = app, per_minute, max_body
+        self.audit_routes = {path.replace('/kubernetes', mount_path, 1) for path in HTTP_ROUTES}
+        self.registration_path = mount_path + '/register'
         self.window = deque()
         self.registrations = deque()
         self.inflight = 0
@@ -172,7 +178,7 @@ class HTTPControls:
             # redirect targets and bodies can contain OAuth codes or secrets.
             AUDIT.info(json.dumps({
                 'time': datetime.now(timezone.utc).isoformat(), 'kind': 'http',
-                'route': scope['path'] if scope['path'] in HTTP_ROUTES else '[unmatched]',
+                'route': scope['path'] if scope['path'] in self.audit_routes else '[unmatched]',
                 'method': scope['method'] if scope['method'] in {'GET', 'POST', 'DELETE', 'OPTIONS'} else '[other]',
                 'status': status,
                 'authorization_present': any(key.lower() == b'authorization' for key, _ in scope.get('headers', [])),
@@ -185,7 +191,7 @@ class HTTPControls:
             self.window.popleft()
         while self.registrations and now - self.registrations[0] >= 60:
             self.registrations.popleft()
-        if scope['path'] == '/kubernetes/register' and scope['method'] == 'POST':
+        if scope['path'] == self.registration_path and scope['method'] == 'POST':
             if len(self.registrations) >= 10:
                 return await JSONResponse({'error': 'registration_rate_limited'}, 429, headers={'Retry-After': '60'})(scope, receive, send)
             self.registrations.append(now)
@@ -263,7 +269,6 @@ def make_server(auth, diagnostics):
             raise ToolError('Use get_events for events')
         return await diagnostics.resources(resource, Query(namespace=namespace, name=name))
 
-    @mcp.tool(**options)
     async def get_pod_logs(namespace: str, pod: str, container: str, previous: bool = False,
                            since_seconds: Annotated[int, Field(ge=1, le=86400)] = 3600,
                            tail: Annotated[int, Field(ge=1, le=1000)] = 200,
@@ -275,6 +280,9 @@ def make_server(auth, diagnostics):
         """
         return await diagnostics.logs(LogQuery(namespace=namespace, pod=pod, container=container,
             previous=previous, since_seconds=since_seconds, tail=tail, byte_limit=byte_limit, timestamps=timestamps))
+
+    if diagnostics.allow_logs:
+        mcp.tool(get_pod_logs, **options)
 
     @mcp.tool(**options)
     async def get_events(namespace: str | None = None, warning_only: bool = True,
@@ -290,9 +298,11 @@ def make_server(auth, diagnostics):
     async def diagnostic_capabilities() -> dict:
         """Explain the data boundaries, health sources, namespace access and retention gaps."""
         return {'namespaces': sorted(diagnostics.allowed_namespaces), 'mode': 'read-only',
-                'resources': [r.value for r in Resource],
-                'gatus': 'Use Kubernetes deployment/pod state and logs in monitoring. Gatus HTTP API is not exposed by this adapter.',
-                'history': 'Kubelet current/previous pod logs only, subject to rotation/deletion; events have limited retention.',
+                'resources': [r.value for r in Resource if r in diagnostics.allowed_resources],
+                'gatus': ('Use Kubernetes deployment/pod state and logs in monitoring. Gatus HTTP API is not exposed by this adapter.'
+                          if diagnostics.allow_logs else 'Gatus is outside the pilot scope.'),
+                'history': ('Kubelet current/previous pod logs only, subject to rotation/deletion; events have limited retention.'
+                            if diagnostics.allow_logs else 'Pod logs are disabled. Events have limited retention.'),
                 'excluded': ['Secrets', 'ConfigMaps', 'exec', 'attach', 'port-forward', 'proxy', 'arbitrary API paths',
                              'mutations', 'Talos API', 'workstation artifacts']}
     return mcp
@@ -310,8 +320,7 @@ def make_app(auth=None, diagnostics=None):
     # Connection checks may probe with GET/HEAD before issuing initialize.
     # Authenticate before reporting the unsupported SSE method, so probes
     # discover the same resource/issuer as an unauthenticated POST.
-    metadata_url = AnyHttpUrl(PUBLIC_BASE.removesuffix('/kubernetes') +
-        '/.well-known/oauth-protected-resource/kubernetes/mcp')
+    metadata_url = build_resource_metadata_url(auth._get_resource_url('/mcp'))
     transport.routes.insert(0, Route('/mcp', methods=['GET'], endpoint=RequireAuthMiddleware(
         unsupported_stream, auth.required_scopes, metadata_url, auth.challenge_scopes)))
 
@@ -328,9 +337,10 @@ def make_app(auth=None, diagnostics=None):
     # RFC 8414/9728 discovery lives at the hostname root, with the full resource path.
     well_known = [r for r in auth.get_well_known_routes('/mcp')
                   if r.path != '/.well-known/openid-configuration']
+    mount_path = auth.base_url.path
     app = Starlette(routes=[Route('/healthz', health), *well_known,
-                            Mount('/kubernetes', app=transport)], lifespan=lifespan)
-    return HTTPControls(app)
+                            Mount(mount_path, app=transport)], lifespan=lifespan)
+    return HTTPControls(app, mount_path=mount_path)
 
 
 if __name__ == '__main__':
