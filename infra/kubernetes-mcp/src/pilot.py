@@ -54,7 +54,7 @@ class PilotOAuth(RestrictedAzureProvider):
             raise ValueError('A confidential portal OAuth client is required')
         self.private_host = private_host
         self.resource = f'https://{private_host}{MCP_PATH}'
-        self.code_exchange_lock = asyncio.Lock()
+        self.token_exchange_lock = asyncio.Lock()
         self.portal_client = OAuthClientInformationFull(
             client_id=cloudflare_id, client_secret=cloudflare_secret,
             redirect_uris=[CLOUDFLARE_CALLBACK], token_endpoint_auth_method='client_secret_post',
@@ -79,12 +79,26 @@ class PilotOAuth(RestrictedAzureProvider):
     async def exchange_authorization_code(self, client, authorization_code):
         # AzureProvider validates on resource use. Verify the assigned user before issuance as well.
         # A single writer guards the library's read-and-delete operation against concurrent exchanges.
-        async with self.code_exchange_lock:
+        async with self.token_exchange_lock:
             code = await self._code_store.get(key=authorization_code.code)
             token = code.idp_tokens.get('access_token') if code else None
             if not token or not self.has_diagnostics_identity(await self._token_validator.verify_token(token)):
                 raise TokenError('invalid_grant', 'Upstream diagnostics identity was denied')
             return await super().exchange_authorization_code(client, authorization_code)
+
+    async def exchange_refresh_token(self, client, refresh_token, scopes):
+        # FastMCP reads the grant before rotating it. Serialize explicit exchanges
+        # so a replay cannot rotate the same refresh token a second time.
+        async with self.token_exchange_lock:
+            return await super().exchange_refresh_token(client, refresh_token, scopes)
+
+    async def _extract_upstream_claims(self, idp_tokens):
+        # The pinned proxy calls this hook before returning explicit grants. On
+        # refresh, retained access tokens already reference the latest token set.
+        token = idp_tokens.get('access_token')
+        if not token or not self.has_diagnostics_identity(await self._token_validator.verify_token(token)):
+            raise TokenError('invalid_grant', 'Upstream diagnostics identity was denied')
+        return await super()._extract_upstream_claims(idp_tokens)
 
     async def handle_authorize(self, request):
         query = request.query_params
