@@ -25,6 +25,7 @@ resources:
   - infrastructure/mosquitto-kustomization.yaml
   - infrastructure/kubernetes-mcp-kustomization.yaml
   - infrastructure/kubernetes-mcp-staging-kustomizations.yaml
+  - infrastructure/kubernetes-mcp-production-kustomizations.yaml
   - infrastructure/zabbix-kustomization.yaml
   - apps/birdnet-go-kustomization.yaml
   - apps/gitea-kustomization.yaml
