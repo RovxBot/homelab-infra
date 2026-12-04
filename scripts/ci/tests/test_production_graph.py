@@ -42,7 +42,9 @@ class CombinedGraphTests(unittest.TestCase):
     def test_canary_must_be_rendered_and_excluded_from_production(self):
         root = 'ops/kubelet-serving-trust/canary'
         canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')
-        rendered = {root: [canary]}
+        pilot_root = 'infra/kubernetes-mcp/pilot'
+        pilot = resource('Deployment', 'kubernetes-mcp-pilot', 'diagnostics-pilot', 'apps/v1')
+        rendered = {root: [canary], pilot_root: [pilot]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -50,7 +52,9 @@ class CombinedGraphTests(unittest.TestCase):
         # with changed desired state, rather than only equal YAML documents.
         for entry in (owner('canary', [], path='./' + root),
                       owner('other', [canary]),
-                      owner('other', [{**canary, 'spec': {'suspend': False}}])):
+                      owner('other', [{**canary, 'spec': {'suspend': False}}]),
+                      owner('pilot', [], path='./' + pilot_root),
+                      owner('other', [pilot])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 
@@ -62,6 +66,22 @@ class CombinedGraphTests(unittest.TestCase):
         self.assertEqual(receipt['ownerResourceEntries'], 4)
         self.assertEqual(receipt['distinctResourceIdentities'], 3)
         self.assertEqual(receipt['secretReferenceCount'], 1)
+
+    def test_cert_manager_issuer_requires_a_local_token_and_certificate_generates_its_output(self):
+        issuer = resource('Issuer', 'staging', 'pilot', 'cert-manager.io/v1', spec={
+            'acme': {
+                'privateKeySecretRef': {'name': 'account-created-by-cert-manager'},
+                'solvers': [{'dns01': {'cloudflare': {'apiTokenSecretRef': {'name': 'credentials'}}}}],
+            },
+        })
+        certificate = resource('Certificate', 'staging', 'pilot', 'cert-manager.io/v1',
+                               spec={'secretName': 'tls-created-by-cert-manager'})
+        issuance = owner('issuance', [issuer, certificate])
+        credentials = resource(name='credentials', namespace='other')
+        self.assertIn('Unresolved Secret pilot/credentials',
+                      str(self.errors([issuance, owner('secrets', [credentials])])))
+        credentials['metadata']['namespace'] = 'pilot'
+        self.assertEqual(self.errors([issuance, owner('secrets', [credentials])]), [])
 
     @staticmethod
     def deployment_reference(shape, explicit_namespace=None):

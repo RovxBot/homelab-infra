@@ -96,6 +96,14 @@ spec:
             - "[BODY].status == pass"
           alerts:
             - type: github
+        - name: cert-manager-webhook
+          group: internal
+          url: tcp://cert-manager-webhook.cert-manager.svc.cluster.local:443
+          interval: 1m
+          conditions:
+            - "[CONNECTED] == true"
+          alerts:
+            - type: github
         - name: gitea-local-repositories
           group: internal
           url: http://gitea-protection.gitea.svc.cluster.local:8080/healthz

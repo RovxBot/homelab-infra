@@ -62,6 +62,8 @@ def production_refs_from_doc(doc: Dict, namespace: Optional[str]) -> Set[Tuple[O
     if doc.get("kind") == "Secret" and doc.get("apiVersion") == "v1":
         return refs
     spec = doc.get("spec") or {}
+    cert_manager = doc.get("apiVersion") == "cert-manager.io/v1"
+    certificate = cert_manager and doc.get("kind") == "Certificate"
     # Only a PersistentVolume's CSI SecretReference supports a namespace.
     # Pod env/envFrom and inline CSI use namespace-local references, even if
     # malformed source includes an unsupported namespace field.
@@ -74,7 +76,8 @@ def production_refs_from_doc(doc: Dict, namespace: Optional[str]) -> Set[Tuple[O
                 cross_namespace = node is pv_csi and field not in {"secretKeyRef", "secretRef"}
                 refs.add((ref.get("namespace", namespace) if cross_namespace else namespace, ref["name"]))
         name = node.get("secretName")
-        if isinstance(name, str) and name:
+        # Certificate.spec.secretName is an output managed by cert-manager.
+        if isinstance(name, str) and name and not (certificate and node is spec):
             refs.add((namespace, name))
         for ref in node.get("imagePullSecrets", []) or []:
             if isinstance(ref, dict) and isinstance(ref.get("name"), str) and ref["name"]:
@@ -87,6 +90,13 @@ def production_refs_from_doc(doc: Dict, namespace: Optional[str]) -> Set[Tuple[O
         for ref in spec.get("postBuild", {}).get("substituteFrom", []):
             if ref.get("kind") == "Secret":
                 refs.add((namespace, ref["name"]))
+    if cert_manager and doc.get("kind") == "Issuer":
+        for solver in spec.get("acme", {}).get("solvers", []):
+            cloudflare = solver.get("dns01", {}).get("cloudflare", {})
+            for field in ("apiTokenSecretRef", "apiKeySecretRef"):
+                name = cloudflare.get(field, {}).get("name")
+                if isinstance(name, str) and name:
+                    refs.add((namespace, name))
     return refs
 
 

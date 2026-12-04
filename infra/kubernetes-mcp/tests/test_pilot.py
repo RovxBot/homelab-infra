@@ -2,6 +2,8 @@ import asyncio
 import base64
 import hashlib
 import re
+import socket
+import ssl
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -13,10 +15,14 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2 as httpx
 import jwt
 import pytest
+import uvicorn
 import yaml
 from authlib.integrations.base_client.errors import OAuthError
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 from fastmcp.server.auth.jwt_issuer import JWTIssuer
 from key_value.aio.stores.memory import MemoryStore
 
@@ -26,6 +32,7 @@ from pilot import (
     AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_ISSUER, PILOT_RESOURCES,
     PILOT_PATH, PRIVATE_PATHS, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA, SCOPE, PilotOAuth, make_pilot_app,
 )
+from pilot_tls import PilotTLS
 from server import CHATGPT_CALLBACK, PUBLIC_BASE, StrictAzureJWTVerifier
 
 PRIVATE_HOST = 'pilot.example.invalid'
@@ -396,6 +403,128 @@ async def test_pilot_refresh_rotates_grants_and_retains_valid_access(app, auth, 
         assert refreshed.status_code == 200, refreshed.text
         assert entra.refresh_token.call_args.kwargs['refresh_token'] == 'fixture-refresh-rotated'
         assert auth.jwt_issuer.verify_token(refreshed.json()['access_token'])['aud'] == auth.resource
+
+
+@pytest.mark.asyncio
+async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra, tmp_path, caplog):
+    key_a = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key_b = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = datetime.now(timezone.utc)
+
+    def certificate(key, hostname, serial):
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
+        return (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+                .public_key(key.public_key()).serial_number(serial)
+                .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(days=1))
+                .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
+                .sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
+
+    first = certificate(key_a, PRIVATE_HOST, 1)
+    second = certificate(key_b, PRIVATE_HOST, 2)
+    wrong_san = certificate(key_b, 'unexpected.example.invalid', 3)
+
+    def project(name, cert, key):
+        generation = tmp_path / name
+        generation.mkdir()
+        (generation / 'tls.crt').write_bytes(cert)
+        (generation / 'tls.key').write_bytes(key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        replacement = tmp_path / '..data_tmp'
+        replacement.symlink_to(generation.name)
+        replacement.replace(tmp_path / '..data')
+
+    project('..first', first, key_a)
+    tls = PilotTLS(tmp_path, PRIVATE_HOST)
+    server = uvicorn.Server(uvicorn.Config(
+        app, host='127.0.0.1', port=0, log_level='warning', proxy_headers=False,
+        ssl_context_factory=lambda config, default: tls.listener,
+    ))
+    serving = asyncio.create_task(server.serve())
+    watching = asyncio.create_task(tls.watch(interval=0.02))
+
+    async def wait_for(condition):
+        async with asyncio.timeout(5):
+            while not condition():
+                await asyncio.sleep(0.02)
+
+    try:
+        await wait_for(lambda: server.started)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        trust = ssl.create_default_context(cadata=(first + second).decode())
+
+        async def connection(hostname):
+            return await asyncio.open_connection('127.0.0.1', port, ssl=trust, server_hostname=hostname)
+
+        async def served_serial(hostname):
+            _, writer = await connection(hostname)
+            try:
+                peer = writer.get_extra_info('ssl_object')
+                return x509.load_der_x509_certificate(peer.getpeercert(binary_form=True)).serial_number
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with browser:
+            original = await issue_tokens(browser, auth, entra, app)
+        reader, original_connection = await connection(PRIVATE_HOST)
+        try:
+            assert await served_serial(PRIVATE_HOST) == 1
+            def handshake(context, session=None):
+                with socket.create_connection(('127.0.0.1', port), timeout=3) as peer:
+                    with context.wrap_socket(peer, server_hostname=PRIVATE_HOST, session=session) as client:
+                        client.sendall(b'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+                        assert client.recv(4096).startswith(b'HTTP/1.1 200')
+                        leaf = x509.load_der_x509_certificate(client.getpeercert(binary_form=True))
+                        return leaf.serial_number, client.session, client.session_reused
+
+            tls_12 = ssl.create_default_context(cadata=(first + second).decode())
+            tls_12.maximum_version = ssl.TLSVersion.TLSv1_2
+            with pytest.raises(ssl.SSLError):
+                await asyncio.to_thread(handshake, tls_12)
+            serial, session, reused = await asyncio.to_thread(handshake, trust)
+            assert serial == 1 and not reused and not session.has_ticket
+
+            project('..mismatched-key', second, key_a)
+            await wait_for(lambda: tls.reload_failed)
+            assert await served_serial(PRIVATE_HOST) == 1
+            assert 'Retaining the previous certificate' in caplog.text
+            project('..second', second, key_b)
+            await wait_for(lambda: tls.generation.name == '..second')
+            assert await served_serial(PRIVATE_HOST) == 2
+            serial, _, reused = await asyncio.to_thread(handshake, trust, session)
+            assert serial == 2 and not reused
+            project('..wrong-san', wrong_san, key_b)
+            await wait_for(lambda: tls.reload_failed)
+            assert await served_serial(PRIVATE_HOST) == 2
+            # Port/health probes omit SNI. Their new handshake should get the
+            # rotated leaf as well. Keep chain verification enabled.
+            trust.check_hostname = False
+            assert await served_serial('') == 2
+            trust.check_hostname = True
+            original_connection.write(b'GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n')
+            assert (await reader.read()).startswith(b'HTTP/1.1 200')
+        finally:
+            original_connection.close()
+            await original_connection.wait_closed()
+
+        async with httpx.AsyncClient(base_url=f'https://127.0.0.1:{port}', verify=trust, trust_env=False) as client:
+            request = {'extensions': {'sni_hostname': PRIVATE_HOST}}
+            authorization = {'Host': PRIVATE_HOST, 'Authorization': f'Bearer {original["access_token"]}',
+                             'Accept': 'application/json, text/event-stream'}
+            response = await client.post(MCP_PATH, headers=authorization, **request,
+                                         json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+            assert response.status_code == 200
+            assert 'tools' in response.json()['result']
+            response = await client.post(PILOT_PATH + '/token', headers={'Host': PUBLIC_HOST},
+                                         data=refresh_grant(auth, original), **request)
+            assert response.status_code == 200
+            assert response.json()['refresh_token'] != original['refresh_token']
+            assert (await client.post(MCP_PATH, headers={**authorization, 'Host': PUBLIC_HOST},
+                                      json={}, **request)).status_code == 404
+    finally:
+        watching.cancel()
+        server.should_exit = True
+        await asyncio.gather(serving, watching, return_exceptions=True)
 
 
 @pytest.mark.asyncio

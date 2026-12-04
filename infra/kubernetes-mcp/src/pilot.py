@@ -184,13 +184,31 @@ def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
     )
 
 
-if __name__ == '__main__':
+async def serve_pilot():
     import uvicorn
+    from anyio import create_task_group
+    from pilot_tls import PilotTLS
+
+    auth = load_pilot_auth()
+    tls = PilotTLS(Path('/var/run/pilot-tls'), auth.private_host)
+    server = uvicorn.Server(uvicorn.Config(
+        make_pilot_app(auth), host='0.0.0.0', port=8443, access_log=False,
+        log_level='warning', proxy_headers=False,
+        ssl_context_factory=lambda config, default: tls.listener,
+    ))
+    async with create_task_group() as tasks:
+        tasks.start_soon(tls.watch)
+        try:
+            await server.serve()
+        finally:
+            tasks.cancel_scope.cancel()
+
+
+if __name__ == '__main__':
+    import asyncio
 
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     # OAuth exceptions can include transaction data. Keep only the adapter's body-free request audit.
     for logger in ('fastmcp', 'mcp', 'httpx', 'httpx2', 'authlib'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
-    uvicorn.run(make_pilot_app(load_pilot_auth()), host='0.0.0.0', port=8443, access_log=False,
-                log_level='warning', proxy_headers=False, ssl_certfile='/var/run/pilot-tls/tls.crt',
-                ssl_keyfile='/var/run/pilot-tls/tls.key')
+    asyncio.run(serve_pilot())
