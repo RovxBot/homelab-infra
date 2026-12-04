@@ -527,3 +527,34 @@ test('Zabbix collector OCI chart and sha image pins are extracted by their ownin
   assert.equal((await effective({ manager: 'flux', packageFile: file, dep: { ...fluxImage, updates: [{ updateType: 'minor' }] } })).enabled, false);
   assert.notEqual((await effective({ manager: 'custom.regex', packageFile: file, dep: { ...extracted.deps[0], updates: [{ updateType: 'minor' }] } })).enabled, false);
 });
+
+test('cert-manager chart and image pins share a gated Renovate update', async () => {
+  const sourceFile = 'infra/cert-manager/ocirepository.yaml';
+  const releaseFile = 'infra/cert-manager/helmrelease.yaml';
+  const source = readFileSync(join(root, sourceFile), 'utf8');
+  const release = readFileSync(join(root, releaseFile), 'utf8');
+  const manager = raw.customManagers.find(m => m.matchStrings.some(pattern => pattern.includes('cert-manager-')));
+  const chart = extractFlux(source, sourceFile, {}).deps[0];
+  const images = extractRegex(release, releaseFile, manager).deps;
+  assert.equal(chart.depName, 'quay.io/jetstack/charts/cert-manager');
+  assert.equal(chart.datasource, 'docker');
+  assert.match(chart.currentDigest, /^sha256:[0-9a-f]{64}$/);
+  assert.deepEqual(images.map(image => image.depName).sort(), [
+    'acmesolver', 'cainjector', 'controller', 'startupapicheck', 'webhook',
+  ].map(name => 'quay.io/jetstack/cert-manager-' + name));
+  for (const image of images) {
+    assert.equal(image.currentValue, chart.currentValue, image.depName);
+    assert.match(image.currentDigest, /^sha256:[0-9a-f]{64}$/);
+    assert.equal((await effective(update(image.depName, releaseFile, 'minor', { manager: 'flux' }))).enabled, false);
+  }
+  const fixtures = [
+    update(chart.depName, sourceFile, 'minor', { manager: 'flux' }),
+    ...images.map(image => update(image.depName, releaseFile, 'minor', { manager: 'custom.regex' })),
+  ];
+  const result = await branches(fixtures);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].branchName, 'renovate/cert-manager');
+  assert.equal(result[0].upgrades.length, fixtures.length);
+  assert.equal(result[0].dependencyDashboardApproval, true);
+  assert.equal(result[0].automerge, false);
+});

@@ -4,6 +4,7 @@ resources:
   - flux-system
   - infrastructure/infrastructure-kustomization.yaml
   - infrastructure/kyverno-policies-kustomization.yaml
+  - infrastructure/cert-manager-kustomization.yaml
   - infrastructure/namespace-policy-check-kustomizations.yaml
   - infrastructure/kubescape-kustomization.yaml
   - infrastructure/kubescape-runtime-bindings-kustomization.yaml

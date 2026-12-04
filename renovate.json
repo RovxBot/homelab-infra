@@ -94,6 +94,16 @@
       "matchStrings": [
         "      tag: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s+sha: (?<currentDigest>sha256:[a-f0-9]{64})"
       ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^infra\\/cert-manager\\/helmrelease\\.yaml$/"
+      ],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "repository: (?<depName>quay\\.io/jetstack/cert-manager-[a-z]+)\\n[ ]+tag: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n[ ]+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "schedule": [
@@ -605,6 +615,35 @@
       ],
       "matchFileNames": [
         "infra/cilium/ocirepository.yaml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Update cert-manager's chart and matching pinned images together for independent admission and CRD review.",
+      "matchFileNames": [
+        "infra/cert-manager/ocirepository.yaml",
+        "infra/cert-manager/helmrelease.yaml"
+      ],
+      "matchManagers": [
+        "flux",
+        "custom.regex"
+      ],
+      "groupName": "cert-manager",
+      "groupSlug": "cert-manager",
+      "automerge": false,
+      "dependencyDashboardApproval": true,
+      "separateMajorMinor": false
+    },
+    {
+      "description": "The scoped regex manager updates cert-manager image tags and separate digest fields together.",
+      "matchManagers": [
+        "flux"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchFileNames": [
+        "infra/cert-manager/helmrelease.yaml"
       ],
       "enabled": false
     },
