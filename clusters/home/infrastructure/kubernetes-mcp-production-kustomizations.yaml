@@ -1,0 +1,42 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubernetes-mcp-production-issuer
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/kubernetes-mcp/pilot/certificates/production/issuer
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cert-manager
+    - name: kubernetes-mcp-dns01
+  healthCheckExprs:
+    - apiVersion: cert-manager.io/v1
+      kind: Issuer
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubernetes-mcp-production-certificate
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 10m
+  wait: true
+  path: ./infra/kubernetes-mcp/pilot/certificates/production/certificate
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: kubernetes-mcp-production-issuer
+  healthCheckExprs:
+    - apiVersion: cert-manager.io/v1
+      kind: Certificate
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)

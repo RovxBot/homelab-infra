@@ -1,4 +1,3 @@
-# Unreferenced example for a separate issuance review.
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -6,33 +5,16 @@ metadata:
   namespace: diagnostics-pilot
 spec:
   acme:
-    email: acme-owner@example.invalid
     server: https://acme-v02.api.letsencrypt.org/directory
     privateKeySecretRef:
       name: letsencrypt-production-account
     solvers:
       - selector:
           dnsNames:
-            - mcp-origin.example.invalid
+            - kubernetes-mcp-pilot.internal.cooked.beer
         dns01:
           cnameStrategy: Follow
           cloudflare:
             apiTokenSecretRef:
               name: kubernetes-mcp-pilot-cloudflare-dns01
               key: api-token
----
-apiVersion: cert-manager.io/v1
-kind: Certificate
-metadata:
-  name: kubernetes-mcp-pilot-tls
-  namespace: diagnostics-pilot
-spec:
-  secretName: kubernetes-mcp-pilot-tls
-  dnsNames:
-    - mcp-origin.example.invalid
-  issuerRef:
-    name: letsencrypt-production
-    kind: Issuer
-    group: cert-manager.io
-  privateKey:
-    rotationPolicy: Always
