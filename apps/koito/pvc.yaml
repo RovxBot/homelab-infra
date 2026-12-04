@@ -14,6 +14,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
+  # Retained for rollback only. Retire separately after confirming recovery is not needed.
   name: koito-lastfm-bridge-data
   namespace: koito
 spec:

@@ -324,12 +324,12 @@ class GatusIssueTests(unittest.TestCase):
 
     def test_other_incidents_close_only_for_their_own_endpoint(self):
         endpoints=[{'name':'gitea-backup','group':'internal','results':[self.older,self.success]},
-                   {'name':'koito-lastfm-bridge','group':'internal','results':[self.older,{**self.success,'success':False}]}]
+                   {'name':'koito','group':'internal','results':[self.older,{**self.success,'success':False}]}]
         issues=[{'title':'alert(gatus): internal/'+name,'url':'github/issues/'+name,'body':'', 'number':i}
-                for i,name in enumerate(('gitea-backup','koito-lastfm-bridge'))]
+                for i,name in enumerate(('gitea-backup','koito'))]
         self.invoke(endpoints=endpoints,issues=issues)
         self.assertEqual([url for url,_,payload in self.calls if 'state' in payload],['github/issues/gitea-backup'])
-        self.assertTrue(any(url == 'github/issues/koito-lastfm-bridge' and 'body' in payload
+        self.assertTrue(any(url == 'github/issues/koito' and 'body' in payload
                             for url,_,payload in self.calls))
 
     def test_newest_failure_blocks_recovery_in_either_storage_order(self):
@@ -527,9 +527,9 @@ class GatusIssueTests(unittest.TestCase):
             self.assertIn('unknown', body)
             self.assertNotIn('SECRET', body)
 
-    def test_backup_and_bridge_diagnostics_have_exact_workload_scope(self):
+    def test_backup_and_koito_diagnostics_have_exact_workload_scope(self):
         for name, namespace, workload in (('gitea-backup','gitea','gitea-protection'),
-                                          ('koito-lastfm-bridge','koito','koito-lastfm-bridge')):
+                                          ('koito','koito','koito')):
             self.calls.clear()
             self.reads.clear()
             issue = dict(self.issue,title='alert(gatus): internal/'+name)

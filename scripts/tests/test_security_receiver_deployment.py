@@ -154,7 +154,7 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertEqual(koito["rules"],[
             {"apiGroups":[""],"resources":["pods"],"verbs":["get"]},
             {"apiGroups":["apps"],"resources":["replicasets"],"verbs":["get"]},
-            {"apiGroups":["apps"],"resources":["deployments"],"resourceNames":["koito","koito-lastfm-bridge"],"verbs":["get"]}])
+            {"apiGroups":["apps"],"resources":["deployments"],"resourceNames":["koito"],"verbs":["get"]}])
         bindings=[x for x in items if x["kind"].endswith("Binding")]
         self.assertEqual(len(bindings),14)
         for namespace, names in {"monitoring":["gatus"],"stirling-pdf":["stirling-pdf"],"cloudflared":["cloudflared"],"mqtt":["mosquitto"],"security":["vaultwarden"]}.items():

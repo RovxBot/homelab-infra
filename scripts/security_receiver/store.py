@@ -31,7 +31,6 @@ PUBLIC_WORKLOADS = {
 PRIVATE_WORKLOADS = {
     **PUBLIC_WORKLOADS,
     "home/koito/Deployment/koito/koito": "koito/Deployment/koito",
-    "home/koito/Deployment/koito-lastfm-bridge/multi-scrobbler": "koito/Deployment/koito-lastfm-bridge",
     "home/monitoring/Deployment/gatus/gatus": "monitoring/Deployment/gatus",
     "home/stirling-pdf/Deployment/stirling-pdf/stirling-pdf": "stirling-pdf/Deployment/stirling-pdf",
     "home/cloudflared/Deployment/cloudflared/cloudflared": "cloudflared/Deployment/cloudflared",

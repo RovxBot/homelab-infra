@@ -253,7 +253,7 @@ class CoverageTests(unittest.TestCase):
 
 
     def test_curated_targets_resolve_independently(self):
-        self.assertEqual(len(CONFIG["targets"]), 11)
+        self.assertEqual(len(CONFIG["targets"]), 10)
         home = {**row(), "namespace": "homepage", "workload": "homepage-assets",
                 "container": "nginx", "workloadUID": "homepage-uid"}
         config = {**CONFIG, "targets": CONFIG["targets"][:2]}
@@ -268,45 +268,9 @@ class CoverageTests(unittest.TestCase):
 
 
 class RefreshTests(unittest.TestCase):
-    def test_stable_unready_bridge_is_image_eligible_not_recovery_ready(self):
-        ns, kind, name, container_name = R.UNREADY_IMAGE_TARGET.split("/")
-        digest = "registry/image@sha256:"+"a"*64
-        container = {"name":container_name,"image":digest}
-        workload = {"kind":kind,"metadata":{"name":name,"generation":2},
-                    "spec":{"replicas":1,"template":{"spec":{"containers":[container]}}},
-                    "status":{"observedGeneration":2,"replicas":1,"updatedReplicas":1,
-                              "readyReplicas":0,"availableReplicas":0}}
-        pod = {"metadata":{"namespace":ns},"status":{"phase":"Running"}}
-        status = {"started":True,"state":{"running":{"startedAt":"2026-11-24T00:00:00Z"}}}
-        self.assertTrue(R.stable_unready_image(workload,container,pod,status,digest))
-        self.assertFalse(R.deployment_current(workload,container))
-        for altered in ({"observedGeneration":1},{"updatedReplicas":0},{"replicas":2}):
-            bad = copy.deepcopy(workload)
-            bad["status"].update(altered)
-            self.assertFalse(R.stable_unready_image(bad,container,pod,status,digest))
-        for bad_status in ({"started":False,"state":status["state"]},
-                           {"started":True,"state":{"waiting":{}}}):
-            self.assertFalse(R.stable_unready_image(workload,container,pod,bad_status,digest))
-        self.assertFalse(R.stable_unready_image(workload,container,pod,status,None))
-        self.assertFalse(R.stable_unready_image(workload,container,
-            dict(pod,metadata={"namespace":ns,"deletionTimestamp":"now"}),status,digest))
-        self.assertFalse(R.stable_unready_image(workload,dict(container,image="other"),pod,status,digest))
-        current = dict(row(),namespace=ns,kind=kind,workload=name,container=container_name,
-                       runningDigest=digest,ready=False,stableUnreadyImage=True,recoveryScopeReady=False)
-        config = {**CONFIG,"targets":[{"identity":R.UNREADY_IMAGE_TARGET}],
-                  "databaseChecksum":EXPECTED["metadata"]["checksum"]}
-        records = {R.row_key(current):{"createdAt":R.db.stamp(NOW),"database":EXPECTED["metadata"],
-                    "privateCve":{"state":"complete","findings":[],"otherHighCriticalMatches":0}}}
-        self.assertEqual(R.resolve_targets([current],config)[0],[current])
-        inventory = R.coverage([copy.deepcopy(current)],records,config,NOW)
-        self.assertEqual(R.cohort_health(inventory,config)["state"],"healthy")
-        projection = R.rich_private_cve_projection(inventory,records)
-        entry = next(e for e in projection["entries"] if e["workload"]==R.UNREADY_IMAGE_TARGET.rsplit("/",1)[0])
-        self.assertEqual(entry["state"],"complete")
-        self.assertIsNone(entry["recoveryProof"])
-        self.assertEqual(R.resolve_targets([dict(current,stableUnreadyImage=False)],config)[0],[])
-        self.assertEqual(R.resolve_targets([current,copy.deepcopy(current)],config)[0],[])
-        self.assertFalse(R.assessment_eligible(dict(current,workload="another-deployment")))
+    def test_unready_image_is_not_eligible_even_with_retired_flag(self):
+        self.assertFalse(R.assessment_eligible(dict(row(), ready=False, stableUnreadyImage=True)))
+        self.assertTrue(R.assessment_eligible(dict(row(), ready=True)))
 
     def test_deployment_requires_current_template_and_all_updated_replicas(self):
         container = {"name": "memos", "image": "registry/memos@sha256:"+"a"*64}
@@ -411,7 +375,7 @@ class BatchTests(unittest.TestCase):
     def config(self):
         return {**CONFIG, "targets": CONFIG["targets"][:6], "databaseChecksum": EXPECTED["metadata"]["checksum"]}
 
-    def test_twelve_target_rotation_preserves_budget_and_fairness(self):
+    def test_reviewed_target_rotation_preserves_budget_and_fairness(self):
         config = {**CONFIG, "databaseChecksum": EXPECTED["metadata"]["checksum"]}
         rows = []
         for i, target in enumerate(config["targets"]):
@@ -429,7 +393,7 @@ class BatchTests(unittest.TestCase):
                 records[key] = {"createdAt": R.db.stamp(NOW + timedelta(days=day)),
                                 "database": EXPECTED["metadata"]}
         self.assertEqual(seen, {R.row_key(r) for r in rows})
-        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(rows), 10)
         self.assertEqual(R.PRIVATE_CVE_TARGETS, {t['identity'] for t in CONFIG['targets']})
 
     def test_equal_digest_requires_direct_workload_evidence_for_exceptions(self):
@@ -604,7 +568,7 @@ class BatchTests(unittest.TestCase):
         required = CONFIG["postureWorkloads"]
         summaries = [summary(*target.split("/")) for target in required] + [summary("kubescape", "shared")]
         result = {"summaryDetails": {"frameworks": [{"controls": [{"status": "passed"}]}]}}
-        self.assertEqual(R.check_posture(result, summaries, R.db.stamp(NOW), required)["requiredWorkloadCount"], 44)
+        self.assertEqual(R.check_posture(result, summaries, R.db.stamp(NOW), required)["requiredWorkloadCount"], 43)
         for i, target in enumerate(required):
             # Memos retains its earlier explicit prerequisite; all other missing
             # workload summaries fail the expanded scope check.
@@ -877,7 +841,7 @@ class PrivateCVEProjectionTests(unittest.TestCase):
                                      "complete" if reason == "complete" else "unknown")
                     self.assertNotIn("PRIVATE-TEXT", json.dumps(counts))
 
-    def test_twelve_target_private_projection_and_legacy_boundary(self):
+    def test_reviewed_target_private_projection_and_legacy_boundary(self):
         rows, records = [], {}
         for target in sorted(R.PRIVATE_CVE_TARGETS):
             namespace, kind, workload, container = target.split("/")
@@ -888,7 +852,7 @@ class PrivateCVEProjectionTests(unittest.TestCase):
                 "privateCve":{"state":"complete","findings":[], "otherHighCriticalMatches":0}}
         inventory = {"generatedAt":R.db.stamp(NOW),"rows":rows}
         projection = R.private_cve_projection(inventory, records)
-        self.assertEqual(len(projection["entries"]),11)
+        self.assertEqual(len(projection["entries"]),10)
         self.assertTrue(all(e["state"]=="complete" for e in projection["entries"]))
         target = next(r for r in rows if R.target_key(r) not in R.LEGACY_PUBLIC_CVE_TARGETS)
         record = records[R.row_key(target)]
