@@ -27,11 +27,13 @@ class CheckSelectionTests(unittest.TestCase):
         }
 
     def test_unit_suites_are_selected_by_owner(self):
-        result = detect.classify_changes(['apps/koito/lastfm-bridge.yaml'])
+        result = detect.classify_changes(['apps/koito/deployment.yaml'])
         self.assertEqual(result['unit_tests'], 'true')
         self.assertEqual(result['ci_tests'], 'false')
         self.assertEqual(result['gitea_tests'], 'false')
-        self.assertEqual(json.loads(result['script_tests']), ['test_gatus_alert_config.py', 'test_koito*.py'])
+        self.assertEqual(json.loads(result['script_tests']), [
+            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_koito*.py',
+        ])
         for path in ['apps/home-assistant/deployment.yaml', 'renovate.json', 'docs/report.md']:
             self.assertEqual(detect.classify_changes([path])['unit_tests'], 'false', path)
         for path in ['scripts/example.py', 'scripts/tests/test_example.py']:
@@ -65,6 +67,8 @@ class CheckSelectionTests(unittest.TestCase):
 
     def test_application_policy_contract_sources_select_its_test(self):
         for path in ('apps/immich/server.yaml', 'apps/invoiceninja/networkpolicies.yaml',
+                     'apps/koito/networkpolicies.yaml', 'apps/memos/networkpolicies.yaml',
+                     'apps/stirling-pdf/networkpolicies.yaml', 'apps/wger/networkpolicies.yaml',
                      'infra/backups/restic-immich-photos.yaml',
                      'infra/observability/gatus-helmrelease.yaml', 'infra/cilium/helmrelease.yaml',
                      'clusters/home/apps/immich-policies-kustomization.yaml',
@@ -221,7 +225,7 @@ import json, sys
 sys.path.insert(0, 'scripts/ci')
 from run_selected_tests import discover_suite, test_cases
 patterns = ['test_*.py', 'test_koito*.py', 'test_longhorn*.py', 'test_zabbix*.py',
-            'test_gatus_alert_config.py', 'test_kyverno*.py',
+            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_kyverno*.py',
             'test_kubescape_status_guardrail.py']
 print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/tests', [p])))
                   for p in patterns}))
@@ -325,18 +329,17 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                     self.assert_ids(detect.classify_changes([koito, longhorn, koito]),
                                     self.owner_ids['koito'] | self.owner_ids['longhorn'])
 
-    def test_koito_application_and_configuration_retain_gatus_ids(self):
-        for path in ('apps/koito/lastfm-bridge.yaml', 'apps/koito/lastfm-bridge-config.json',
+    def test_koito_application_and_configuration_select_gatus_and_policy_ids(self):
+        shared_ids = self.discovered['test_gatus_alert_config.py'] | self.discovered['test_application_network_policy.py']
+        for path in ('apps/koito/deployment.yaml', 'apps/koito/networkpolicies.yaml',
                      'apps/koito/kustomization.yaml'):
             with self.subTest(path=path):
                 checks = detect.classify_changes(['scripts/koito-export-lastfm.py', path])
-                self.assert_ids(checks, self.owner_ids['koito'] |
-                                self.discovered['test_gatus_alert_config.py'])
+                self.assert_ids(checks, self.owner_ids['koito'] | shared_ids)
                 self.assertEqual(checks['manifests'], 'true')
         checks = detect.classify_changes(['scripts/longhorn-upgrade-engines.py',
-                                          'apps/koito/lastfm-bridge.yaml'])
-        self.assert_ids(checks, self.owner_ids['koito'] | self.owner_ids['longhorn'] |
-                        self.discovered['test_gatus_alert_config.py'])
+                                          'apps/koito/deployment.yaml'])
+        self.assert_ids(checks, self.owner_ids['koito'] | self.owner_ids['longhorn'] | shared_ids)
 
     def test_longhorn_manifests_and_runtime_qualification_remain_selected(self):
         for path in ('infra/longhorn/weekly-backup-retention.yaml',
@@ -541,7 +544,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         for known in ('scripts/koito-export-lastfm.py',
                       'scripts/tests/helpers/longhorn_retention.py'):
             for other in ('archive/retired', 'archive/retired.txt', 'archive/retired.json',
-                          'apps/koito/lastfm-bridge.yaml', 'apps/koito/lastfm-bridge-config.json',
+                          'apps/koito/deployment.yaml', 'apps/koito/networkpolicies.yaml',
                           'infra/longhorn/longhorn-helmrelease.yaml'):
                 for known_status, other_status in (('M', 'M'), ('M', 'A'), ('M', 'D'),
                                                    ('A', 'M'), ('D', 'M'), ('A', 'A'), ('D', 'D')):

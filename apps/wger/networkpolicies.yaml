@@ -1,6 +1,4 @@
-# These policies are deliberately inert while Cilium is configured with
-# policyEnforcementMode: never. They document and validate the narrow ingress
-# contracts needed before any future policy-enforcement rollout.
+# Policy preparation for #2350. Cilium still runs with enforcement set to never.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -13,6 +11,8 @@ spec:
       app: wger-postgres
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -46,6 +46,8 @@ spec:
       app: wger-redis
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -102,6 +104,7 @@ spec:
       app: wger-powersync
   policyTypes:
     - Ingress
+    - Egress
   ingress:
     - from:
         - podSelector:
@@ -110,6 +113,21 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+  egress:
+    # Both replication and PowerSync storage use the local PostgreSQL service.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-postgres
+      ports:
+        - {port: 5432, protocol: TCP}
+    # The init container waits for Django. The server fetches its JWKS there.
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-web
+      ports:
+        - {port: 8000, protocol: TCP}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -122,6 +140,7 @@ spec:
       app: wger
   policyTypes:
     - Ingress
+    - Egress
   ingress:
     - from:
         - namespaceSelector:
@@ -140,3 +159,104 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-web
+      ports:
+        - {port: 8000, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-powersync
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wger-celery-ingress
+  namespace: wger
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [wger-celery-worker, wger-celery-beat]
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wger-data-egress
+  namespace: wger
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [wger-web, wger-celery-worker, wger-celery-beat]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-postgres
+      ports:
+        - {port: 5432, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wger-redis
+      ports:
+        - {port: 6379, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wger-dns-egress
+  namespace: wger
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [wger, wger-web, wger-powersync, wger-celery-worker, wger-celery-beat]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wger-external-egress
+  namespace: wger
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [wger-web, wger-celery-worker]
+  policyTypes: [Egress]
+  egress:
+    # Django uses Entra and can bootstrap from wger.de. The worker fetches
+    # exercise, media and ingredient updates. Beat queues tasks via Redis.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}
