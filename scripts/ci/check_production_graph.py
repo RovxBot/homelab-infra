@@ -45,7 +45,11 @@ SCOPE_GROUPS = {
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
-ISOLATED_ROOTS = {'ops/kubelet-serving-trust/canary', 'infra/kubernetes-mcp/pilot'}
+ISOLATED_ROOTS = {
+    'clusters/home/apps/media/policies',
+    'infra/kubernetes-mcp/pilot',
+    'ops/kubelet-serving-trust/canary',
+}
 CILIUM = ('flux-system', 'cilium')
 
 

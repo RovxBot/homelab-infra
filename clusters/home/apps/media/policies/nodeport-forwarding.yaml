@@ -1,0 +1,17 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: media-nodeport-forwarding
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [jellyfin, jellyseerr, prowlarr, radarr, sabnzbd, sonarr]
+  ingress:
+    # kube-proxy can SNAT traffic forwarded from another node. This also
+    # admits direct remote-node traffic to each selected pod's HTTP port.
+    - fromEntities: [remote-node]
+      toPorts:
+        - ports:
+            - {port: http, protocol: TCP}
