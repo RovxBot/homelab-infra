@@ -131,6 +131,40 @@ class ZabbixNetworkPolicyTests(unittest.TestCase):
     def _documents(path):
         return list(yaml.safe_load_all((ROOT / path).read_text()))
 
+    def test_monitoring_candidate_scopes_api_probes_and_collectors(self):
+        policies = self._documents('infra/zabbix/policies/monitoring.yaml')
+        server, frontend, collector = [policy['spec'] for policy in policies]
+        account = 'io.cilium.k8s.policy.serviceaccount'
+        server_labels = {'app': 'zabbix-server', account: 'zabbix-api-reader'}
+        collector_labels = {
+            'app.kubernetes.io/name': 'kube-state-metrics',
+            'app.kubernetes.io/instance': 'zabbix-kube-state-metrics',
+            account: 'zabbix-kube-state-metrics',
+        }
+        self.assertEqual(server['endpointSelector']['matchLabels'], server_labels)
+        self.assertEqual(collector['endpointSelector']['matchLabels'], collector_labels)
+        self.assertEqual(frontend['endpointSelector']['matchLabels'], {'app': 'zabbix-frontend'})
+
+        def ports(*numbers):
+            return [{'ports': [{'port': str(number), 'protocol': 'TCP'} for number in numbers]}]
+
+        self.assertEqual(server['ingress'], [
+            {'fromEndpoints': [{'matchLabels': {'app': 'zabbix-frontend'}}], 'toPorts': ports(10051)},
+            {'fromEntities': ['host'], 'toPorts': ports(10051)},
+        ])
+        self.assertEqual(frontend['ingress'], [{'fromEntities': ['host'], 'toPorts': ports(2001)}])
+        self.assertEqual(collector['ingress'], [
+            {'fromEndpoints': [{'matchLabels': server_labels}], 'toPorts': ports(8080, 8081)},
+            {'fromEntities': ['host'], 'toPorts': ports(8080, 8081)},
+        ])
+        self.assertIn({'toEndpoints': [{'matchLabels': collector_labels}], 'toPorts': ports(8080, 8081)},
+                      server['egress'])
+        for spec in (server, collector):
+            self.assertEqual([rule for rule in spec['egress'] if 'toEntities' in rule], [
+                {'toEntities': ['kube-apiserver'], 'toPorts': ports(6443)},
+            ])
+        self.assertFalse(any('toEntities' in rule for rule in frontend['egress']))
+
     def test_database_policy_matches_only_the_two_database_clients(self):
         zabbix = Path('infra/zabbix')
         service, database = self._documents(zabbix / 'postgres.yaml')

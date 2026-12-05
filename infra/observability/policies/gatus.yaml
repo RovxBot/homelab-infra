@@ -1,0 +1,193 @@
+# Review candidate. Destination selectors use Service backends and target ports.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gatus-connectivity-candidate
+  namespace: monitoring
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: gatus
+      app.kubernetes.io/name: gatus
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            homelab.cooked.beer/component: gatus-alerting
+            io.cilium.k8s.policy.serviceaccount: gatus-github-issue-sync
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: security, app: vaultwarden}
+        - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: grimguzzler-registration}
+      toPorts:
+        - ports: [{port: "80", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: gitea
+            app.kubernetes.io/instance: gitea
+            app.kubernetes.io/name: gitea
+        - matchLabels: {io.kubernetes.pod.namespace: homepage, app: homepage}
+      toPorts:
+        - ports: [{port: "3000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: immich, app: immich-machine-learning}
+      toPorts:
+        - ports: [{port: "3003", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: immich, app: immich-server}
+      toPorts:
+        - ports: [{port: "2283", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: wotlk-mariadb}
+        - matchLabels: {io.kubernetes.pod.namespace: invoiceninja, app: invoiceninja-mysql}
+      toPorts:
+        - ports: [{port: "3306", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: koito, app: koito}
+      toPorts:
+        - ports: [{port: "4110", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: jellyseerr}
+      toPorts:
+        - ports: [{port: "5055", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: immich, app: immich-postgres}
+        - matchLabels: {io.kubernetes.pod.namespace: wger, app: wger-postgres}
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: immich, app: immich-redis}
+        - matchLabels: {io.kubernetes.pod.namespace: invoiceninja, app: invoiceninja-redis}
+        - matchLabels: {io.kubernetes.pod.namespace: wger, app: wger-redis}
+      toPorts:
+        - ports: [{port: "6379", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: radarr}
+        - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: wotlk-worldserver}
+      toPorts:
+        - ports: [{port: "7878", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: longhorn-system, app: longhorn-ui}
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: diagnostics, app: kubernetes-mcp}
+        - matchLabels: {io.kubernetes.pod.namespace: gitea, app: gitea-mcp}
+        - matchLabels: {io.kubernetes.pod.namespace: gitea, app: gitea-protection}
+        - matchLabels: {io.kubernetes.pod.namespace: homepage, app: homepage-assets}
+        - matchLabels: {io.kubernetes.pod.namespace: homepage, app: pod-report}
+        - matchLabels: {io.kubernetes.pod.namespace: invoiceninja, app: invoiceninja}
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: sabnzbd}
+        - matchLabels: {io.kubernetes.pod.namespace: stirling-pdf, app: stirling-pdf}
+        - matchLabels: {io.kubernetes.pod.namespace: wger, app: wger}
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: jellyfin}
+      toPorts:
+        - ports: [{port: "8096", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kubescape
+            app.kubernetes.io/name: security-receiver
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: sonarr}
+      toPorts:
+        - ports: [{port: "8989", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: gitea-runners, app: gitea-runner}
+      toPorts:
+        - ports: [{port: "9101", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: media, app: prowlarr}
+      toPorts:
+        - ports: [{port: "9696", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: cert-manager
+            app.kubernetes.io/component: webhook
+            app.kubernetes.io/instance: cert-manager
+            app.kubernetes.io/name: webhook
+      toPorts:
+        - ports: [{port: "10250", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: cloudflared, app: cloudflared}
+      toPorts:
+        - ports: [{port: "2000", protocol: TCP}]
+    # Home Assistant uses hostNetwork. The live Gatus flows for both WotLK
+    # HostPorts also went to node addresses. Qualify local/remote translation
+    # and the scope of these three shared-identity ports before any activation.
+    - toEntities: [host, remote-node]
+      toPorts:
+        - ports: [{port: "3724", protocol: TCP}, {port: "8085", protocol: TCP}, {port: "8123", protocol: TCP}]
+    # Preserve the translated paths if Cilium sees the application identity.
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: wotlk-authserver}
+      toPorts:
+        - ports: [{port: "3724", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: wotlk-worldserver}
+      toPorts:
+        - ports: [{port: "8085", protocol: TCP}]
+    # Cloudflare proxied checks plus the DNS-only OCI reverse proxy used by
+    # the public Immich and Jellyfin checks. These are shared IPs, not SNI rules.
+    # https://www.cloudflare.com/ips/
+    - toCIDR:
+        - 173.245.48.0/20
+        - 103.21.244.0/22
+        - 103.22.200.0/22
+        - 103.31.4.0/22
+        - 141.101.64.0/18
+        - 108.162.192.0/18
+        - 190.93.240.0/20
+        - 188.114.96.0/20
+        - 197.234.240.0/22
+        - 198.41.128.0/17
+        - 162.158.0.0/15
+        - 104.16.0.0/13
+        - 104.24.0.0/14
+        - 172.64.0.0/13
+        - 131.0.72.0/22
+        - 168.138.2.24/32
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+    # Native GitHub problem/recovery alerts. IPv4 api ranges from /meta.
+    # Recheck the published list, both alert paths and DNS/redirect behavior.
+    # https://docs.github.com/en/rest/meta/meta#get-github-meta-information
+    - toCIDR:
+        - 192.30.252.0/22
+        - 185.199.108.0/22
+        - 140.82.112.0/20
+        - 143.55.64.0/20
+        - 20.205.243.168/32
+        - 20.87.245.6/32
+        - 4.237.22.34/32
+        - 4.228.31.149/32
+        - 20.207.73.85/32
+        - 20.27.177.116/32
+        - 20.200.245.245/32
+        - 20.175.192.149/32
+        - 20.233.83.146/32
+        - 20.29.134.17/32
+        - 20.199.39.228/32
+        - 20.217.135.0/32
+        - 4.225.11.201/32
+        - 20.250.119.72/32
+        - 4.208.26.200/32
+        - 20.26.156.210/32
+        - 172.182.252.137/32
+        - 4.249.131.166/32
+        - 48.202.248.39/32
+        - 48.204.201.2/32
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
