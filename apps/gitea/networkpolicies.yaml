@@ -26,6 +26,10 @@ spec:
         - podSelector:
             matchLabels:
               app: gitea-protection
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: gitea-jobs
