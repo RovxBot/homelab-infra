@@ -446,7 +446,7 @@ test('security force config cannot enable owned artifacts or relax build qualifi
       update('quay.io/kubescape/grype-offline-db', 'infra/kubescape/helmrelease.yaml', 'digest'),
       update('ghcr.io/rovxbot/kubevuln', 'infra/kubescape/helmrelease.yaml', 'digest', { manager: 'flux' }),
     ]) assert.deepEqual(await branches([fixture]), []);
-    const [urgent] = await branches([update('foxxmd/multi-scrobbler', 'apps/koito/lastfm-bridge.yaml')]);
+    const [urgent] = await branches([update('gabehf/koito', 'apps/koito/deployment.yaml')]);
     assert.notEqual(urgent.branchName, 'renovate/weekly-maintenance');
     assert.deepEqual(urgent.schedule, []);
     assert.equal(urgent.updateNotScheduled, true);

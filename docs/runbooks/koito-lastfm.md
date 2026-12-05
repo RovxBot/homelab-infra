@@ -1,7 +1,8 @@
 # Koito and Last.fm history
 
-The Last.fm polling bridge is retired. Send new plays directly to Koito
-from compatible players; existing Koito history is unchanged.
+For current Koito operation and direct scrobbling, see the
+[Koito Wiki page](https://github.com/RovxBot/homelab-infra/wiki/Koito).
+This runbook documents the historical import tools.
 
 Koito is available at `https://koito.cooked.beer`, using its local `rovbot`
 account. Native Entra OAuth/OIDC and trusted authentication headers are not
@@ -17,7 +18,7 @@ chosen initial setup uses Koito's own login and `KOITO_LOGIN_GATE=true`.
   `VIPS_CONCURRENCY=2` to leave headroom for native image processing.
 - `koito-data`: 20 GiB Longhorn volume mounted at `/etc/koito`; includes the
   SQLite database, import files, uploaded artwork and image cache.
-- `koito-lastfm-bridge-data`: retained solely for rollback. Koito does not mount it.
+- `koito-lastfm-bridge-data`: retained with historical bridge state.
 
 Both claims remain in GitOps. Verify their backup coverage after provisioning, using the existing
 [volume backup runbook](longhorn-volume-backups.md). Before a version upgrade
@@ -55,19 +56,10 @@ the account password. `KOITO_LOG_LEVEL=warn` intentionally suppresses an
 upstream INFO log that prints the bootstrap password on first startup. Do
 not enable INFO/DEBUG during the initial creation of the account.
 
-## Record new plays directly in Koito
-
-For a player that supports a custom ListenBrainz server, create a separate
-token in Koito Settings > API Keys. Use
-`https://koito.cooked.beer/apis/listenbrainz/1` and the Koito token.
-Verify one play appears exactly once in Koito before switching other players.
-Keep existing Last.fm clients if still wanted; their submissions no longer
-flow into Koito automatically.
-
 ## Import all history
 
-The historical exporter requires an API key owned by a Last.fm Pro account.
-For a backfill, the exporter reads every page of
+The exporter requires a Last.fm API key with recent-track read access.
+You can use an existing export for import. For a backfill, the exporter reads every page of
 `user.getRecentTracks`, fixes the end timestamp, excludes now-playing entries,
 retries temporary failures, and verifies the completed count against Last.fm.
 Only a complete export is published. It never writes scrobbles to Last.fm.
@@ -203,9 +195,7 @@ if the cache approaches its capacity.
 
 ## Rollback
 
-Do not delete either PVC as part of the bridge removal. Restoring the bridge
-would also require a Last.fm API key with recent-track read access.
-To withdraw web access, remove the
+Keep both PVCs when retiring the bridge. To withdraw web access, remove the
 Koito tunnel route and its DNS record, and remove the Homepage/Gatus entries.
 Keep the application manifests and PVCs while investigating so Flux pruning
 does not delete the data claims. Restore the verified data backup before

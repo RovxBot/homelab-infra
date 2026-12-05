@@ -380,7 +380,7 @@ def qualified_bridge_retirement(base_ref, paths):
 
     def bridge(doc, kind, namespace=None):
         meta = doc["metadata"]
-        return (doc.get("kind"), meta.get("namespace", namespace), meta.get("name")) == (
+        return (doc.get("kind"), namespace or meta.get("namespace"), meta.get("name")) == (
             kind, "koito", BRIDGE)
 
     assert any(bridge(doc, "Deployment") for doc in documents(prior(BRIDGE_DEPLOYMENT)))

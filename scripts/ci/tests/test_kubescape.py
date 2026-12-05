@@ -361,6 +361,10 @@ class StagedReleaseTests(unittest.TestCase):
             render.return_value = [({"spec": {}}, [dict(bridge, kind="Service")])]
             with self.assertRaisesRegex(AssertionError, "still present in Flux"):
                 CHECK.qualified_bridge_retirement("base", paths)
+            moved_bridge = {"kind": "Deployment", "metadata": {"namespace": "other", "name": CHECK.BRIDGE}}
+            render.return_value = [({"spec": {"targetNamespace": "koito"}}, [moved_bridge])]
+            with self.assertRaisesRegex(AssertionError, "still present in Flux"):
+                CHECK.qualified_bridge_retirement("base", paths)
             render.return_value = []
             new_role["rules"][0]["verbs"].append("list")
             (Path(root) / CHECK.SYNC_RBAC).write_text(yaml.safe_dump(new_role))
