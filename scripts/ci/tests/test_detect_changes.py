@@ -115,6 +115,20 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(checks['unit_tests'], 'true')
                 self.assertIn('test_application_network_policy.py', json.loads(checks['script_tests']))
 
+    def test_dashboard_policy_inputs_select_application_policy_tests(self):
+        for path in (
+                'clusters/home/apps/dashboard-security/policies/networkpolicies.yaml',
+                'apps/homepage/assets-deployment.yaml',
+                'apps/homepage/config/settings.yaml',
+                'apps/homepage/config/widgets.yaml',
+                'apps/homepage/service.yaml',
+                'apps/vaultwarden/deployment.yaml',
+                'apps/vaultwarden/service.yaml',
+                'clusters/home/flux-system/gotk-components.yaml'):
+            with self.subTest(path=path):
+                self.assertIn('test_application_network_policy.py',
+                              json.loads(detect.classify_changes([path])['script_tests']))
+
     def test_wotlk_policy_inputs_select_application_policy_tests(self):
         for path in (
                 'clusters/home/apps/wotlk/policies/networkpolicies.yaml',
