@@ -98,3 +98,60 @@ class NetworkPolicyTests(unittest.TestCase):
         self.assertEqual(mcp['egress'][-1]['ports'], [{'port': 443, 'protocol': 'TCP'}])
         for peer in mcp['egress'][-1]['to']:
             self.assertTrue(ip_network(peer['ipBlock']['cidr']).is_global)
+
+    def test_runner_controller_identities_are_pool_scoped(self):
+        root = ROOT / 'apps/gitea-runners'
+        documents = [
+            doc for path in ('rbac.yaml', 'runner.yaml', 'wowdecomp/resources.yaml')
+            for doc in yaml.safe_load_all((root / path).read_text())
+        ]
+        accounts = [doc for doc in documents if doc['kind'] == 'ServiceAccount']
+        bindings = [doc for doc in documents if doc['kind'] == 'RoleBinding']
+        roles = [doc for doc in documents if doc['kind'] == 'Role']
+        deployments = {doc['metadata']['name']: doc for doc in documents
+                       if doc['kind'] == 'Deployment'}
+        pools = (
+            ('gitea-runner', 'core-linux-runner', 'gitea-jobs', 'config.yaml'),
+            ('wowdecomp-linux-runner', 'wowdecomp-linux-runner',
+             'wowdecomp-ci-jobs', 'wowdecomp/config.yaml'),
+        )
+        self.assertCountEqual(
+            [(doc['metadata']['namespace'], doc['metadata']['name']) for doc in accounts],
+            [('gitea-runners', account) for _, account, _, _ in pools],
+        )
+        self.assertEqual(len(bindings), 2)
+        self.assertEqual(len(roles), 2)
+        self.assertFalse(any(doc['kind'] == 'ClusterRoleBinding' for doc in documents))
+        expected_permissions = {
+            ('pods',): {'create', 'get', 'list', 'delete'},
+            ('pods/exec',): {'create', 'get'},
+            ('pods/log',): {'get'},
+            ('secrets',): {'create', 'delete'},
+        }
+        for controller, account, namespace, config_path in pools:
+            with self.subTest(controller=controller):
+                sa, = [doc for doc in accounts if doc['metadata']['name'] == account]
+                self.assertIs(sa['automountServiceAccountToken'], False)
+                pod = deployments[controller]['spec']['template']['spec']
+                self.assertEqual(pod['serviceAccountName'], account)
+                self.assertIs(pod['automountServiceAccountToken'], True)
+                config = yaml.safe_load((root / config_path).read_text())
+                self.assertEqual(config['kubernetes']['namespace'], namespace)
+                binding, = [doc for doc in bindings
+                            if doc['metadata']['namespace'] == namespace]
+                self.assertEqual(binding['subjects'], [{
+                    'kind': 'ServiceAccount', 'name': account,
+                    'namespace': 'gitea-runners',
+                }])
+                self.assertEqual(binding['roleRef'], {
+                    'apiGroup': 'rbac.authorization.k8s.io',
+                    'kind': 'Role', 'name': 'runner',
+                })
+                role, = [doc for doc in roles if doc['metadata']['namespace'] == namespace]
+                self.assertEqual(role['metadata']['name'], 'runner')
+                self.assertEqual(len(role['rules']), len(expected_permissions))
+                for rule in role['rules']:
+                    self.assertEqual(set(rule), {'apiGroups', 'resources', 'verbs'})
+                    self.assertEqual(rule['apiGroups'], [''])
+                self.assertEqual({tuple(rule['resources']): set(rule['verbs'])
+                                  for rule in role['rules']}, expected_permissions)

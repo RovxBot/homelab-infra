@@ -46,7 +46,7 @@ spec:
       labels:
         app: gitea-runner
     spec:
-      serviceAccountName: runner
+      serviceAccountName: core-linux-runner
       automountServiceAccountToken: true
       enableServiceLinks: false
       terminationGracePeriodSeconds: 60

@@ -75,7 +75,7 @@ roleRef:
   name: runner
 subjects:
   - kind: ServiceAccount
-    name: runner
+    name: wowdecomp-linux-runner
     namespace: gitea-runners
 ---
 apiVersion: v1
@@ -112,7 +112,7 @@ spec:
       labels:
         app: wowdecomp-linux-runner
     spec:
-      serviceAccountName: runner
+      serviceAccountName: wowdecomp-linux-runner
       automountServiceAccountToken: true
       enableServiceLinks: false
       terminationGracePeriodSeconds: 60
