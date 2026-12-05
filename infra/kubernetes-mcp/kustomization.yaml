@@ -10,4 +10,5 @@ resources:
   - namespace.yaml
   - rbac.yaml
   - deployment.yaml
+  - networkpolicies.yaml
   - ../../secrets/kubernetes-mcp-oauth.enc.yaml

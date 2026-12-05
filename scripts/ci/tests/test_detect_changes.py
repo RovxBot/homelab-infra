@@ -53,6 +53,16 @@ class CheckSelectionTests(unittest.TestCase):
             for pattern in detect.script_test_patterns(list(paths), full=False):
                 self.assertTrue(list(tests.glob(pattern)), pattern)
 
+    def test_cloudflared_policy_contract_sources_select_its_test(self):
+        for path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml',
+                     'infra/cloudflared/policies/home-assistant.yaml', 'infra/cloudflared/policies/kustomization.yaml',
+                     'infra/cloudflared-mcp/networkpolicy.yaml',
+                     'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertEqual(json.loads(checks['script_tests']), ['test_cloudflared_policy.py'])
+
     def test_zabbix_manifests_and_fixture_select_native_contracts(self):
         for path in ('infra/zabbix/kubernetes/collectors.yaml', 'infra/zabbix/server.yaml',
                      'infra/zabbix-access/frontend.yaml', 'secrets/zabbix-access.enc.yaml',

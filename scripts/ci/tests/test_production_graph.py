@@ -39,6 +39,46 @@ class CombinedGraphTests(unittest.TestCase):
     def errors(self, entries):
         return graph.validate(wotlk() + entries)[0]
 
+    def test_shared_tunnel_policy_cannot_block_cilium_bootstrap(self):
+        policy = resource('CiliumNetworkPolicy', 'cloudflared-home-assistant',
+                          'cloudflared', 'cilium.io/v2')
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        entries = wotlk()
+        entries[0][1].append(policy)
+        self.assertEqual(graph.validate(entries + [cilium])[0], [
+            'flux-system/infrastructure owns CiliumNetworkPolicy cloudflared-home-assistant'
+            ' before Cilium can install its CRD',
+        ])
+
+        # A separate root still deadlocks if infrastructure waits for it.
+        entries = wotlk() + [cilium, owner('cloudflared-policies', [policy], dependsOn=[
+            {'name': 'infrastructure'}, {'name': 'cilium'},
+        ])]
+        self.assertEqual(graph.validate(entries)[0], [])
+        entries[0][0]['spec']['dependsOn'] = [{'name': 'cloudflared-policies'}]
+        self.assertEqual(graph.validate(entries)[0], [
+            'flux-system/cloudflared-policies owns CiliumNetworkPolicy cloudflared-home-assistant'
+            ' before Cilium can install its CRD',
+        ])
+
+    def test_cilium_policy_owners_wait_for_crd_installation(self):
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        for name, policy, namespace in (
+            ('apps-gitea', 'gitea-nodeport-forwarding', 'gitea'),
+            ('kubernetes-mcp', 'kubernetes-mcp-apiserver', 'diagnostics'),
+        ):
+            with self.subTest(owner=name):
+                docs = [resource('CiliumNetworkPolicy', policy, namespace, 'cilium.io/v2')]
+                self.assertEqual(self.errors([cilium, owner(name, docs, dependsOn=[
+                    {'name': 'infrastructure'},
+                ])]), [
+                    f'flux-system/{name} owns CiliumNetworkPolicy {policy}'
+                    ' without a dependency on flux-system/cilium',
+                ])
+                self.assertEqual(self.errors([cilium, owner(name, docs, dependsOn=[
+                    {'name': 'infrastructure'}, {'name': 'cilium'},
+                ])]), [])
+
     def test_canary_must_be_rendered_and_excluded_from_production(self):
         root = 'ops/kubelet-serving-trust/canary'
         canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')

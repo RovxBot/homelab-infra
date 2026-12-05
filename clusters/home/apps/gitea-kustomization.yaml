@@ -11,6 +11,7 @@ spec:
   timeout: 20m
   dependsOn:
     - name: infrastructure
+    - name: cilium
   sourceRef:
     kind: GitRepository
     name: flux-system
