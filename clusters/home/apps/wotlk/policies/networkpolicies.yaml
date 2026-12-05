@@ -1,136 +1,379 @@
 # Preparation only: no production Flux owner. HostPort identities must be measured.
 # No world or broad node exception is assumed; qualify OCI/WireGuard and LAN paths first.
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-authserver-candidate"
-  namespace: "wotlk"
+  name: wotlk-authserver-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchLabels:
-      app: "wotlk-authserver"
-  policyTypes: ["Ingress","Egress"]
+      app: wotlk-authserver
+  policyTypes: [Ingress, Egress]
   ingress:
-    - {"from":[{"ipBlock":{"cidr":"192.168.1.0/24"}},{"ipBlock":{"cidr":"10.77.0.0/24"}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"wireguard"}},"podSelector":{"matchLabels":{"app":"wireguard-client"}}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/instance":"gatus","app.kubernetes.io/name":"gatus"}}}],"ports":[{"port":3724,"protocol":"TCP"}]}
+    - from:
+        - ipBlock:
+            cidr: "192.168.1.0/24"
+        - ipBlock:
+            cidr: "10.77.0.0/24"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wireguard
+          podSelector:
+            matchLabels:
+              app: wireguard-client
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 3724
+          protocol: TCP
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-mariadb"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-mariadb
+      ports:
+        - port: 3306
+          protocol: TCP
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-worldserver-candidate"
-  namespace: "wotlk"
+  name: wotlk-worldserver-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchLabels:
-      app: "wotlk-worldserver"
-  policyTypes: ["Ingress","Egress"]
+      app: wotlk-worldserver
+  policyTypes: [Ingress, Egress]
   ingress:
-    - {"from":[{"ipBlock":{"cidr":"192.168.1.0/24"}},{"ipBlock":{"cidr":"10.77.0.0/24"}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"wireguard"}},"podSelector":{"matchLabels":{"app":"wireguard-client"}}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/instance":"gatus","app.kubernetes.io/name":"gatus"}}}],"ports":[{"port":8085,"protocol":"TCP"}]}
-    - {"from":[{"podSelector":{"matchLabels":{"app":"grimguzzler-registration"}}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/instance":"gatus","app.kubernetes.io/name":"gatus"}}}],"ports":[{"port":7878,"protocol":"TCP"}]}
+    - from:
+        - ipBlock:
+            cidr: "192.168.1.0/24"
+        - ipBlock:
+            cidr: "10.77.0.0/24"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wireguard
+          podSelector:
+            matchLabels:
+              app: wireguard-client
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 8085
+          protocol: TCP
+    - from:
+        - podSelector:
+            matchLabels:
+              app: grimguzzler-registration
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 7878
+          protocol: TCP
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-mariadb"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-mariadb
+      ports:
+        - port: 3306
+          protocol: TCP
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-registration-candidate"
-  namespace: "wotlk"
+  name: wotlk-registration-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchLabels:
-      app: "grimguzzler-registration"
-  policyTypes: ["Ingress","Egress"]
+      app: grimguzzler-registration
+  policyTypes: [Ingress, Egress]
   ingress:
-    - {"from":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"cloudflared"}},"podSelector":{"matchLabels":{"app":"cloudflared"}}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/instance":"gatus","app.kubernetes.io/name":"gatus"}}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"homepage"}},"podSelector":{"matchLabels":{"app":"homepage"}}}],"ports":[{"port":80,"protocol":"TCP"}]}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homepage
+          podSelector:
+            matchLabels:
+              app: homepage
+      ports:
+        - port: 80
+          protocol: TCP
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-mariadb"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-worldserver"}}}],"ports":[{"port":7878,"protocol":"TCP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-mariadb
+      ports:
+        - port: 3306
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-worldserver
+      ports:
+        - port: 7878
+          protocol: TCP
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-mariadb-candidate"
-  namespace: "wotlk"
+  name: wotlk-mariadb-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchLabels:
-      app: "wotlk-mariadb"
-  policyTypes: ["Ingress","Egress"]
+      app: wotlk-mariadb
+  policyTypes: [Ingress, Egress]
   ingress:
-    - {"from":[{"podSelector":{"matchLabels":{"app":"wotlk-authserver"}}},{"podSelector":{"matchLabels":{"app":"wotlk-worldserver"}}},{"podSelector":{"matchLabels":{"app":"grimguzzler-registration"}}},{"podSelector":{"matchExpressions":[{"key":"homelab.cooked.beer/wotlk-job","operator":"In","values":["db-bootstrap","ahbot-cleanup","realm-upsert"]}]}},{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}},"podSelector":{"matchLabels":{"app.kubernetes.io/instance":"gatus","app.kubernetes.io/name":"gatus"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
+    - from:
+        - podSelector:
+            matchLabels:
+              app: wotlk-authserver
+        - podSelector:
+            matchLabels:
+              app: wotlk-worldserver
+        - podSelector:
+            matchLabels:
+              app: grimguzzler-registration
+        - podSelector:
+            matchExpressions:
+              - key: homelab.cooked.beer/wotlk-job
+                operator: In
+                values:
+                  - db-bootstrap
+                  - ahbot-cleanup
+                  - realm-upsert
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 3306
+          protocol: TCP
   egress: []
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-db-maintenance-candidate"
-  namespace: "wotlk"
+  name: wotlk-db-maintenance-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchExpressions:
-      - {"key":"homelab.cooked.beer/wotlk-job","operator":"In","values":["ahbot-cleanup","realm-upsert"]}
-  policyTypes: ["Ingress","Egress"]
+      - key: homelab.cooked.beer/wotlk-job
+        operator: In
+        values:
+          - ahbot-cleanup
+          - realm-upsert
+  policyTypes: [Ingress, Egress]
   ingress: []
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-mariadb"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-mariadb
+      ports:
+        - port: 3306
+          protocol: TCP
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-bootstrap-candidate"
-  namespace: "wotlk"
+  name: wotlk-bootstrap-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchExpressions:
-      - {"key":"homelab.cooked.beer/wotlk-job","operator":"In","values":["db-bootstrap"]}
-  policyTypes: ["Ingress","Egress"]
+      - key: homelab.cooked.beer/wotlk-job
+        operator: In
+        values:
+          - db-bootstrap
+  policyTypes: [Ingress, Egress]
   ingress: []
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
-    - {"to":[{"podSelector":{"matchLabels":{"app":"wotlk-mariadb"}}}],"ports":[{"port":3306,"protocol":"TCP"}]}
-    - {"to":[{"ipBlock":{"cidr":"0.0.0.0/0","except":["0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12","192.0.0.0/24","192.0.2.0/24","192.168.0.0/16","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24","224.0.0.0/4","240.0.0.0/4"]}}],"ports":[{"port":443,"protocol":"TCP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-mariadb
+      ports:
+        - port: 3306
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: "0.0.0.0/0"
+            except:
+              - "0.0.0.0/8"
+              - "10.0.0.0/8"
+              - "100.64.0.0/10"
+              - "127.0.0.0/8"
+              - "169.254.0.0/16"
+              - "172.16.0.0/12"
+              - "192.0.0.0/24"
+              - "192.0.2.0/24"
+              - "192.168.0.0/16"
+              - "198.18.0.0/15"
+              - "198.51.100.0/24"
+              - "203.0.113.0/24"
+              - "224.0.0.0/4"
+              - "240.0.0.0/4"
+      ports:
+        - port: 443
+          protocol: TCP
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-extraction-candidate"
-  namespace: "wotlk"
+  name: wotlk-extraction-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchExpressions:
-      - {"key":"homelab.cooked.beer/wotlk-job","operator":"In","values":["client-extract","client-extract-mmaps"]}
-  policyTypes: ["Ingress","Egress"]
+      - key: homelab.cooked.beer/wotlk-job
+        operator: In
+        values:
+          - client-extract
+          - client-extract-mmaps
+  policyTypes: [Ingress, Egress]
   ingress: []
   egress: []
 ---
-apiVersion: "networking.k8s.io/v1"
-kind: "NetworkPolicy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
 metadata:
-  name: "wotlk-restart-candidate"
-  namespace: "wotlk"
+  name: wotlk-restart-candidate
+  namespace: wotlk
 spec:
   podSelector:
     matchExpressions:
-      - {"key":"homelab.cooked.beer/wotlk-job","operator":"In","values":["weekly-restart"]}
-  policyTypes: ["Ingress","Egress"]
+      - key: homelab.cooked.beer/wotlk-job
+        operator: In
+        values:
+          - weekly-restart
+  policyTypes: [Ingress, Egress]
   ingress: []
   egress:
-    - {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},"podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],"ports":[{"port":53,"protocol":"TCP"},{"port":53,"protocol":"UDP"}]}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: TCP
+        - port: 53
+          protocol: UDP
 ---
-apiVersion: "cilium.io/v2"
-kind: "CiliumNetworkPolicy"
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
 metadata:
-  name: "wotlk-restart-apiserver-candidate"
-  namespace: "wotlk"
+  name: wotlk-restart-apiserver-candidate
+  namespace: wotlk
 spec:
   endpointSelector:
     matchLabels:
-      homelab.cooked.beer/wotlk-job: "weekly-restart"
-      io.cilium.k8s.policy.serviceaccount: "wotlk-restart"
+      homelab.cooked.beer/wotlk-job: weekly-restart
+      io.cilium.k8s.policy.serviceaccount: wotlk-restart
   egress:
-    - {"toEntities":["kube-apiserver"],"toPorts":[{"ports":[{"port":"6443","protocol":"TCP"}]}]}
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
