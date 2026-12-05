@@ -48,6 +48,7 @@ WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')
 ISOLATED_ROOTS = {
     'clusters/home/apps/home-automation/policies',
     'clusters/home/apps/media/policies',
+    'clusters/home/apps/wotlk/policies',
     'infra/kubernetes-mcp/pilot',
     'ops/kubelet-serving-trust/canary',
 }

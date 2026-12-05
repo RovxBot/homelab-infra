@@ -18,6 +18,9 @@ spec:
       backoffLimit: 0
       activeDeadlineSeconds: 2400
       template:
+        metadata:
+          labels:
+            homelab.cooked.beer/wotlk-job: weekly-restart
         spec:
           serviceAccountName: wotlk-restart
           restartPolicy: Never

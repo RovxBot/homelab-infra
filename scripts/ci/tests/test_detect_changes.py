@@ -115,6 +115,19 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(checks['unit_tests'], 'true')
                 self.assertIn('test_application_network_policy.py', json.loads(checks['script_tests']))
 
+    def test_wotlk_policy_inputs_select_application_policy_tests(self):
+        for path in (
+                'clusters/home/apps/wotlk/policies/networkpolicies.yaml',
+                'clusters/home/apps/wotlk-kustomization.yaml',
+                'apps/wotlk/worldserver-deployment.yaml',
+                'apps/wotlk/restart-cronjob.yaml',
+                'apps/grimguzzler-registration/deployment.yaml',
+                'infra/wireguard/wireguard-client-deployment.yaml',
+                'terraform/oci-free-tier/ops/wireguard/vps-wotlk-forwarding.sh'):
+            with self.subTest(path=path):
+                self.assertIn('test_application_network_policy.py',
+                              json.loads(detect.classify_changes([path])['script_tests']))
+
     def test_zabbix_manifests_and_fixture_select_native_contracts(self):
         for path in ('infra/zabbix/kubernetes/collectors.yaml', 'infra/zabbix/server.yaml',
                      'infra/zabbix-access/frontend.yaml', 'secrets/zabbix-access.enc.yaml',
