@@ -44,7 +44,9 @@ class CombinedGraphTests(unittest.TestCase):
         canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')
         pilot_root = 'infra/kubernetes-mcp/pilot'
         pilot = resource('Deployment', 'kubernetes-mcp-pilot', 'diagnostics-pilot', 'apps/v1')
-        rendered = {root: [canary], pilot_root: [pilot]}
+        pilot_policy = resource('CiliumNetworkPolicy', 'kubernetes-mcp-pilot-apiserver',
+                                'diagnostics-pilot', 'cilium.io/v2')
+        rendered = {root: [canary], pilot_root: [pilot, pilot_policy]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -54,7 +56,8 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [canary]),
                       owner('other', [{**canary, 'spec': {'suspend': False}}]),
                       owner('pilot', [], path='./' + pilot_root),
-                      owner('other', [pilot])):
+                      owner('other', [pilot]),
+                      owner('other', [pilot_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 

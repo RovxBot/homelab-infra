@@ -5,6 +5,7 @@ resources:
   - namespaces.yaml
   - rbac.yaml
   - deployment.yaml
+  - networkpolicies.yaml
 labels:
   - includeSelectors: false
     includeTemplates: true

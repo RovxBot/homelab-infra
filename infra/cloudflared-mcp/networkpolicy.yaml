@@ -1,0 +1,76 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared-mcp
+  namespace: cloudflared-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudflared-mcp
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 2000
+          protocol: TCP
+        - port: 9153
+          protocol: TCP
+  egress:
+    # The loopback CoreDNS sidecar forwards to kube-dns, which selects these pods.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: diagnostics-pilot
+          podSelector:
+            matchLabels:
+              app: kubernetes-mcp-pilot
+      ports:
+        # The private ClusterIP Service translates 443 to this pod port.
+        - port: 8443
+          protocol: TCP
+    # Cloudflare's published global region1 and region2 IPv4 tunnel endpoints.
+    # https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+    - to:
+        - ipBlock: {cidr: 198.41.192.7/32}
+        - ipBlock: {cidr: 198.41.192.27/32}
+        - ipBlock: {cidr: 198.41.192.37/32}
+        - ipBlock: {cidr: 198.41.192.47/32}
+        - ipBlock: {cidr: 198.41.192.57/32}
+        - ipBlock: {cidr: 198.41.192.67/32}
+        - ipBlock: {cidr: 198.41.192.77/32}
+        - ipBlock: {cidr: 198.41.192.107/32}
+        - ipBlock: {cidr: 198.41.192.167/32}
+        - ipBlock: {cidr: 198.41.192.227/32}
+        - ipBlock: {cidr: 198.41.200.13/32}
+        - ipBlock: {cidr: 198.41.200.23/32}
+        - ipBlock: {cidr: 198.41.200.33/32}
+        - ipBlock: {cidr: 198.41.200.43/32}
+        - ipBlock: {cidr: 198.41.200.53/32}
+        - ipBlock: {cidr: 198.41.200.63/32}
+        - ipBlock: {cidr: 198.41.200.73/32}
+        - ipBlock: {cidr: 198.41.200.113/32}
+        - ipBlock: {cidr: 198.41.200.193/32}
+        - ipBlock: {cidr: 198.41.200.233/32}
+      ports:
+        - port: 7844
+          protocol: UDP
+        - port: 7844
+          protocol: TCP

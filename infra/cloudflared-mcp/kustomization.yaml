@@ -10,6 +10,7 @@ resources:
   - deployment.yaml
   - pdb.yaml
   - metrics-service.yaml
+  - networkpolicy.yaml
   - ../../secrets/cloudflared-mcp-credentials.enc.yaml
 configMapGenerator:
   - name: cloudflared-mcp-dns
