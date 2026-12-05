@@ -79,6 +79,19 @@ class CombinedGraphTests(unittest.TestCase):
                     {'name': 'infrastructure'}, {'name': 'cilium'},
                 ])]), [])
 
+    def test_runner_policy_waits_for_cilium_through_gitea(self):
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        gitea = owner('apps-gitea', [], dependsOn=[{'name': 'cilium'}])
+        runners = owner('apps-gitea-runners', [resource(
+            'CiliumNetworkPolicy', 'gitea-runner-apiserver', 'gitea-runners', 'cilium.io/v2',
+        )], dependsOn=[{'name': 'apps-gitea'}, {'name': 'kyverno-policies'}])
+        self.assertEqual(self.errors([cilium, gitea, runners]), [])
+        gitea[0]['spec']['dependsOn'] = [{'name': 'infrastructure'}]
+        self.assertEqual(self.errors([cilium, gitea, runners]), [
+            'flux-system/apps-gitea-runners owns CiliumNetworkPolicy gitea-runner-apiserver'
+            ' without a dependency on flux-system/cilium',
+        ])
+
     def test_canary_must_be_rendered_and_excluded_from_production(self):
         root = 'ops/kubelet-serving-trust/canary'
         canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')
