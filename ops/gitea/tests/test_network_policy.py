@@ -10,13 +10,38 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def policy_documents(path):
+    return [doc for doc in yaml.safe_load_all((ROOT / path).read_text())
+            if doc['kind'] in {'NetworkPolicy', 'CiliumNetworkPolicy'}]
+
+
 def specs(path):
-    return {doc['metadata']['name']: doc['spec']
-            for doc in yaml.safe_load_all((ROOT / path).read_text())
-            if doc['kind'] in {'NetworkPolicy', 'CiliumNetworkPolicy'}}
+    return {doc['metadata']['name']: doc['spec'] for doc in policy_documents(path)}
 
 
 class NetworkPolicyTests(unittest.TestCase):
+    def test_job_namespaces_isolate_pods_without_the_matching_pool_label(self):
+        policies = (policy_documents('apps/gitea-runners/egress.yaml')
+                    + policy_documents('apps/gitea-runners/networkpolicies.yaml'))
+        for namespace, pool in (('gitea-jobs', 'core-linux'),
+                                ('wowdecomp-ci-jobs', 'wowdecomp-linux')):
+            with self.subTest(namespace=namespace):
+                scoped = [doc for doc in policies if doc['metadata']['namespace'] == namespace]
+                self.assertCountEqual([doc['metadata']['name'] for doc in scoped],
+                                      ['runner-jobs-default-deny', f'{pool}-jobs'])
+                self.assertTrue(all(doc['kind'] == 'NetworkPolicy' for doc in scoped))
+                rules = {doc['metadata']['name']: doc['spec'] for doc in scoped}
+                self.assertEqual(rules['runner-jobs-default-deny'], {
+                    'podSelector': {},
+                    'policyTypes': ['Ingress', 'Egress'],
+                    'ingress': [],
+                    'egress': [],
+                })
+                # Additive rules can grant traffic only to Pods with this label.
+                self.assertEqual(rules[f'{pool}-jobs']['podSelector'], {
+                    'matchLabels': {'homelab.cooked.beer/runner-pool': pool},
+                })
+
     def test_dynamic_https_excludes_private_and_management_ranges(self):
         gitea = specs('apps/gitea/egress.yaml')
         runners = specs('apps/gitea-runners/egress.yaml')

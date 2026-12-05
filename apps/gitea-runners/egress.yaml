@@ -65,6 +65,18 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
+  name: runner-jobs-default-deny
+  namespace: gitea-jobs
+spec:
+  # Isolate every job Pod. Only the matching pool policy adds allowances.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
   name: core-linux-jobs
   namespace: gitea-jobs
 spec:
@@ -113,6 +125,18 @@ spec:
               203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
       ports:
         - {port: 443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-jobs-default-deny
+  namespace: wowdecomp-ci-jobs
+spec:
+  # Isolate every job Pod. Only the matching pool policy adds allowances.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
