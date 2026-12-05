@@ -4,7 +4,7 @@
   path: ^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$
   service: https://kubernetes-mcp-pilot.diagnostics-pilot.svc.cluster.local:443
   originRequest:
-    originServerName: <private-origin-fqdn>
+    originServerName: kubernetes-mcp-pilot.internal.cooked.beer
     httpHostHeader: git.cooked.beer
     noTLSVerify: false
 - hostname: git.cooked.beer
