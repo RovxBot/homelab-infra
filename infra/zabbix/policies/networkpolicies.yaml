@@ -1,0 +1,22 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zabbix-postgres-ingress-candidate
+  namespace: zabbix
+spec:
+  podSelector:
+    matchLabels:
+      app: zabbix-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: zabbix-server
+        - podSelector:
+            matchLabels:
+              app: zabbix-frontend
+      ports:
+        - protocol: TCP
+          port: 5432
