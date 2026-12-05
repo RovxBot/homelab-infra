@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudflared-mcp-metrics
+  namespace: cloudflared-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: cloudflared-mcp
+  ports:
+    - name: metrics
+      port: 2000
+      targetPort: metrics
+    - name: dns-metrics
+      port: 9153
+      targetPort: dns-metrics
