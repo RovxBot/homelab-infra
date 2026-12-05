@@ -34,7 +34,7 @@ class CheckSelectionTests(unittest.TestCase):
         self.assertEqual(json.loads(result['script_tests']), [
             'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_koito*.py',
         ])
-        for path in ['apps/home-assistant/deployment.yaml', 'renovate.json', 'docs/report.md']:
+        for path in ['renovate.json', 'docs/report.md']:
             self.assertEqual(detect.classify_changes([path])['unit_tests'], 'false', path)
         for path in ['scripts/example.py', 'scripts/tests/test_example.py']:
             self.assertEqual(json.loads(detect.classify_changes([path])['script_tests']), ['test_*.py'])
@@ -64,7 +64,8 @@ class CheckSelectionTests(unittest.TestCase):
                 checks = detect.classify_changes([path])
                 self.assertEqual(checks['unit_tests'], 'true')
                 patterns = ['test_cloudflared_policy.py']
-                if path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml'):
+                if path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml',
+                            'infra/cloudflared/policies/home-assistant.yaml'):
                     patterns.insert(0, 'test_application_network_policy.py')
                 self.assertEqual(json.loads(checks['script_tests']), patterns)
 
@@ -93,6 +94,22 @@ class CheckSelectionTests(unittest.TestCase):
                 'apps/sabnzbd/service.yaml', 'apps/sonarr/service.yaml',
                 'apps/homepage/config/services.yaml', 'infra/observability/gatus-helmrelease.yaml',
                 'infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertIn('test_application_network_policy.py', json.loads(checks['script_tests']))
+
+    def test_home_automation_policy_inputs_select_application_policy_tests(self):
+        for path in (
+                'clusters/home/apps/home-automation/policies/kustomization.yaml',
+                'clusters/home/apps/home-automation/policies/networkpolicies.yaml',
+                'apps/home-assistant/deployment.yaml',
+                'apps/home-assistant/config/packages/birdnet.yaml',
+                'apps/birdnet-go/config.example.yaml',
+                'apps/birdnet-go/service.yaml',
+                'infra/mosquitto/acl',
+                'infra/mosquitto/mosquitto.conf',
+                'infra/cloudflared/policies/home-assistant.yaml'):
             with self.subTest(path=path):
                 checks = detect.classify_changes([path])
                 self.assertEqual(checks['unit_tests'], 'true')
@@ -431,8 +448,8 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             self.assert_ids(detect.classify_changes(paths, full=True), self.all_ids)
 
     def test_unrelated_paths_do_not_select_script_tests(self):
-        for path in ('docs/koito.md', 'docs/longhorn.md', 'apps/home-assistant/deployment.yaml',
-                     'renovate.json', 'ops/unrelated.py', 'scripts/cilium-primary-health.sh'):
+        for path in ('docs/koito.md', 'docs/longhorn.md', 'renovate.json',
+                     'ops/unrelated.py', 'scripts/cilium-primary-health.sh'):
             with self.subTest(path=path):
                 self.assertEqual(json.loads(detect.classify_changes([path])['script_tests']), [])
 
