@@ -101,7 +101,10 @@ class CombinedGraphTests(unittest.TestCase):
                                 'diagnostics-pilot', 'cilium.io/v2')
         media_root = 'clusters/home/apps/media/policies'
         media_policy = resource('NetworkPolicy', 'jellyfin', 'media', 'networking.k8s.io/v1')
-        rendered = {root: [canary], pilot_root: [pilot, pilot_policy], media_root: [media_policy]}
+        home_root = 'clusters/home/apps/home-automation/policies'
+        home_policy = resource('CiliumNetworkPolicy', 'mosquitto-ingress-candidate', 'mqtt', 'cilium.io/v2')
+        rendered = {root: [canary], pilot_root: [pilot, pilot_policy],
+                    media_root: [media_policy], home_root: [home_policy]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -114,7 +117,9 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [pilot]),
                       owner('other', [pilot_policy]),
                       owner('media-policies', [], path='./' + media_root),
-                      owner('apps-media', [media_policy])):
+                      owner('apps-media', [media_policy]),
+                      owner('home-automation-policies', [], path='./' + home_root),
+                      owner('infrastructure-mosquitto', [home_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 
