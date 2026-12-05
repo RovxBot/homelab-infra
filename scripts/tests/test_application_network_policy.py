@@ -560,3 +560,82 @@ class HomeAutomationNetworkPolicyTests(unittest.TestCase):
         reader = package['birdnet_dashboard']
         self.assertEqual(reader['url'], 'http://birdnet-dashboard.birdnet-go.svc.cluster.local:8090')
         self.assertEqual(reader['token_file'], '/run/birdnet-dashboard/token')
+
+class WotlkNetworkPolicyTests(unittest.TestCase):
+    root = Path('clusters/home/apps/wotlk/policies')
+    label = 'homelab.cooked.beer/wotlk-job'
+
+    def test_job_selectors_match_actual_templates_and_preserve_schedules(self):
+        for filename, value, suspended in (
+                ('db-bootstrap', 'db-bootstrap', True),
+                ('ahbot-cleanup', 'ahbot-cleanup', True),
+                ('realm-upsert', 'realm-upsert', True),
+                ('client-extract', 'client-extract', True),
+                ('client-extract-mmaps', 'client-extract-mmaps', True),
+                ('restart', 'weekly-restart', False)):
+            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
+            spec = job['spec']
+            self.assertIs(spec['suspend'], suspended)
+            pod = spec['jobTemplate']['spec']['template']
+            self.assertEqual(pod['metadata']['labels'][self.label], value)
+            if filename == 'restart':
+                self.assertEqual(pod['spec']['serviceAccountName'], 'wotlk-restart')
+                self.assertEqual(spec['schedule'], '30 23 * * 2')
+                self.assertEqual(spec['timeZone'], 'Australia/Adelaide')
+            else:
+                self.assertIs(pod['spec']['automountServiceAccountToken'], False)
+
+    def test_game_ports_and_soap_remain_separate(self):
+        policies = {d['metadata']['name']: d['spec']
+                    for d in documents(self.root / 'networkpolicies.yaml')}
+        game = [{'ipBlock': {'cidr': '192.168.1.0/24'}},
+                {'ipBlock': {'cidr': '10.77.0.0/24'}},
+                pod_peer({'app': 'wireguard-client'}, 'wireguard'), GATUS]
+        for app, port, host in (
+                ('wotlk-authserver', 3724, '192.168.1.197'),
+                ('wotlk-worldserver', 8085, '192.168.1.47')):
+            deploy, = documents(f'apps/wotlk/{app.removeprefix("wotlk-")}-deployment.yaml')
+            pod = deploy['spec']['template']['spec']
+            self.assertFalse(pod.get('hostNetwork', False))
+            bound = [p for c in pod['containers'] for p in c.get('ports', [])
+                     if 'hostPort' in p]
+            self.assertEqual([(p['containerPort'], p['hostPort'], p['hostIP']) for p in bound],
+                             [(port, port, host)])
+            expected = [tcp_rule('from', port, *game)]
+            if app == 'wotlk-worldserver':
+                expected.append(tcp_rule('from', 7878,
+                                         pod_peer({'app': 'grimguzzler-registration'}), GATUS))
+            self.assertEqual(policies[f'{app}-candidate']['ingress'], expected)
+        soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
+        self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
+        self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
+
+    def test_database_clients_and_restart_api_are_scoped(self):
+        policies = {d['metadata']['name']: d['spec']
+                    for d in documents(self.root / 'networkpolicies.yaml')}
+        db = policies['wotlk-mariadb-candidate']
+        self.assertEqual(db['egress'], [])
+        self.assertEqual(db['ingress'], [tcp_rule('from', 3306,
+            pod_peer({'app': 'wotlk-authserver'}),
+            pod_peer({'app': 'wotlk-worldserver'}),
+            pod_peer({'app': 'grimguzzler-registration'}),
+            {'podSelector': {'matchExpressions': [{
+                'key': self.label, 'operator': 'In',
+                'values': ['db-bootstrap', 'ahbot-cleanup', 'realm-upsert'],
+            }]}}, GATUS)])
+        self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
+                         [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
+        self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
+        self.assertEqual(policies['wotlk-restart-candidate']['egress'],
+                         [dict(DNS, ports=list(reversed(DNS['ports'])))])
+        self.assertEqual(policies['wotlk-restart-apiserver-candidate'], {
+            'endpointSelector': {'matchLabels': {
+                self.label: 'weekly-restart',
+                'io.cilium.k8s.policy.serviceaccount': 'wotlk-restart',
+            }},
+            'egress': [{'toEntities': ['kube-apiserver'],
+                        'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
+        })
+        self.assertEqual(len(policies), 9)
+        cilium, = documents('infra/cilium/helmrelease.yaml')
+        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')

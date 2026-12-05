@@ -15,6 +15,9 @@ spec:
       ttlSecondsAfterFinished: 604800
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            homelab.cooked.beer/wotlk-job: realm-upsert
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never

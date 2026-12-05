@@ -16,6 +16,9 @@ spec:
       ttlSecondsAfterFinished: 604800
       backoffLimit: 0
       template:
+        metadata:
+          labels:
+            homelab.cooked.beer/wotlk-job: client-extract
         spec:
           automountServiceAccountToken: false
           restartPolicy: Never
