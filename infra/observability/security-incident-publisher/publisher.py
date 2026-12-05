@@ -447,7 +447,7 @@ CVE_SOURCES = {
 # and Talos dependencies separate from directly declared container images.
 CVE_DEPENDENCIES = {
     "gitea/Deployment/gitea-mcp": {"mcp": "docker.gitea.com/gitea-mcp-server"},
-    "homepage/Deployment/homepage-assets": {"nginx": "nginxinc/nginx-unprivileged"},
+    "homepage/Deployment/homepage-assets": {"nginx": "ghcr.io/rovxbot/homepage-assets"},
     "homepage/Deployment/homepage": {"homepage": "ghcr.io/gethomepage/homepage"},
     "koito/Deployment/koito": {"koito": "gabehf/koito"},
     "memos/Deployment/memos": {"memos": "neosmemo/memos"},

@@ -1,0 +1,66 @@
+name: Homepage Assets image
+
+on:
+  pull_request:
+    paths:
+      - apps/homepage/assets/**
+      - .github/workflows/homepage-assets-image.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/homepage/assets/**
+      - .github/workflows/homepage-assets-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/rovxbot/homepage-assets
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Build static asset image
+        run: |
+          docker build --pull --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --tag "$IMAGE:$REVISION" apps/homepage/assets
+      - name: Verify the baked JPEG with a read-only root filesystem
+        run: |
+          set -euo pipefail
+          container=$(docker run -d --read-only --tmpfs /tmp:mode=1777 --cap-drop ALL \
+            --security-opt no-new-privileges --publish 127.0.0.1::8080 "$IMAGE:$REVISION")
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          address=$(docker port "$container" 8080/tcp)
+          expected=$(base64 -d apps/homepage/assets/998981.jpg.b64 | sha256sum)
+          curl --fail --silent --show-error --retry 5 --retry-connrefused --max-time 5 \
+            --dump-header headers.txt --output delivered.jpg "http://$address/assets/998981.jpg"
+          grep -Eqi '^content-type: image/jpeg' headers.txt
+          test "${expected%% *}" = "$(sha256sum delivered.jpg | cut -d' ' -f1)"
+          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            "http://$address/")" = 404
+      - name: Publish the tested image
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$REVISION"
+          docker inspect "$IMAGE:$REVISION" --format '{{index .RepoDigests 0}}' > homepage-assets-digest.txt
+          grep -Ex 'ghcr\.io/rovxbot/homepage-assets@sha256:[0-9a-f]{64}' homepage-assets-digest.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          name: homepage-assets-image
+          path: homepage-assets-digest.txt
+          if-no-files-found: error
