@@ -1,0 +1,69 @@
+# Attended proposal for the Talos-managed ConfigMap. Keep outside Flux.
+# The Corefile test rejects changes to the baseline, including Talos upgrades.
+- op: test
+  path: /metadata/name
+  value: coredns
+- op: test
+  path: /metadata/namespace
+  value: kube-system
+- op: test
+  path: /data/Corefile
+  value: |
+    .:53 {
+        errors
+        health {
+            lameduck 5s
+        }
+        ready
+        log . {
+            class error
+        }
+        prometheus :9153
+
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+            pods insecure
+            fallthrough in-addr.arpa ip6.arpa
+            ttl 30
+        }
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }
+- op: replace
+  path: /data/Corefile
+  value: |
+    .:53 {
+        errors
+        health {
+            lameduck 5s
+        }
+        ready
+        log . {
+            class error
+        }
+        prometheus :9153
+
+        rewrite stop name exact kubernetes-mcp-pilot.internal.cooked.beer. kubernetes-mcp-pilot.diagnostics-pilot.svc.cluster.local.
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+            pods insecure
+            fallthrough in-addr.arpa ip6.arpa
+            ttl 30
+        }
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }

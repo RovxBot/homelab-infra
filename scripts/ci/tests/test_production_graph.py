@@ -39,12 +39,67 @@ class CombinedGraphTests(unittest.TestCase):
     def errors(self, entries):
         return graph.validate(wotlk() + entries)[0]
 
+    def test_shared_tunnel_policy_cannot_block_cilium_bootstrap(self):
+        policy = resource('CiliumNetworkPolicy', 'cloudflared-home-assistant',
+                          'cloudflared', 'cilium.io/v2')
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        entries = wotlk()
+        entries[0][1].append(policy)
+        self.assertEqual(graph.validate(entries + [cilium])[0], [
+            'flux-system/infrastructure owns CiliumNetworkPolicy cloudflared-home-assistant'
+            ' before Cilium can install its CRD',
+        ])
+
+        # A separate root still deadlocks if infrastructure waits for it.
+        entries = wotlk() + [cilium, owner('cloudflared-policies', [policy], dependsOn=[
+            {'name': 'infrastructure'}, {'name': 'cilium'},
+        ])]
+        self.assertEqual(graph.validate(entries)[0], [])
+        entries[0][0]['spec']['dependsOn'] = [{'name': 'cloudflared-policies'}]
+        self.assertEqual(graph.validate(entries)[0], [
+            'flux-system/cloudflared-policies owns CiliumNetworkPolicy cloudflared-home-assistant'
+            ' before Cilium can install its CRD',
+        ])
+
+    def test_cilium_policy_owners_wait_for_crd_installation(self):
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        for name, policy, namespace in (
+            ('apps-gitea', 'gitea-nodeport-forwarding', 'gitea'),
+            ('kubernetes-mcp', 'kubernetes-mcp-apiserver', 'diagnostics'),
+        ):
+            with self.subTest(owner=name):
+                docs = [resource('CiliumNetworkPolicy', policy, namespace, 'cilium.io/v2')]
+                self.assertEqual(self.errors([cilium, owner(name, docs, dependsOn=[
+                    {'name': 'infrastructure'},
+                ])]), [
+                    f'flux-system/{name} owns CiliumNetworkPolicy {policy}'
+                    ' without a dependency on flux-system/cilium',
+                ])
+                self.assertEqual(self.errors([cilium, owner(name, docs, dependsOn=[
+                    {'name': 'infrastructure'}, {'name': 'cilium'},
+                ])]), [])
+
+    def test_runner_policy_waits_for_cilium_through_gitea(self):
+        cilium = owner('cilium', [], dependsOn=[{'name': 'infrastructure'}])
+        gitea = owner('apps-gitea', [], dependsOn=[{'name': 'cilium'}])
+        runners = owner('apps-gitea-runners', [resource(
+            'CiliumNetworkPolicy', 'gitea-runner-apiserver', 'gitea-runners', 'cilium.io/v2',
+        )], dependsOn=[{'name': 'apps-gitea'}, {'name': 'kyverno-policies'}])
+        self.assertEqual(self.errors([cilium, gitea, runners]), [])
+        gitea[0]['spec']['dependsOn'] = [{'name': 'infrastructure'}]
+        self.assertEqual(self.errors([cilium, gitea, runners]), [
+            'flux-system/apps-gitea-runners owns CiliumNetworkPolicy gitea-runner-apiserver'
+            ' without a dependency on flux-system/cilium',
+        ])
+
     def test_canary_must_be_rendered_and_excluded_from_production(self):
         root = 'ops/kubelet-serving-trust/canary'
         canary = resource('Job', 'kubelet-resource-canary', 'zabbix', 'batch/v1')
         pilot_root = 'infra/kubernetes-mcp/pilot'
         pilot = resource('Deployment', 'kubernetes-mcp-pilot', 'diagnostics-pilot', 'apps/v1')
-        rendered = {root: [canary], pilot_root: [pilot]}
+        pilot_policy = resource('CiliumNetworkPolicy', 'kubernetes-mcp-pilot-apiserver',
+                                'diagnostics-pilot', 'cilium.io/v2')
+        rendered = {root: [canary], pilot_root: [pilot, pilot_policy]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -54,7 +109,8 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [canary]),
                       owner('other', [{**canary, 'spec': {'suspend': False}}]),
                       owner('pilot', [], path='./' + pilot_root),
-                      owner('other', [pilot])):
+                      owner('other', [pilot]),
+                      owner('other', [pilot_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 

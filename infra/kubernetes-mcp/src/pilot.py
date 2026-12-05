@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -35,6 +36,8 @@ FIXTURE_NAMESPACE = 'mcp-pilot-fixtures'
 PILOT_RESOURCES = {Resource.pods, Resource.deployments, Resource.events}
 PUBLIC_PATHS = {AUTH_METADATA, *(PILOT_PATH + p for p in ('/authorize', '/token', '/consent', '/auth/callback'))}
 PRIVATE_PATHS = {MCP_PATH, RESOURCE_METADATA}
+PRIVATE_PORT = 8443
+OAUTH_PORT = 8444
 
 
 def oauth_error(error):
@@ -152,25 +155,33 @@ class PilotOAuth(RestrictedAzureProvider):
 
 
 class PilotHosts:
-    def __init__(self, app, private_host):
+    def __init__(self, app, private_host, private_port, oauth_port):
         self.app = app
-        self.paths = {PUBLIC_HOST.encode(): PUBLIC_PATHS, private_host.encode(): PRIVATE_PATHS}
+        self.private_port = private_port
+        self.paths = {
+            (private_port, private_host.encode()): PRIVATE_PATHS,
+            (oauth_port, PUBLIC_HOST.encode()): PUBLIC_PATHS,
+        }
 
     async def __call__(self, scope, receive, send):
-        if scope['type'] == 'http' and scope['path'] != '/healthz':
-            hosts = [value.lower().removesuffix(b':443') for key, value in scope['headers'] if key == b'host']
-            # Deny path aliases and ignore forwarded host headers. Ingress has its own path allowlist.
+        if scope['type'] == 'http':
+            # Bind each host and path allowlist to the local TLS port. A caller
+            # on either connector cannot select the other listener via Host.
+            server = scope.get('server')
+            port = server[1] if server else None
             path = scope['path']
-            if (len(hosts) != 1 or path not in self.paths.get(hosts[0], ()) or
-                    scope.get('raw_path', path.encode()) != path.encode()):
-                return await Response(status_code=404)(scope, receive, send)
+            if path != '/healthz' or port != self.private_port:
+                hosts = [value.lower().removesuffix(b':443') for key, value in scope['headers'] if key == b'host']
+                if (len(hosts) != 1 or path not in self.paths.get((port, hosts[0]), ()) or
+                        scope.get('raw_path', path.encode()) != path.encode()):
+                    return await Response(status_code=404)(scope, receive, send)
         return await self.app(scope, receive, send)
 
 
 def make_pilot_app(auth, client=None):
     diagnostics = Diagnostics(allowed_namespaces={FIXTURE_NAMESPACE}, allowed_resources=PILOT_RESOURCES,
                               allow_logs=False, client=client)
-    return PilotHosts(make_app(auth, diagnostics), auth.private_host)
+    return PilotHosts(make_app(auth, diagnostics), auth.private_host, PRIVATE_PORT, OAUTH_PORT)
 
 
 def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
@@ -192,16 +203,21 @@ async def serve_pilot():
     auth = load_pilot_auth()
     tls = PilotTLS(Path('/var/run/pilot-tls'), auth.private_host)
     server = uvicorn.Server(uvicorn.Config(
-        make_pilot_app(auth), host='0.0.0.0', port=8443, access_log=False,
+        make_pilot_app(auth), access_log=False,
         log_level='warning', proxy_headers=False,
         ssl_context_factory=lambda config, default: tls.listener,
     ))
-    async with create_task_group() as tasks:
-        tasks.start_soon(tls.watch)
-        try:
-            await server.serve()
-        finally:
-            tasks.cancel_scope.cancel()
+    # One ASGI server owns both sockets and shares OAuth and MCP state.
+    with (
+        socket.create_server(('0.0.0.0', PRIVATE_PORT)) as private,
+        socket.create_server(('0.0.0.0', OAUTH_PORT)) as oauth,
+    ):
+        async with create_task_group() as tasks:
+            tasks.start_soon(tls.watch)
+            try:
+                await server.serve(sockets=[private, oauth])
+            finally:
+                tasks.cancel_scope.cancel()
 
 
 if __name__ == '__main__':

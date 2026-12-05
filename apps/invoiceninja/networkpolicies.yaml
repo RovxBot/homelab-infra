@@ -1,6 +1,4 @@
-# These policies are deliberately inert while Cilium is configured with
-# policyEnforcementMode: never. They document and validate the narrow ingress
-# contracts needed before any future policy-enforcement rollout.
+# Policy preparation for #2350. Cilium still runs with enforcement set to never.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -12,6 +10,8 @@ spec:
       app: invoiceninja-mysql
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -38,6 +38,8 @@ spec:
       app: invoiceninja-redis
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -53,3 +55,64 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: invoiceninja-app
+spec:
+  podSelector:
+    matchLabels:
+      app: invoiceninja
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        # Service port 80 resolves to Nginx on 8080. PHP-FPM uses loopback.
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: invoiceninja-mysql
+      ports:
+        - {port: 3306, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: invoiceninja-redis
+      ports:
+        - {port: 6379, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The app and its queue/scheduler share a Pod. Version and bank integration
+    # requests use HTTPS. The configured default mailer logs locally.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}

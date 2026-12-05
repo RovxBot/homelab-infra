@@ -41,6 +41,8 @@ spec:
           ports:
             - name: https
               containerPort: 8443
+            - name: oauth-https
+              containerPort: 8444
           startupProbe:
             httpGet:
               path: /healthz
@@ -131,3 +133,17 @@ spec:
     - name: https
       port: 443
       targetPort: https
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubernetes-mcp-pilot-oauth
+  namespace: diagnostics-pilot
+spec:
+  selector:
+    app: kubernetes-mcp-pilot
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 443
+      targetPort: oauth-https

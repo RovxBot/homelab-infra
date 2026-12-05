@@ -30,7 +30,8 @@ import diagnostics
 from diagnostics import LogQuery
 from pilot import (
     AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_ISSUER, PILOT_RESOURCES,
-    PILOT_PATH, PRIVATE_PATHS, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA, SCOPE, PilotOAuth, make_pilot_app,
+    OAUTH_PORT, PILOT_PATH, PRIVATE_PATHS, PRIVATE_PORT, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA,
+    SCOPE, PilotHosts, PilotOAuth, make_pilot_app,
 )
 from pilot_tls import PilotTLS
 from server import CHATGPT_CALLBACK, PUBLIC_BASE, StrictAzureJWTVerifier
@@ -120,7 +121,16 @@ def app(auth, backend):
 
 @pytest.fixture
 def browser(app):
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=PILOT_ISSUER)
+    return httpx.AsyncClient(transport=pilot_transport(app), base_url=PILOT_ISSUER)
+
+
+def pilot_transport(app):
+    async def connect(scope, receive, send):
+        host, _ = scope['server']
+        port = PRIVATE_PORT if host == PRIVATE_HOST else OAUTH_PORT
+        await app({**scope, 'server': (host, port)}, receive, send)
+
+    return httpx.ASGITransport(connect)
 
 
 def authorize_params(auth):
@@ -177,7 +187,7 @@ async def get_grant(browser, auth, fetch_token, app):
     upstream = await begin_login(browser, auth)
     callback = PILOT_ISSUER + '/auth/callback'
     params = {'code': 'fixture-entra-code', 'state': upstream['state'][0]}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app)) as unrelated_browser:
+    async with httpx.AsyncClient(transport=pilot_transport(app)) as unrelated_browser:
         assert (await unrelated_browser.get(callback, params=params)).status_code == 403
     fetch_token.assert_not_awaited()
     response = await browser.get(callback, params=params)
@@ -405,8 +415,14 @@ async def test_pilot_refresh_rotates_grants_and_retains_valid_access(app, auth, 
         assert auth.jwt_issuer.verify_token(refreshed.json()['access_token'])['aud'] == auth.resource
 
 
+@pytest.fixture
+def pilot_sockets():
+    with socket.create_server(('127.0.0.1', 0)) as private, socket.create_server(('127.0.0.1', 0)) as oauth:
+        yield private, oauth
+
+
 @pytest.mark.asyncio
-async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra, tmp_path, caplog):
+async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra, tmp_path, caplog, pilot_sockets):
     key_a = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     key_b = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
@@ -435,11 +451,13 @@ async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra
 
     project('..first', first, key_a)
     tls = PilotTLS(tmp_path, PRIVATE_HOST)
+    port, oauth_port = (listener.getsockname()[1] for listener in pilot_sockets)
+    network_app = PilotHosts(app.app, PRIVATE_HOST, port, oauth_port)
     server = uvicorn.Server(uvicorn.Config(
-        app, host='127.0.0.1', port=0, log_level='warning', proxy_headers=False,
+        network_app, log_level='warning', proxy_headers=False,
         ssl_context_factory=lambda config, default: tls.listener,
     ))
-    serving = asyncio.create_task(server.serve())
+    serving = asyncio.create_task(server.serve(sockets=list(pilot_sockets)))
     watching = asyncio.create_task(tls.watch(interval=0.02))
 
     async def wait_for(condition):
@@ -449,7 +467,6 @@ async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra
 
     try:
         await wait_for(lambda: server.started)
-        port = server.servers[0].sockets[0].getsockname()[1]
         trust = ssl.create_default_context(cadata=(first + second).decode())
 
         async def connection(hostname):
@@ -515,11 +532,13 @@ async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra
                                          json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
             assert response.status_code == 200
             assert 'tools' in response.json()['result']
-            response = await client.post(PILOT_PATH + '/token', headers={'Host': PUBLIC_HOST},
+            assert (await client.get(AUTH_METADATA, headers={'Host': PUBLIC_HOST}, **request)).status_code == 404
+            oauth_url = f'https://127.0.0.1:{oauth_port}'
+            response = await client.post(oauth_url + PILOT_PATH + '/token', headers={'Host': PUBLIC_HOST},
                                          data=refresh_grant(auth, original), **request)
             assert response.status_code == 200
             assert response.json()['refresh_token'] != original['refresh_token']
-            assert (await client.post(MCP_PATH, headers={**authorization, 'Host': PUBLIC_HOST},
+            assert (await client.post(oauth_url + MCP_PATH, headers=authorization,
                                       json={}, **request)).status_code == 404
     finally:
         watching.cancel()
@@ -634,7 +653,7 @@ async def test_pilot_replacement_loses_ephemeral_grants(app, auth, browser, entr
         tokens = await issue_tokens(browser, auth, entra, app)
     replacement = new_pilot_auth()  # Same configuration and signing key, empty state.
     app = make_pilot_app(replacement, backend[0])
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app)) as new_browser:
+    async with httpx.AsyncClient(transport=pilot_transport(app)) as new_browser:
         assert (await mcp_call(new_browser, replacement, tokens['access_token'], 'tools/list')).status_code == 401
         response = await new_browser.post(TOKEN_ENDPOINT, data=refresh_grant(replacement, tokens))
         assert (response.status_code, response.json()['error']) == (400, 'invalid_grant')
@@ -689,7 +708,7 @@ async def test_pilot_reads_synthetic_pods_deployments_and_events(app, auth, brow
 def test_pilot_manifests_match_backend_scope_and_start_scaled_to_zero():
     root = Path(__file__).resolve().parents[1] / 'pilot'
     account, role, binding = yaml.safe_load_all((root / 'rbac.yaml').read_text())
-    deployment, service = yaml.safe_load_all((root / 'deployment.yaml').read_text())
+    deployment, private_service, oauth_service = yaml.safe_load_all((root / 'deployment.yaml').read_text())
     assert (account['kind'], role['kind'], binding['kind']) == ('ServiceAccount', 'Role', 'RoleBinding')
     assert role['metadata']['namespace'] == binding['metadata']['namespace'] == FIXTURE_NAMESPACE
     assert binding['roleRef']['kind'] == 'Role'
@@ -702,16 +721,28 @@ def test_pilot_manifests_match_backend_scope_and_start_scaled_to_zero():
     assert {name for rule in role['rules'] for name in rule['resources']} == set(PILOT_RESOURCES)
     assert deployment['spec']['replicas'] == 0
     assert deployment['spec']['template']['spec']['serviceAccountName'] == account['metadata']['name']
-    assert service['spec']['type'] == 'ClusterIP'
-    assert service['spec']['ports'] == [{'name': 'https', 'port': 443, 'targetPort': 'https'}]
+    template = deployment['spec']['template']
+    container_ports = {item['name']: item['containerPort'] for item in template['spec']['containers'][0]['ports']}
+    for service, name, target, port in [
+        (private_service, 'kubernetes-mcp-pilot', 'https', PRIVATE_PORT),
+        (oauth_service, 'kubernetes-mcp-pilot-oauth', 'oauth-https', OAUTH_PORT),
+    ]:
+        assert service['metadata']['name'] == name
+        assert service['spec']['type'] == 'ClusterIP'
+        assert service['spec']['selector'] == template['metadata']['labels']
+        assert service['spec']['ports'] == [{'name': 'https', 'port': 443, 'targetPort': target}]
+        assert container_ports[target] == port
 
 
 def test_proposed_public_ingress_exposes_only_oauth():
-    path = Path(__file__).resolve().parents[1] / 'pilot' / 'cloudflared-ingress.example.yaml'
-    oauth, deny = yaml.safe_load(path.read_text())
+    root = Path(__file__).resolve().parents[1] / 'pilot'
+    certificate = yaml.safe_load((root / 'certificates/production/certificate/certificate.yaml').read_text())
+    private_host, = certificate['spec']['dnsNames']
+    oauth, deny = yaml.safe_load((root / 'cloudflared-ingress.example.yaml').read_text())
     assert oauth['hostname'] == deny['hostname'] == PUBLIC_HOST
+    assert oauth['service'] == 'https://kubernetes-mcp-pilot-oauth.diagnostics-pilot.svc.cluster.local:443'
     assert oauth['originRequest'] == {
-        'originServerName': '<private-origin-fqdn>', 'httpHostHeader': PUBLIC_HOST, 'noTLSVerify': False,
+        'originServerName': private_host, 'httpHostHeader': PUBLIC_HOST, 'noTLSVerify': False,
     }
     assert deny['service'] == 'http_status:404'
     assert all(re.fullmatch(oauth['path'], path) for path in PUBLIC_PATHS)
@@ -719,3 +750,50 @@ def test_proposed_public_ingress_exposes_only_oauth():
     for path in ('/mcp', '/kubernetes/mcp', '/kubernetes/authorize', '/.well-known/oauth-authorization-server/kubernetes'):
         assert not re.fullmatch(oauth['path'], path)
         assert not re.fullmatch(deny['path'], path)
+
+
+def test_pilot_policy_grants_each_connector_only_its_listener():
+    root = Path(__file__).resolve().parents[1] / 'pilot'
+    policy, api_policy = yaml.safe_load_all((root / 'networkpolicies.yaml').read_text())
+    deployment, *_ = yaml.safe_load_all((root / 'deployment.yaml').read_text())
+    labels = deployment['spec']['selector']['matchLabels']
+    assert policy['spec']['podSelector']['matchLabels'] == labels
+    assert api_policy['spec']['endpointSelector']['matchLabels'] == labels
+    assert set(policy['spec']['policyTypes']) == {'Ingress', 'Egress'}
+    assert policy['spec']['ingress'] == [
+        {
+            'from': [{
+                'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': connector}},
+                'podSelector': {'matchLabels': {'app': connector}},
+            }],
+            'ports': [{'port': port, 'protocol': 'TCP'}],
+        }
+        for connector, port in [('cloudflared-mcp', PRIVATE_PORT), ('cloudflared', OAUTH_PORT)]
+    ]
+
+
+def test_dormant_networking_candidates_match_certificate_service_and_private_paths():
+    root = Path(__file__).resolve().parents[1] / 'pilot'
+    certificate = yaml.safe_load((root / 'certificates/production/certificate/certificate.yaml').read_text())
+    private_host, = certificate['spec']['dnsNames']
+    _, service, _ = yaml.safe_load_all((root / 'deployment.yaml').read_text())
+    service_host = f"{service['metadata']['name']}.{service['metadata']['namespace']}.svc.cluster.local"
+    name, namespace, baseline, candidate = yaml.safe_load((root / 'coredns.patch.example.yaml').read_text())
+    assert name == {'op': 'test', 'path': '/metadata/name', 'value': 'coredns'}
+    assert namespace == {'op': 'test', 'path': '/metadata/namespace', 'value': 'kube-system'}
+    assert baseline['op'] == 'test' and candidate['op'] == 'replace'
+    assert baseline['path'] == candidate['path'] == '/data/Corefile'
+    rewrite = f'    rewrite stop name exact {private_host}. {service_host}.\n'
+    assert candidate['value'].count(rewrite) == 1
+    assert candidate['value'].replace(rewrite, '') == baseline['value']
+
+    allow, block = yaml.safe_load((root / 'gateway-http-policies.example.yaml').read_text())
+    assert all(rule['enabled'] is False and rule['filters'] == ['http'] for rule in (allow, block))
+    assert [allow['action'], block['action']] == ['allow', 'block']
+    host_match = f'http.request.host == "{private_host}"'
+    paths = ' '.join(f'"{path}"' for path in sorted(PRIVATE_PATHS))
+    assert allow['traffic'] == (
+        f'{host_match} and net.onramp.type == "mcp_portal" and http.request.uri.path in {{{paths}}}'
+    )
+    assert allow['rule_settings']['untrusted_cert']['action'] == 'block'
+    assert block['traffic'] == host_match

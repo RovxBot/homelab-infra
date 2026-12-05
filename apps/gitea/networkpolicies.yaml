@@ -1,4 +1,4 @@
-# Documentary while Cilium policyEnforcementMode is never. See https://github.com/RovxBot/homelab-infra/wiki/Gitea.
+# https://github.com/RovxBot/homelab-infra/wiki/Gitea
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -7,24 +7,54 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: gitea
+      app.kubernetes.io/instance: gitea
   policyTypes: [Ingress]
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
-        - namespaceSelector:
+          podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gitea
+              app.kubernetes.io/name: gatus
+        - podSelector:
+            matchLabels:
+              app: gitea-protection
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: gitea-jobs
+          podSelector:
+            matchLabels:
+              homelab.cooked.beer/runner-pool: core-linux
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wowdecomp-ci-jobs
+          podSelector:
+            matchLabels:
+              homelab.cooked.beer/runner-pool: wowdecomp-linux
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: gitea-runners
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [gitea-runner, wowdecomp-linux-runner]
+      ports:
+        - protocol: TCP
+          port: 3000
+    # Recovery HTTP and Git SSH when the LAN/WireGuard source is preserved.
+    - from:
         - ipBlock:
             cidr: 192.168.1.0/24
         - ipBlock:
@@ -46,7 +76,32 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector: {}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
+        - podSelector:
+            matchLabels:
+              app: gitea-backup
       ports:
         - protocol: TCP
           port: 5432
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gitea-nodeport-forwarding
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: gitea
+      app.kubernetes.io/instance: gitea
+  ingress:
+    # With externalTrafficPolicy: Cluster, kube-proxy can translate cross-node
+    # NodePort traffic to the remote entry node's Cilium address. This also
+    # matches other remote-node traffic, including remote hostNetwork callers.
+    - fromEntities: [remote-node]
+      toPorts:
+        - ports:
+            - {port: "3000", protocol: TCP}
+            - {port: "2222", protocol: TCP}

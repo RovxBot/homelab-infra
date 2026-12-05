@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build native Zabbix templates for cert-manager and the staging Certificate."""
+"""Build native Zabbix templates for cert-manager and the MCP Certificates."""
 import argparse
 from pathlib import Path
 
@@ -8,9 +8,9 @@ from build_kubernetes_profile import serialize
 
 CONTROLLER = 'Homelab cert-manager controller by HTTP'
 STAGING = 'Homelab cert-manager staging certificate by HTTP'
+PRODUCTION = 'Homelab cert-manager production certificate by HTTP'
 GROUP = 'Templates/Homelab'
 WORKLOAD = 'certmanager.workload.metrics'
-CERTIFICATE = 'certmanager.staging.metrics'
 DEPLOYMENTS = ('cert-manager', 'cert-manager-cainjector', 'cert-manager-webhook')
 KSM_URL = 'https://zabbix-kube-state-metrics.zabbix.svc:8080/metrics'
 CERT_MANAGER_URL = 'http://cert-manager-metrics.cert-manager.svc.cluster.local:9402/metrics'
@@ -90,41 +90,50 @@ def controller_profile():
     return items, triggers
 
 
-def staging_profile():
-    items = [master(CERTIFICATE, CERT_MANAGER_URL)]
-    labels = ('namespace="diagnostics-pilot", name="kubernetes-mcp-pilot-tls-staging", '
-              'issuer_name="letsencrypt-staging", issuer_kind="Issuer", issuer_group="cert-manager.io"')
-    ready, expiry, renewal = (f'/{STAGING}/certmanager.staging.{field}'
+def certificate_profile(template, environment, certificate):
+    prefix = f'certmanager.{environment}'
+    master_key = f'{prefix}.metrics'
+    title = f'{environment.capitalize()} certificate'
+    items = [master(master_key, CERT_MANAGER_URL)]
+    labels = (f'namespace="diagnostics-pilot", name="{certificate}", '
+              f'issuer_name="letsencrypt-{environment}", issuer_kind="Issuer", issuer_group="cert-manager.io"')
+    ready, expiry, renewal = (f'/{template}/{prefix}.{field}'
                               for field in ('ready', 'expiry', 'renewal'))
     fields = {
         'ready': ('ready_status', labels + ', condition="True"', 0, None),
         'expiry': ('expiration_timestamp_seconds', labels, 1, 'unixtime'),
         'renewal': ('renewal_timestamp_seconds', labels, 1, 'unixtime'),
     }
-    items.extend(gauge(f'certmanager.staging.{field}', CERTIFICATE,
+    items.extend(gauge(f'{prefix}.{field}', master_key,
                        f'certmanager_certificate_{metric}{{{selectors}}}', minimum, units)
                  for field, (metric, selectors, minimum, units) in fields.items())
     triggers = [
-        trigger('Staging certificate: telemetry missing', absent((ready, expiry, renewal)), 'WARNING'),
-        trigger('Staging certificate: not Ready',
+        trigger(f'{title}: telemetry missing', absent((ready, expiry, renewal)), 'WARNING'),
+        trigger(f'{title}: not Ready',
                 f'{fresh((ready,))} and count({ready},3m)>=3 and max({ready},3m)=0', 'AVERAGE',
                 f'{fresh((ready,))} and last({ready})=1'),
-        trigger('Staging certificate: renewal overdue',
+        trigger(f'{title}: renewal overdue',
                 f'{fresh((renewal,))} and now()-last({renewal})>3600', 'WARNING', fresh((renewal,))),
-        trigger('Staging certificate: expires within 30 days',
+        trigger(f'{title}: expires within 30 days',
                 f'{fresh((expiry,))} and last({expiry})-now()<2592000 and last({expiry})-now()>=604800',
                 'WARNING', fresh((expiry,))),
-        trigger('Staging certificate: expires within 7 days',
+        trigger(f'{title}: expires within 7 days',
                 f'{fresh((expiry,))} and last({expiry})-now()<604800', 'HIGH', fresh((expiry,))),
     ]
     return items, triggers
 
 
-def build():
+def build(production_only=False):
+    profiles = []
+    if not production_only:
+        profiles.extend([
+            (CONTROLLER, controller_profile()),
+            (STAGING, certificate_profile(STAGING, 'staging', 'kubernetes-mcp-pilot-tls-staging')),
+        ])
+    profiles.append((PRODUCTION, certificate_profile(PRODUCTION, 'production', 'kubernetes-mcp-pilot-tls')))
     templates = []
     triggers = []
-    for name, profile in ((CONTROLLER, controller_profile), (STAGING, staging_profile)):
-        items, profile_triggers = profile()
+    for name, (items, profile_triggers) in profiles:
         templates.append({'uuid': uid(name), 'template': name, 'name': name,
                           'groups': [{'name': GROUP}], 'items': items})
         triggers.extend(profile_triggers)
@@ -135,8 +144,9 @@ def build():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--production-only', action='store_true', help='Export only the additive production template')
     args = parser.parse_args()
-    args.output.write_text(serialize(build()))
+    args.output.write_text(serialize(build(production_only=args.production_only)))
 
 
 if __name__ == '__main__':

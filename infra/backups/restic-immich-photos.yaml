@@ -13,6 +13,9 @@ spec:
       ttlSecondsAfterFinished: 86400
       backoffLimit: 1
       template:
+        metadata:
+          labels:
+            app: restic-immich-photos
         spec:
           automountServiceAccountToken: false
           securityContext:
@@ -89,3 +92,37 @@ spec:
                 claimName: nfs-immich-uploads
             - name: cache
               emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restic-immich-photos
+  namespace: immich
+spec:
+  podSelector:
+    matchLabels:
+      app: restic-immich-photos
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Kubelet mounts the read-only NFS volume. The job sends data to B2 over TLS.
+    # https://www.backblaze.com/computer-backup/docs/backblaze-ip-addresses
+    - to:
+        - ipBlock: {cidr: 45.11.36.0/22}
+        - ipBlock: {cidr: 104.153.232.0/21}
+        - ipBlock: {cidr: 149.137.128.0/20}
+        - ipBlock: {cidr: 153.76.128.0/20}
+        - ipBlock: {cidr: 206.190.208.0/21}
+        - ipBlock: {cidr: 207.166.148.0/22}
+      ports:
+        - {port: 443, protocol: TCP}

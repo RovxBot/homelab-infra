@@ -1,0 +1,203 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gitea-runner-egress
+  namespace: gitea-runners
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [gitea-runner, wowdecomp-linux-runner]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
+      ports:
+        - {port: 3000, protocol: TCP}
+    # Runner 5.4.1 fetches remote actions in the controller, then transfers them
+    # via the API. Public HTTPS covers action origins and archive redirects.
+    # RFC 1918 exclusions cover the LAN, WireGuard and Pod/Service address pools.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gitea-runner-apiserver
+  namespace: gitea-runners
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [gitea-runner, wowdecomp-linux-runner]
+  egress:
+    # Existing RBAC grants the shared controller ServiceAccount access to the
+    # two job namespaces. Job Pods have no Kubernetes API allowance.
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: "6443", protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-jobs-default-deny
+  namespace: gitea-jobs
+spec:
+  # Isolate every job Pod. Only the matching pool policy adds allowances.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: core-linux-jobs
+  namespace: gitea-jobs
+spec:
+  podSelector:
+    matchLabels:
+      homelab.cooked.beer/runner-pool: core-linux
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
+      ports:
+        - {port: 3000, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea-runners
+          podSelector:
+            matchLabels:
+              app: gitea-runner
+      ports:
+        - {port: 8088, protocol: TCP}
+    # Workflow steps use public HTTPS for Gitea and external packages,
+    # registries and build inputs whose mirrors and CDN addresses can change.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runner-jobs-default-deny
+  namespace: wowdecomp-ci-jobs
+spec:
+  # Isolate every job Pod. Only the matching pool policy adds allowances.
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wowdecomp-linux-jobs
+  namespace: wowdecomp-ci-jobs
+spec:
+  podSelector:
+    matchLabels:
+      homelab.cooked.beer/runner-pool: wowdecomp-linux
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
+      ports:
+        - {port: 3000, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea-runners
+          podSelector:
+            matchLabels:
+              app: wowdecomp-linux-runner
+      ports:
+        - {port: 8088, protocol: TCP}
+    # The current jobs access public Gitea for artifacts. The pinned toolchain
+    # already contains the packages; kubelet pulls its image on the node.
+    # Match the published Cloudflare IPv4 proxy ranges used by Gitea MCP.
+    # https://www.cloudflare.com/ips-v4
+    - to:
+        - ipBlock: {cidr: 173.245.48.0/20}
+        - ipBlock: {cidr: 103.21.244.0/22}
+        - ipBlock: {cidr: 103.22.200.0/22}
+        - ipBlock: {cidr: 103.31.4.0/22}
+        - ipBlock: {cidr: 141.101.64.0/18}
+        - ipBlock: {cidr: 108.162.192.0/18}
+        - ipBlock: {cidr: 190.93.240.0/20}
+        - ipBlock: {cidr: 188.114.96.0/20}
+        - ipBlock: {cidr: 197.234.240.0/22}
+        - ipBlock: {cidr: 198.41.128.0/17}
+        - ipBlock: {cidr: 162.158.0.0/15}
+        - ipBlock: {cidr: 104.16.0.0/13}
+        - ipBlock: {cidr: 104.24.0.0/14}
+        - ipBlock: {cidr: 172.64.0.0/13}
+        - ipBlock: {cidr: 131.0.72.0/22}
+      ports:
+        - {port: 443, protocol: TCP}

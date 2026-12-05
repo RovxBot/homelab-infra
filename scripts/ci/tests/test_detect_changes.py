@@ -32,7 +32,7 @@ class CheckSelectionTests(unittest.TestCase):
         self.assertEqual(result['ci_tests'], 'false')
         self.assertEqual(result['gitea_tests'], 'false')
         self.assertEqual(json.loads(result['script_tests']), ['test_gatus_alert_config.py', 'test_koito*.py'])
-        for path in ['apps/immich/server.yaml', 'apps/home-assistant/deployment.yaml', 'renovate.json', 'docs/report.md']:
+        for path in ['apps/home-assistant/deployment.yaml', 'renovate.json', 'docs/report.md']:
             self.assertEqual(detect.classify_changes([path])['unit_tests'], 'false', path)
         for path in ['scripts/example.py', 'scripts/tests/test_example.py']:
             self.assertEqual(json.loads(detect.classify_changes([path])['script_tests']), ['test_*.py'])
@@ -52,6 +52,27 @@ class CheckSelectionTests(unittest.TestCase):
                       ('infra/kyverno/x',), ('infra/longhorn/x',), ('clusters/home/x',)]:
             for pattern in detect.script_test_patterns(list(paths), full=False):
                 self.assertTrue(list(tests.glob(pattern)), pattern)
+
+    def test_cloudflared_policy_contract_sources_select_its_test(self):
+        for path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml',
+                     'infra/cloudflared/policies/home-assistant.yaml', 'infra/cloudflared/policies/kustomization.yaml',
+                     'infra/cloudflared-mcp/networkpolicy.yaml',
+                     'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertEqual(json.loads(checks['script_tests']), ['test_cloudflared_policy.py'])
+
+    def test_application_policy_contract_sources_select_its_test(self):
+        for path in ('apps/immich/server.yaml', 'apps/invoiceninja/networkpolicies.yaml',
+                     'infra/backups/restic-immich-photos.yaml',
+                     'infra/observability/gatus-helmrelease.yaml', 'infra/cilium/helmrelease.yaml',
+                     'clusters/home/apps/immich-policies-kustomization.yaml',
+                     'clusters/home/apps/media/kustomization.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertIn('test_application_network_policy.py', json.loads(checks['script_tests']))
 
     def test_zabbix_manifests_and_fixture_select_native_contracts(self):
         for path in ('infra/zabbix/kubernetes/collectors.yaml', 'infra/zabbix/server.yaml',
@@ -387,7 +408,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             self.assert_ids(detect.classify_changes(paths, full=True), self.all_ids)
 
     def test_unrelated_paths_do_not_select_script_tests(self):
-        for path in ('docs/koito.md', 'docs/longhorn.md', 'apps/immich/server.yaml',
+        for path in ('docs/koito.md', 'docs/longhorn.md', 'apps/home-assistant/deployment.yaml',
                      'renovate.json', 'ops/unrelated.py', 'scripts/cilium-primary-health.sh'):
             with self.subTest(path=path):
                 self.assertEqual(json.loads(detect.classify_changes([path])['script_tests']), [])

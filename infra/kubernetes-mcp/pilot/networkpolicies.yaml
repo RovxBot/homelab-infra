@@ -1,0 +1,76 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubernetes-mcp-pilot
+  namespace: diagnostics-pilot
+spec:
+  podSelector:
+    matchLabels:
+      app: kubernetes-mcp-pilot
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared-mcp
+          podSelector:
+            matchLabels:
+              app: cloudflared-mcp
+      ports:
+        - port: 8443
+          protocol: TCP
+    # The existing public tunnel serves only the separately reviewed issuer route.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - port: 8444
+          protocol: TCP
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # Microsoft 365 Worldwide endpoint set 56 IPv4 permits HTTPS to Entra for
+    # token exchange, refresh and JWKS. TLS and issuer checks enforce the
+    # application hostname within Microsoft's shared IP ranges.
+    # https://learn.microsoft.com/microsoft-365/enterprise/urls-and-ip-address-ranges
+    - to:
+        - ipBlock: {cidr: 20.20.32.0/19}
+        - ipBlock: {cidr: 20.190.128.0/18}
+        - ipBlock: {cidr: 20.231.128.0/19}
+        - ipBlock: {cidr: 40.126.0.0/18}
+      ports:
+        - port: 443
+          protocol: TCP
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kubernetes-mcp-pilot-apiserver
+  namespace: diagnostics-pilot
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kubernetes-mcp-pilot
+  egress:
+    # kube-proxy sends kubernetes.default.svc:443 to the API backend on 6443.
+    # The pilot's existing Role limits reads to the fixture namespace.
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP

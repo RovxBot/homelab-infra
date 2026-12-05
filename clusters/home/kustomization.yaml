@@ -10,7 +10,9 @@ resources:
   - infrastructure/kubescape-runtime-bindings-kustomization.yaml
   - infrastructure/gpu-operator-kustomization.yaml
   - infrastructure/cilium-kustomization.yaml
+  - infrastructure/cloudflared-policies-kustomization.yaml
   - apps/apps-kustomization.yaml
+  - apps/immich-policies-kustomization.yaml
   - apps/arr-kustomization.yaml
   - apps/homepage-kustomization.yaml
   - apps/grimguzzler-registration-kustomization.yaml
@@ -25,7 +27,9 @@ resources:
   - infrastructure/mosquitto-kustomization.yaml
   - infrastructure/kubernetes-mcp-kustomization.yaml
   - infrastructure/kubernetes-mcp-staging-kustomizations.yaml
+  - infrastructure/kubernetes-mcp-production-kustomizations.yaml
   - infrastructure/zabbix-kustomization.yaml
   - apps/birdnet-go-kustomization.yaml
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml
+  - infrastructure/cloudflared-mcp-kustomization.yaml

@@ -1,6 +1,4 @@
-# These policies are deliberately inert while Cilium is configured with
-# policyEnforcementMode: never. They document and validate the narrow ingress
-# contracts needed before any future policy-enforcement rollout.
+# Policy preparation for #2350. Cilium still runs with enforcement set to never.
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -12,6 +10,8 @@ spec:
       app: immich-postgres
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -38,6 +38,8 @@ spec:
       app: immich-redis
   policyTypes:
     - Ingress
+    - Egress
+  egress: []
   ingress:
     - from:
         - podSelector:
@@ -79,3 +81,85 @@ spec:
       ports:
         - protocol: TCP
           port: 3003
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: immich-server
+spec:
+  podSelector:
+    matchLabels:
+      app: immich-server
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wireguard
+          podSelector:
+            matchLabels:
+              app: wireguard-client
+        # ADR 0001 preserves trusted LAN access on NodePort 30283.
+        - ipBlock:
+            cidr: 192.168.1.0/24
+      ports:
+        - {port: 2283, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: immich-postgres
+      ports:
+        - {port: 5432, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: immich-redis
+      ports:
+        - {port: 6379, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: immich-machine-learning
+      ports:
+        - {port: 3003, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: immich-external-egress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [immich-server, immich-machine-learning]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Server and background jobs use Entra OIDC, version checks and map
+    # services. ML fetches models from Hugging Face and its download CDNs.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}

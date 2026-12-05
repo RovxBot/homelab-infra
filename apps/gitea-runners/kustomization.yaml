@@ -9,6 +9,8 @@ resources:
 - namespaces.yaml
 - rbac.yaml
 - runner.yaml
+- networkpolicies.yaml
+- egress.yaml
 - wowdecomp
 - ../../secrets/gitea-runner.enc.yaml
 configMapGenerator:

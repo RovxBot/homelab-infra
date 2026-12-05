@@ -1,0 +1,15 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-nodeport-forwarding
+spec:
+  endpointSelector:
+    matchLabels:
+      app: immich-server
+  ingress:
+    # Cross-node LAN NodePort requests can arrive with the entry node's
+    # remote-node identity. Remote hosts using that identity can also match.
+    - fromEntities: [remote-node]
+      toPorts:
+        - ports:
+            - {port: "2283", protocol: TCP}

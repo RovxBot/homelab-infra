@@ -1,0 +1,18 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: immich-policies
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./apps/immich/policies
+  prune: true
+  # apps-media creates the namespace needed by the Restic resources in
+  # infrastructure. Wait for the Cilium CRD here to avoid blocking bootstrap.
+  dependsOn:
+    - name: apps-media
+    - name: cilium
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system

@@ -1,0 +1,16 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-home-assistant
+  namespace: cloudflared
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared
+  egress:
+    # Home Assistant uses hostNetwork. This matches any TCP 8123 listener
+    # with a local or remote node identity, regardless of pod or Service.
+    - toEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "8123", protocol: TCP}
