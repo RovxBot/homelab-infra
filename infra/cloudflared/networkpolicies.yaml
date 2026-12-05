@@ -1,0 +1,221 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cloudflared
+  namespace: cloudflared
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudflared
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gatus
+      ports:
+        - {port: 2000, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # The same global IPv4 tunnel peers as the dedicated MCP connector.
+    # https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+    - to:
+        - ipBlock: {cidr: 198.41.192.7/32}
+        - ipBlock: {cidr: 198.41.192.27/32}
+        - ipBlock: {cidr: 198.41.192.37/32}
+        - ipBlock: {cidr: 198.41.192.47/32}
+        - ipBlock: {cidr: 198.41.192.57/32}
+        - ipBlock: {cidr: 198.41.192.67/32}
+        - ipBlock: {cidr: 198.41.192.77/32}
+        - ipBlock: {cidr: 198.41.192.107/32}
+        - ipBlock: {cidr: 198.41.192.167/32}
+        - ipBlock: {cidr: 198.41.192.227/32}
+        - ipBlock: {cidr: 198.41.200.13/32}
+        - ipBlock: {cidr: 198.41.200.23/32}
+        - ipBlock: {cidr: 198.41.200.33/32}
+        - ipBlock: {cidr: 198.41.200.43/32}
+        - ipBlock: {cidr: 198.41.200.53/32}
+        - ipBlock: {cidr: 198.41.200.63/32}
+        - ipBlock: {cidr: 198.41.200.73/32}
+        - ipBlock: {cidr: 198.41.200.113/32}
+        - ipBlock: {cidr: 198.41.200.193/32}
+        - ipBlock: {cidr: 198.41.200.233/32}
+      ports:
+        - {port: 7844, protocol: UDP}
+        - {port: 7844, protocol: TCP}
+    # Origins from config.yaml use the destination Pod port after Service DNAT.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: security
+          podSelector:
+            matchLabels:
+              app: vaultwarden
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wotlk
+          podSelector:
+            matchLabels:
+              app: grimguzzler-registration
+      ports:
+        - {port: 80, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gitea
+              app.kubernetes.io/instance: gitea
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homepage
+          podSelector:
+            matchLabels:
+              app: homepage
+      ports:
+        - {port: 3000, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: koito
+          podSelector:
+            matchLabels:
+              app: koito
+      ports:
+        - {port: 4110, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: jellyseerr
+      ports:
+        - {port: 5055, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: memos
+          podSelector:
+            matchLabels:
+              app: memos
+      ports:
+        - {port: 5230, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: radarr
+      ports:
+        - {port: 7878, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: birdnet-go
+          podSelector:
+            matchLabels:
+              app: birdnet-go
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: diagnostics
+          podSelector:
+            matchLabels:
+              app: kubernetes-mcp
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea
+          podSelector:
+            matchLabels:
+              app: gitea-mcp
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: homepage
+          podSelector:
+            matchLabels:
+              app: homepage-assets
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: invoiceninja
+          podSelector:
+            matchLabels:
+              app: invoiceninja
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: sabnzbd
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: stirling-pdf
+          podSelector:
+            matchLabels:
+              app: stirling-pdf
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wger
+          podSelector:
+            matchLabels:
+              app: wger
+      ports:
+        - {port: 8080, protocol: TCP}
+    # Candidate public OAuth listener from #2407, for its separately reviewed route.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: diagnostics-pilot
+          podSelector:
+            matchLabels:
+              app: kubernetes-mcp-pilot
+      ports:
+        - {port: 8444, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: sonarr
+      ports:
+        - {port: 8989, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: media
+          podSelector:
+            matchLabels:
+              app: prowlarr
+      ports:
+        - {port: 9696, protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-home-assistant
+  namespace: cloudflared
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared
+  egress:
+    # Home Assistant uses hostNetwork and can move nodes. Its Service backend
+    # carries a node identity, and this exception permits only TCP 8123 on it.
+    - toEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "8123", protocol: TCP}

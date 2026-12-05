@@ -1,0 +1,61 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubernetes-mcp
+  namespace: diagnostics
+spec:
+  podSelector:
+    matchLabels:
+      app: kubernetes-mcp
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gatus
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    # Microsoft 365 Worldwide endpoint set 56 IPv4, as used by the pilot.
+    # https://learn.microsoft.com/microsoft-365/enterprise/urls-and-ip-address-ranges
+    - to:
+        - ipBlock: {cidr: 20.20.32.0/19}
+        - ipBlock: {cidr: 20.190.128.0/18}
+        - ipBlock: {cidr: 20.231.128.0/19}
+        - ipBlock: {cidr: 40.126.0.0/18}
+      ports:
+        - {port: 443, protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kubernetes-mcp-apiserver
+  namespace: diagnostics
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kubernetes-mcp
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: "6443", protocol: TCP}

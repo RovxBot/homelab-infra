@@ -11,6 +11,7 @@ resources:
   - pdb.yaml
   # Keep the tunnel's health endpoint with the workload it exposes.
   - cloudflared-metrics-service.yaml
+  - networkpolicies.yaml
   - ../../secrets/cloudflared-credentials.enc.yaml
 configMapGenerator:
   - name: cloudflared-config

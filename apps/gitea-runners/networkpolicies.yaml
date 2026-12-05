@@ -1,0 +1,50 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gitea-runner-ingress
+  namespace: gitea-runners
+spec:
+  podSelector:
+    matchLabels:
+      app: gitea-runner
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gatus
+      ports:
+        - {port: 9101, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gitea-jobs
+          podSelector:
+            matchLabels:
+              homelab.cooked.beer/runner-pool: core-linux
+      ports:
+        - {port: 8088, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wowdecomp-linux-runner-ingress
+  namespace: gitea-runners
+spec:
+  podSelector:
+    matchLabels:
+      app: wowdecomp-linux-runner
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: wowdecomp-ci-jobs
+          podSelector:
+            matchLabels:
+              homelab.cooked.beer/runner-pool: wowdecomp-linux
+      ports:
+        - {port: 8088, protocol: TCP}
