@@ -692,31 +692,39 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         }])
 
     def test_reciprocal_monitor_and_asset_rules(self):
-        for ns, name, app, port, source in (
-                ('immich', 'homepage-monitor-candidate', 'immich-server', 2283, HOMEPAGE),
-                ('wger', 'homepage-monitor-candidate', 'wger', 8080, HOMEPAGE),
-                ('flux-system', 'homepage-artifact-candidate', 'source-controller', 9090,
-                 pod_peer({'app': 'homepage-assets'}, 'homepage'))):
-            spec = self.policies[ns, name]
+        for ns, app, port in (('immich', 'immich-server', 2283), ('wger', 'wger', 8080)):
+            spec = self.policies[ns, 'homepage-monitor-candidate']
             self.assertEqual(spec, {
                 'podSelector': {'matchLabels': {'app': app}},
                 'policyTypes': ['Ingress'],
-                'ingress': [tcp_rule('from', port, source)],
+                'ingress': [tcp_rule('from', port, HOMEPAGE)],
             })
         spec = self.policies['homepage', 'homepage-assets-candidate']
         self.assertEqual(spec['ingress'], [tcp_rule('from', 8080, CLOUDFLARED, GATUS)])
-        dns, artifact = spec['egress']
-        self.assertEqual(dns['to'], DNS['to'])
-        self.assertCountEqual(dns['ports'], DNS['ports'])
-        self.assertEqual(artifact, tcp_rule('to', 9090,
-                                           pod_peer({'app': 'source-controller'}, 'flux-system')))
-        for name, app in (('homepage-apiserver-candidate', 'homepage'),
-                          ('homepage-assets-apiserver-candidate', 'homepage-assets')):
-            self.assertEqual(self.policies['homepage', name], {
-                'endpointSelector': {'matchLabels': {'app': app}},
-                'egress': [{'toEntities': ['kube-apiserver'],
-                            'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
-            })
+        self.assertEqual(spec['policyTypes'], ['Ingress', 'Egress'])
+        self.assertEqual(spec['egress'], [])
+        self.assertNotIn(('homepage', 'homepage-assets-apiserver-candidate'), self.policies)
+        self.assertNotIn(('flux-system', 'homepage-artifact-candidate'), self.policies)
+        self.assertEqual(self.policies['homepage', 'homepage-apiserver-candidate'], {
+            'endpointSelector': {'matchLabels': {'app': 'homepage'}},
+            'egress': [{'toEntities': ['kube-apiserver'],
+                        'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
+        })
+
+    def test_assets_use_immutable_image_without_credentials_or_pvc_mount(self):
+        deployment, = documents('apps/homepage/assets-deployment.yaml')
+        pod = deployment['spec']['template']['spec']
+        self.assertIs(pod['automountServiceAccountToken'], False)
+        self.assertNotIn('serviceAccountName', pod)
+        self.assertNotIn('initContainers', pod)
+        self.assertEqual(pod['volumes'], [{'name': 'tmp', 'emptyDir': {}}])
+        nginx, = pod['containers']
+        self.assertRegex(nginx['image'], r'^ghcr\.io/rovxbot/homepage-assets@sha256:[0-9a-f]{64}$')
+        self.assertEqual(nginx['volumeMounts'], [{'name': 'tmp', 'mountPath': '/tmp'}])
+        for key in ('startupProbe', 'readinessProbe'):
+            self.assertEqual(nginx[key]['httpGet'], {'path': '/assets/998981.jpg', 'port': 'http'})
+        inventory, = documents('apps/homepage/kustomization.yaml')
+        self.assertIn('assets-pvc.yaml', inventory['resources'])
 
     def test_nodeports_and_vaultwarden_egress_gate(self):
         for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),
@@ -730,6 +738,6 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         self.assertNotIn('egress', vault)
         self.assertEqual(vault['ingress'], [tcp_rule('from', 80, CLOUDFLARED, GATUS,
                                                     HOMEPAGE, {'ipBlock': {'cidr': '192.168.1.0/24'}})])
-        self.assertEqual(len(self.policies), 9)
+        self.assertEqual(len(self.policies), 7)
         cilium, = documents('infra/cilium/helmrelease.yaml')
         self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
