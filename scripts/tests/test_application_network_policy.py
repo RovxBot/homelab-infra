@@ -445,3 +445,118 @@ class MediaNetworkPolicyTests(unittest.TestCase):
         self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
         cilium, = documents('infra/cilium/helmrelease.yaml')
         self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
+
+
+class HomeAutomationNetworkPolicyTests(unittest.TestCase):
+    def test_candidate_limits_node_exceptions_to_the_broker_and_private_reader(self):
+        policies = documents('clusters/home/apps/home-automation/policies/networkpolicies.yaml')
+        self.assertTrue(all(policy['kind'] == 'CiliumNetworkPolicy' for policy in policies))
+        specs = {(p['metadata']['namespace'], p['metadata']['name']): p['spec'] for p in policies}
+
+        def peer(namespace, **labels):
+            return {'matchLabels': {'io.kubernetes.pod.namespace': namespace, **labels}}
+
+        def rule(peer_kind, peers, port, *protocols):
+            return {peer_kind: peers, 'toPorts': [{'ports': [
+                {'port': port, 'protocol': protocol} for protocol in protocols
+            ]}]}
+
+        self.assertEqual(specs, {
+            ('mqtt', 'mosquitto-ingress-candidate'): {
+                'endpointSelector': {'matchLabels': {'app': 'mosquitto'}},
+                'ingress': [
+                    rule('fromEndpoints', [peer('birdnet-go', app='birdnet-go')], '1883', 'TCP'),
+                    rule('fromEntities', ['host', 'remote-node'], '1883', 'TCP'),
+                ],
+            },
+            ('birdnet-go', 'birdnet-go-connectivity-candidate'): {
+                'endpointSelector': {'matchLabels': {'app': 'birdnet-go'}},
+                'ingress': [
+                    rule('fromEndpoints', [peer('cloudflared', app='cloudflared')], '8080', 'TCP'),
+                    rule('fromEntities', ['host', 'remote-node'], '8090', 'TCP'),
+                ],
+                'enableDefaultDeny': {'egress': False},
+                'egress': [
+                    rule('toEndpoints', [peer('mqtt', app='mosquitto')], '1883', 'TCP'),
+                    rule('toEndpoints', [peer('kube-system', **{'k8s-app': 'kube-dns'})], '53', 'TCP', 'UDP'),
+                ],
+            },
+        })
+        self.assertEqual(len(specs), len(policies))
+
+    def test_services_use_the_expected_network_namespace_and_listeners(self):
+        for path, app, service_ports, host_network in (
+                ('infra/mosquitto', 'mosquitto', {'mosquitto': 1883}, False),
+                ('apps/birdnet-go', 'birdnet-go', {'birdnet-go': 8080, 'birdnet-dashboard': 8090}, False),
+                ('apps/home-assistant', 'home-assistant', {'home-assistant': 8123}, True)):
+            with self.subTest(app=app):
+                deploy, = documents(f'{path}/deployment.yaml')
+                template = deploy['spec']['template']
+                self.assertEqual(template['metadata']['labels']['app'], app)
+                self.assertEqual(template['spec'].get('hostNetwork', False), host_network)
+                if host_network:
+                    self.assertEqual(template['spec']['dnsPolicy'], 'ClusterFirstWithHostNet')
+                ports = {port['name']: port['containerPort'] for c in template['spec']['containers']
+                         for port in c['ports']}
+                services = documents(f'{path}/service.yaml')
+                self.assertEqual({s['metadata']['name'] for s in services}, service_ports.keys())
+                for service in services:
+                    spec = service['spec']
+                    port, = spec['ports']
+                    self.assertEqual(spec.get('type', 'ClusterIP'), 'ClusterIP')
+                    self.assertEqual(spec['selector'], {'app': app})
+                    self.assertEqual(port['port'], service_ports[service['metadata']['name']])
+                    self.assertEqual(ports[port['targetPort']], port['port'])
+
+    def test_tunnel_has_only_the_two_http_origins(self):
+        tunnel, = documents('infra/cloudflared/config.yaml')
+        origins = [urlsplit(route['service']) for route in tunnel['ingress']]
+        internal_domains = ('home-assistant.svc.cluster.local', 'birdnet-go.svc.cluster.local',
+                            'mqtt.svc.cluster.local')
+        self.assertCountEqual(
+            [(origin.scheme, origin.hostname, origin.port) for origin in origins
+             if origin.hostname and origin.hostname.endswith(internal_domains)],
+            [('http', 'home-assistant.home-assistant.svc.cluster.local', 8123),
+             ('http', 'birdnet-go.birdnet-go.svc.cluster.local', 8080)],
+        )
+        home, = documents('infra/cloudflared/policies/home-assistant.yaml')
+        self.assertEqual(home['spec']['endpointSelector'], {'matchLabels': {'app': 'cloudflared'}})
+        self.assertEqual(home['spec']['egress'], [{
+            'toEntities': ['host', 'remote-node'],
+            'toPorts': [{'ports': [{'port': '8123', 'protocol': 'TCP'}]}],
+        }])
+        shared, = documents('infra/cloudflared/networkpolicies.yaml')
+        self.assertTrue(any(
+            pod_peer({'app': 'birdnet-go'}, 'birdnet-go') in rule.get('to', [])
+            and {'port': 8080, 'protocol': 'TCP'} in rule.get('ports', [])
+            for rule in shared['spec']['egress']
+        ))
+
+    def test_broker_keeps_authentication_and_directional_topic_permissions(self):
+        config = (ROOT / 'infra/mosquitto/mosquitto.conf').read_text().splitlines()
+        self.assertIn('allow_anonymous false', config)
+        self.assertIn('password_file /mosquitto/credentials/password_file', config)
+        self.assertIn('acl_file /mosquitto/config/acl', config)
+        rules = (ROOT / 'infra/mosquitto/acl').read_text().strip().split('\n\n')
+        self.assertEqual([rule.splitlines() for rule in rules], [
+            ['user birdnet', 'topic write birdnet', 'topic write birdnet/#',
+             'topic write homeassistant/#', 'topic read homeassistant/status'],
+            ['user homeassistant', 'topic read birdnet', 'topic read birdnet/#',
+             'topic read homeassistant/#', 'topic write homeassistant/status'],
+        ])
+
+    def test_application_configs_use_the_internal_broker_and_token_protected_reader(self):
+        birdnet, = documents('apps/birdnet-go/config.example.yaml')
+        mqtt = birdnet['realtime']['mqtt']
+        broker = urlsplit(mqtt['broker'])
+        self.assertEqual((broker.scheme, broker.hostname, broker.port),
+                         ('tcp', 'mosquitto.mqtt.svc.cluster.local', 1883))
+        self.assertEqual(mqtt['username'], 'birdnet')
+        self.assertEqual(mqtt['homeassistant']['discovery_prefix'], 'homeassistant')
+        self.assertFalse(mqtt['retain'])
+        package, = documents('apps/home-assistant/config/packages/birdnet.yaml')
+        sensor, = package['mqtt']['sensor']
+        self.assertEqual(sensor['state_topic'], mqtt['topic'])
+        reader = package['birdnet_dashboard']
+        self.assertEqual(reader['url'], 'http://birdnet-dashboard.birdnet-go.svc.cluster.local:8090')
+        self.assertEqual(reader['token_file'], '/run/birdnet-dashboard/token')

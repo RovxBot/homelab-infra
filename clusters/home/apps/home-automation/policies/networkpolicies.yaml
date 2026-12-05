@@ -1,0 +1,67 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mosquitto-ingress-candidate
+  namespace: mqtt
+spec:
+  endpointSelector:
+    matchLabels:
+      app: mosquitto
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: birdnet-go
+            app: birdnet-go
+      toPorts:
+        - ports:
+            - {port: "1883", protocol: TCP}
+    # Home Assistant shares node identity with other host traffic. Test both
+    # placements and the scope of node access before replacing mosquitto-ingress.
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "1883", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: birdnet-go-connectivity-candidate
+  namespace: birdnet-go
+spec:
+  endpointSelector:
+    matchLabels:
+      app: birdnet-go
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+            app: cloudflared
+      toPorts:
+        - ports:
+            - {port: "8080", protocol: TCP}
+    # This permits node identities to reach the private reader. Its bearer
+    # credential remains required for data and audio.
+    - fromEntities: [host, remote-node]
+      toPorts:
+        - ports:
+            - {port: "8090", protocol: TCP}
+  # Record the known cluster destinations while audio, OIDC, model and
+  # metadata egress are qualified. Keep egress open at this stage.
+  enableDefaultDeny:
+    egress: false
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: mqtt
+            app: mosquitto
+      toPorts:
+        - ports:
+            - {port: "1883", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: TCP}
+            - {port: "53", protocol: UDP}
