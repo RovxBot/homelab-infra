@@ -40,6 +40,8 @@ SCOPE_GROUPS = {
     # kyverno/kyverno v1.20.0 config/crds/policies.kyverno.io/*.yaml
     ('policies.kyverno.io', 'Cluster'): 'ValidatingPolicy MutatingPolicy',
     ('policies.kyverno.io', 'Namespaced'): 'NamespacedValidatingPolicy PolicyException',
+    # Cilium v1.19.6 chart CRDs, installed by its HelmRelease.
+    ('cilium.io', 'Namespaced'): 'CiliumNetworkPolicy',
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}

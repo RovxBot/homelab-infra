@@ -2,7 +2,7 @@
 # Insert before the public hostname catch-all only in a separately reviewed activation.
 - hostname: git.cooked.beer
   path: ^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$
-  service: https://kubernetes-mcp-pilot.diagnostics-pilot.svc.cluster.local:443
+  service: https://kubernetes-mcp-pilot-oauth.diagnostics-pilot.svc.cluster.local:443
   originRequest:
     originServerName: kubernetes-mcp-pilot.internal.cooked.beer
     httpHostHeader: git.cooked.beer
