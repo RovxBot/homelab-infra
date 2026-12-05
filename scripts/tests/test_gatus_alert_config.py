@@ -10,6 +10,45 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class GatusAlertConfigTests(unittest.TestCase):
+    def test_segmentation_keeps_probe_targets_and_issue_sync(self):
+        spec = yaml.safe_load((ROOT / 'infra/observability/policies/gatus.yaml').read_text())['spec']
+        self.assertEqual(spec['endpointSelector']['matchLabels'], {
+            'app.kubernetes.io/instance': 'gatus', 'app.kubernetes.io/name': 'gatus',
+        })
+        sync = yaml.safe_load((ROOT / 'infra/observability/gatus-github-issue-sync-cronjob.yaml').read_text())
+        template = sync['spec']['jobTemplate']['spec']['template']
+        self.assertEqual(spec['ingress'][0]['fromEndpoints'], [{'matchLabels': {
+            'homelab.cooked.beer/component': template['metadata']['labels']['homelab.cooked.beer/component'],
+            'io.cilium.k8s.policy.serviceaccount': template['spec']['serviceAccountName'],
+        }}])
+        peers = {
+            (tuple(sorted(peer['matchLabels'].items())), port['port'])
+            for rule in spec['egress'] for peer in rule.get('toEndpoints', [])
+            for group in rule['toPorts'] for port in group['ports'] if port['protocol'] == 'TCP'
+        }
+        namespace = 'io.kubernetes.pod.namespace'
+        for ns, app, port in (('homepage', 'homepage-assets', '8080'),
+                              ('longhorn-system', 'longhorn-ui', '8000'),
+                              ('koito', 'koito', '4110'),
+                              ('wotlk', 'wotlk-worldserver', '7878')):
+            self.assertIn((tuple(sorted({namespace: ns, 'app': app}.items())), port), peers)
+        webhook = {
+            namespace: 'cert-manager', 'app.kubernetes.io/component': 'webhook',
+            'app.kubernetes.io/instance': 'cert-manager', 'app.kubernetes.io/name': 'webhook',
+        }
+        self.assertIn((tuple(sorted(webhook.items())), '10250'), peers)
+        node_rules = [rule for rule in spec['egress'] if 'toEntities' in rule]
+        self.assertEqual(node_rules, [{
+            'toEntities': ['host', 'remote-node'],
+            'toPorts': [{'ports': [{'port': port, 'protocol': 'TCP'} for port in ('3724', '8085', '8123')]}],
+        }])
+        external = [rule for rule in spec['egress'] if 'toCIDR' in rule]
+        self.assertEqual(len(external), 2)
+        self.assertIn('168.138.2.24/32', external[0]['toCIDR'])
+        for rule in external:
+            self.assertEqual(rule['toPorts'], [{'ports': [{'port': '443', 'protocol': 'TCP'}]}])
+            self.assertNotIn('0.0.0.0/0', rule['toCIDR'])
+
     def sync_helper(self):
         source = (ROOT / 'infra/observability/gatus-github-issue-sync.py').read_text()
         helper = {'__name__': 'gatus_config_test'}

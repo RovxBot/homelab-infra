@@ -1,6 +1,6 @@
 # Isolated candidate. Vaultwarden egress deliberately remains unqualified/open.
-# NodePort identities, HA node listener scope and Flux artifact access require acceptance.
-# The source-controller rule is additive to existing Flux ingress, not a replacement.
+# NodePort identities and HA node listener scope require acceptance.
+# Homepage Assets serves the JPEG from its pinned image and has no egress rule.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

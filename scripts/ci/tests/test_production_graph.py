@@ -110,10 +110,13 @@ class CombinedGraphTests(unittest.TestCase):
         zabbix_root = 'infra/zabbix/policies'
         zabbix_policy = resource('NetworkPolicy', 'zabbix-postgres-ingress-candidate',
                                  'zabbix', 'networking.k8s.io/v1')
+        gatus_root = 'infra/observability/policies'
+        gatus_policy = resource('CiliumNetworkPolicy', 'gatus-connectivity-candidate',
+                                'monitoring', 'cilium.io/v2')
         rendered = {root: [canary], pilot_root: [pilot, pilot_policy],
                     media_root: [media_policy], home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
-                    zabbix_root: [zabbix_policy]}
+                    zabbix_root: [zabbix_policy], gatus_root: [gatus_policy]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -134,7 +137,9 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('dashboard-policies', [], path='./' + dashboard_root),
                       owner('apps-homepage', [dashboard_policy]),
                       owner('zabbix-policies', [], path='./' + zabbix_root),
-                      owner('zabbix', [zabbix_policy])):
+                      owner('zabbix', [zabbix_policy]),
+                      owner('gatus-policies', [], path='./' + gatus_root),
+                      owner('monitoring', [gatus_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 

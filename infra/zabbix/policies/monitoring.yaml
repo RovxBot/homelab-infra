@@ -1,0 +1,163 @@
+# Review candidates for the running topology. Keep this Kustomization outside Flux.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zabbix-server-connectivity-candidate
+  namespace: zabbix
+spec:
+  endpointSelector:
+    matchLabels:
+      app: zabbix-server
+      io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+  ingress:
+    # TCP 10051 serves frontend requests. No active agents, senders or proxies
+    # are configured. The passive server self-monitor is configured for loopback.
+    - fromEndpoints:
+        - matchLabels: {app: zabbix-frontend}
+      toPorts:
+        - ports: [{port: "10051", protocol: TCP}]
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "10051", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels: {app: zabbix-postgres}
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]
+    # Authenticated external checks use the projected token and CA. The API
+    # Service translates 443 to the three control-plane listeners on 6443.
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    # Node, Flux and Longhorn state come from kube-state-metrics through the
+    # Kubernetes API. Preserve 8081 for the versioned infrastructure profile's
+    # telemetry scrape as well. Direct node or storage I/O is outside this policy.
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: zabbix-kube-state-metrics
+            app.kubernetes.io/name: kube-state-metrics
+            io.cilium.k8s.policy.serviceaccount: zabbix-kube-state-metrics
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}, {port: "8081", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: cert-manager
+            app.kubernetes.io/component: controller
+            app.kubernetes.io/instance: cert-manager
+            app.kubernetes.io/name: cert-manager
+      toPorts:
+        - ports: [{port: "9402", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zabbix-frontend-tunnel-connectivity-candidate
+  namespace: zabbix
+spec:
+  # Frontend and the dedicated cloudflared sidecar share this endpoint.
+  endpointSelector:
+    matchLabels: {app: zabbix-frontend}
+  ingress:
+    # The tunnel origin and private recovery listener are loopback. Only the
+    # kubelet sidecar probes need a Pod listener on TCP 2001.
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "2001", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels: {app: zabbix-postgres}
+      toPorts:
+        - ports: [{port: "5432", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            app: zabbix-server
+            io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+      toPorts:
+        - ports: [{port: "10051", protocol: TCP}]
+    # Cloudflare global IPv4 tunnel edge, including TCP fallback from QUIC.
+    # https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/
+    - toCIDR:
+        - 198.41.192.7/32
+        - 198.41.192.27/32
+        - 198.41.192.37/32
+        - 198.41.192.47/32
+        - 198.41.192.57/32
+        - 198.41.192.67/32
+        - 198.41.192.77/32
+        - 198.41.192.107/32
+        - 198.41.192.167/32
+        - 198.41.192.227/32
+        - 198.41.200.13/32
+        - 198.41.200.23/32
+        - 198.41.200.33/32
+        - 198.41.200.43/32
+        - 198.41.200.53/32
+        - 198.41.200.63/32
+        - 198.41.200.73/32
+        - 198.41.200.113/32
+        - 198.41.200.193/32
+        - 198.41.200.233/32
+      toPorts:
+        - ports: [{port: "7844", protocol: TCP}, {port: "7844", protocol: UDP}]
+    # Cloudflare IPv4 ranges for Access public keys (also cover optional
+    # cloudflared prechecks). Test key fetch with a cold connector.
+    # https://www.cloudflare.com/ips/
+    - toCIDR:
+        - 173.245.48.0/20
+        - 103.21.244.0/22
+        - 103.22.200.0/22
+        - 103.31.4.0/22
+        - 141.101.64.0/18
+        - 108.162.192.0/18
+        - 190.93.240.0/20
+        - 188.114.96.0/20
+        - 197.234.240.0/22
+        - 198.41.128.0/17
+        - 162.158.0.0/15
+        - 104.16.0.0/13
+        - 104.24.0.0/14
+        - 172.64.0.0/13
+        - 131.0.72.0/22
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zabbix-kube-state-metrics-connectivity-candidate
+  namespace: zabbix
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: zabbix-kube-state-metrics
+      app.kubernetes.io/name: kube-state-metrics
+      io.cilium.k8s.policy.serviceaccount: zabbix-kube-state-metrics
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: zabbix-server
+            io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}, {port: "8081", protocol: TCP}]
+    # HTTPS startup and liveness target 8080. Readiness uses 8081.
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "8080", protocol: TCP}, {port: "8081", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    # Uses its own list/watch credential, including the existing infrastructure
+    # CRs. Service environment discovery supplies the Kubernetes API address.
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
