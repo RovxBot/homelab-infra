@@ -707,11 +707,13 @@ def test_pilot_manifests_match_backend_scope_and_start_scaled_to_zero():
 
 
 def test_proposed_public_ingress_exposes_only_oauth():
-    path = Path(__file__).resolve().parents[1] / 'pilot' / 'cloudflared-ingress.example.yaml'
-    oauth, deny = yaml.safe_load(path.read_text())
+    root = Path(__file__).resolve().parents[1] / 'pilot'
+    certificate = yaml.safe_load((root / 'certificates/production/certificate/certificate.yaml').read_text())
+    private_host, = certificate['spec']['dnsNames']
+    oauth, deny = yaml.safe_load((root / 'cloudflared-ingress.example.yaml').read_text())
     assert oauth['hostname'] == deny['hostname'] == PUBLIC_HOST
     assert oauth['originRequest'] == {
-        'originServerName': '<private-origin-fqdn>', 'httpHostHeader': PUBLIC_HOST, 'noTLSVerify': False,
+        'originServerName': private_host, 'httpHostHeader': PUBLIC_HOST, 'noTLSVerify': False,
     }
     assert deny['service'] == 'http_status:404'
     assert all(re.fullmatch(oauth['path'], path) for path in PUBLIC_PATHS)
@@ -719,3 +721,30 @@ def test_proposed_public_ingress_exposes_only_oauth():
     for path in ('/mcp', '/kubernetes/mcp', '/kubernetes/authorize', '/.well-known/oauth-authorization-server/kubernetes'):
         assert not re.fullmatch(oauth['path'], path)
         assert not re.fullmatch(deny['path'], path)
+
+
+def test_dormant_networking_candidates_match_certificate_service_and_private_paths():
+    root = Path(__file__).resolve().parents[1] / 'pilot'
+    certificate = yaml.safe_load((root / 'certificates/production/certificate/certificate.yaml').read_text())
+    private_host, = certificate['spec']['dnsNames']
+    _, service = yaml.safe_load_all((root / 'deployment.yaml').read_text())
+    service_host = f"{service['metadata']['name']}.{service['metadata']['namespace']}.svc.cluster.local"
+    name, namespace, baseline, candidate = yaml.safe_load((root / 'coredns.patch.example.yaml').read_text())
+    assert name == {'op': 'test', 'path': '/metadata/name', 'value': 'coredns'}
+    assert namespace == {'op': 'test', 'path': '/metadata/namespace', 'value': 'kube-system'}
+    assert baseline['op'] == 'test' and candidate['op'] == 'replace'
+    assert baseline['path'] == candidate['path'] == '/data/Corefile'
+    rewrite = f'    rewrite stop name exact {private_host}. {service_host}.\n'
+    assert candidate['value'].count(rewrite) == 1
+    assert candidate['value'].replace(rewrite, '') == baseline['value']
+
+    allow, block = yaml.safe_load((root / 'gateway-http-policies.example.yaml').read_text())
+    assert all(rule['enabled'] is False and rule['filters'] == ['http'] for rule in (allow, block))
+    assert [allow['action'], block['action']] == ['allow', 'block']
+    host_match = f'http.request.host == "{private_host}"'
+    paths = ' '.join(f'"{path}"' for path in sorted(PRIVATE_PATHS))
+    assert allow['traffic'] == (
+        f'{host_match} and net.onramp.type == "mcp_portal" and http.request.uri.path in {{{paths}}}'
+    )
+    assert allow['rule_settings']['untrusted_cert']['action'] == 'block'
+    assert block['traffic'] == host_match

@@ -1,0 +1,19 @@
+# Disabled Cloudflare Gateway rule payloads for attended review.
+# Assign live precedence with this Allow before this Block, both ahead of
+# overlapping request rules. Check Do Not Inspect separately before routing.
+- name: Kubernetes MCP pilot - allow portal paths
+  enabled: false
+  filters: [http]
+  action: allow
+  traffic: >-
+    http.request.host == "kubernetes-mcp-pilot.internal.cooked.beer" and
+    net.onramp.type == "mcp_portal" and
+    http.request.uri.path in {"/.well-known/oauth-protected-resource/kubernetes-portal/mcp" "/kubernetes-portal/mcp"}
+  rule_settings:
+    untrusted_cert:
+      action: block
+- name: Kubernetes MCP pilot - block remaining private host traffic
+  enabled: false
+  filters: [http]
+  action: block
+  traffic: http.request.host == "kubernetes-mcp-pilot.internal.cooked.beer"
