@@ -1,0 +1,12 @@
+.:53 {
+    bind 127.0.0.1
+    errors
+    health :8080
+    ready :8181
+    prometheus :9153
+
+    rewrite stop name exact kubernetes-mcp-pilot.internal.cooked.beer. kubernetes-mcp-pilot.diagnostics-pilot.svc.cluster.local.
+
+    forward . 10.96.0.10
+    loop
+}
