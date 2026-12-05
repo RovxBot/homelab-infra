@@ -10,6 +10,7 @@ resources:
   - infrastructure/kubescape-runtime-bindings-kustomization.yaml
   - infrastructure/gpu-operator-kustomization.yaml
   - infrastructure/cilium-kustomization.yaml
+  - infrastructure/cloudflared-policies-kustomization.yaml
   - apps/apps-kustomization.yaml
   - apps/arr-kustomization.yaml
   - apps/homepage-kustomization.yaml

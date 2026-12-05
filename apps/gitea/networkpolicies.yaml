@@ -93,8 +93,9 @@ spec:
       app.kubernetes.io/name: gitea
       app.kubernetes.io/instance: gitea
   ingress:
-    # With externalTrafficPolicy: Cluster, kube-proxy can translate NodePort
-    # clients to the Cilium internal address of a remote entry node.
+    # With externalTrafficPolicy: Cluster, kube-proxy can translate cross-node
+    # NodePort traffic to the remote entry node's Cilium address. This also
+    # matches other remote-node traffic, including remote hostNetwork callers.
     - fromEntities: [remote-node]
       toPorts:
         - ports:

@@ -202,20 +202,3 @@ spec:
               app: prowlarr
       ports:
         - {port: 9696, protocol: TCP}
----
-apiVersion: cilium.io/v2
-kind: CiliumNetworkPolicy
-metadata:
-  name: cloudflared-home-assistant
-  namespace: cloudflared
-spec:
-  endpointSelector:
-    matchLabels:
-      app: cloudflared
-  egress:
-    # Home Assistant uses hostNetwork and can move nodes. Its Service backend
-    # carries a node identity, and this exception permits only TCP 8123 on it.
-    - toEntities: [host, remote-node]
-      toPorts:
-        - ports:
-            - {port: "8123", protocol: TCP}

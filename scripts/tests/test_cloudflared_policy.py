@@ -29,7 +29,8 @@ def connection(namespace, labels, port, protocol='TCP'):
 class CloudflaredPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.policy, cls.host_policy = yaml.safe_load_all((CLOUDFLARED / 'networkpolicies.yaml').read_text())
+        cls.policy = yaml.safe_load((CLOUDFLARED / 'networkpolicies.yaml').read_text())
+        cls.host_policy = yaml.safe_load((CLOUDFLARED / 'policies/home-assistant.yaml').read_text())
 
     def test_workload_peers_match_active_origins_dns_and_candidate_oauth_port(self):
         shared = yaml.safe_load((CLOUDFLARED / 'config.yaml').read_text())['ingress']

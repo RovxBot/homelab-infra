@@ -46,6 +46,45 @@ SCOPE_GROUPS = {
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
 ISOLATED_ROOTS = {'ops/kubelet-serving-trust/canary', 'infra/kubernetes-mcp/pilot'}
+CILIUM = ('flux-system', 'cilium')
+
+
+def flux_prerequisites(owner, dependencies):
+    visited = set()
+    pending = list(dependencies.get(owner, ()))
+    while pending:
+        dependency = pending.pop()
+        if dependency not in visited:
+            visited.add(dependency)
+            pending.extend(dependencies.get(dependency, ()))
+    return visited
+
+
+def validate_cilium_policy_order(entries):
+    """Ensure Cilium can install its CRDs before Flux applies any CNP."""
+    dependencies = {}
+    policy_owners = defaultdict(list)
+    for ks, docs in entries:
+        meta = ks['metadata']
+        namespace = meta.get('namespace', 'default')
+        owner = (namespace, meta['name'])
+        dependencies[owner] = [(dep.get('namespace', namespace), dep['name'])
+                               for dep in ks['spec'].get('dependsOn', [])]
+        policy_owners[owner].extend(doc['metadata']['name'] for doc in docs
+                                    if doc['apiVersion'].startswith('cilium.io/')
+                                    and doc['kind'] == 'CiliumNetworkPolicy')
+
+    cilium_prerequisites = flux_prerequisites(CILIUM, dependencies)
+    errors = []
+    for owner, policies in policy_owners.items():
+        if not policies:
+            continue
+        context = f'{"/".join(owner)} owns CiliumNetworkPolicy {", ".join(sorted(policies))}'
+        if owner == CILIUM or owner in cilium_prerequisites:
+            errors.append(f'{context} before Cilium can install its CRD')
+        elif CILIUM not in flux_prerequisites(owner, dependencies):
+            errors.append(f'{context} without a dependency on flux-system/cilium')
+    return errors
 
 
 def validate_isolation(rendered, entries):
@@ -98,7 +137,7 @@ def validate(entries):
     refs = []
     declared = set()
     owners = set()
-    errors = []
+    errors = validate_cilium_policy_order(entries)
     for ks, docs in entries:
         owner = (ks['metadata'].get('namespace', 'default'), ks['metadata']['name'])
         if owner in owners:
