@@ -626,8 +626,10 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
                          [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
         self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
-        self.assertEqual(policies['wotlk-restart-candidate']['egress'],
-                         [dict(DNS, ports=list(reversed(DNS['ports'])))])
+        restart_dns, = policies['wotlk-restart-candidate']['egress']
+        self.assertEqual(set(restart_dns), {'to', 'ports'})
+        self.assertEqual(restart_dns['to'], DNS['to'])
+        self.assertCountEqual(restart_dns['ports'], DNS['ports'])
         self.assertEqual(policies['wotlk-restart-apiserver-candidate'], {
             'endpointSelector': {'matchLabels': {
                 self.label: 'weekly-restart',
