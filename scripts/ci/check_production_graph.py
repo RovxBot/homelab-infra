@@ -46,6 +46,7 @@ SCOPE_GROUPS = {
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
 ISOLATED_ROOTS = {
+    'clusters/home/apps/dashboard-security/policies',
     'clusters/home/apps/home-automation/policies',
     'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',

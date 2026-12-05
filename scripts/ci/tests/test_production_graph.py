@@ -105,9 +105,11 @@ class CombinedGraphTests(unittest.TestCase):
         home_policy = resource('CiliumNetworkPolicy', 'mosquitto-ingress-candidate', 'mqtt', 'cilium.io/v2')
         wotlk_root = 'clusters/home/apps/wotlk/policies'
         wotlk_policy = resource('NetworkPolicy', 'wotlk-worldserver-candidate', 'wotlk', 'networking.k8s.io/v1')
+        dashboard_root = 'clusters/home/apps/dashboard-security/policies'
+        dashboard_policy = resource('NetworkPolicy', 'homepage-candidate', 'homepage', 'networking.k8s.io/v1')
         rendered = {root: [canary], pilot_root: [pilot, pilot_policy],
                     media_root: [media_policy], home_root: [home_policy],
-                    wotlk_root: [wotlk_policy]}
+                    wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -124,7 +126,9 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('home-automation-policies', [], path='./' + home_root),
                       owner('infrastructure-mosquitto', [home_policy]),
                       owner('wotlk-policies', [], path='./' + wotlk_root),
-                      owner('apps-wotlk', [wotlk_policy])):
+                      owner('apps-wotlk', [wotlk_policy]),
+                      owner('dashboard-policies', [], path='./' + dashboard_root),
+                      owner('apps-homepage', [dashboard_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 

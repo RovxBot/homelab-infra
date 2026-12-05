@@ -641,3 +641,95 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         self.assertEqual(len(policies), 9)
         cilium, = documents('infra/cilium/helmrelease.yaml')
         self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
+
+class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.policies = {(d['metadata']['namespace'], d['metadata']['name']): d['spec']
+                        for d in documents('clusters/home/apps/dashboard-security/policies/networkpolicies.yaml')}
+
+    def test_homepage_egress_matches_configured_monitors(self):
+        spec = self.policies['homepage', 'homepage-candidate']
+        # Match the configured Service URLs to their actual backend ports.
+        monitors = {
+            ('homepage', 'homepage', 3000): ('homepage', 3000),
+            ('immich', 'immich-server', 2283): ('immich-server', 2283),
+            ('wger', 'wger', 80): ('wger', 8080),
+            ('stirling-pdf', 'stirling-pdf', 80): ('stirling-pdf', 8080),
+            ('koito', 'koito-web', 80): ('koito', 4110),
+            ('media', 'jellyfin', 8096): ('jellyfin', 8096),
+            ('media', 'jellyseerr', 5055): ('jellyseerr', 5055),
+            ('media', 'sonarr', 8989): ('sonarr', 8989),
+            ('media', 'radarr', 7878): ('radarr', 7878),
+            ('media', 'sabnzbd', 8080): ('sabnzbd', 8080),
+            ('media', 'prowlarr', 9696): ('prowlarr', 9696),
+            ('wotlk', 'grimguzzler-registration', 80): ('grimguzzler-registration', 80),
+            ('security', 'vaultwarden', 80): ('vaultwarden', 80),
+            ('longhorn-system', 'longhorn-frontend', 80): ('longhorn-ui', 8000),
+            ('home-assistant', 'home-assistant', 8123): None,
+        }
+        groups, = documents('apps/homepage/config/services.yaml')
+        actual = set()
+        for group in groups:
+            for entries in group.values():
+                for entry in entries:
+                    for service in entry.values():
+                        if 'siteMonitor' in service:
+                            url = urlsplit(service['siteMonitor'])
+                            name, namespace, *_ = url.hostname.split('.')
+                            actual.add((namespace, name, url.port))
+        self.assertEqual(actual, set(monitors))
+        expected = [tcp_rule('to', port, pod_peer({'app': app}, ns))
+                    for (ns, _, _), backend in monitors.items() if backend
+                    for app, port in [backend]]
+        dns, *egress = spec['egress']
+        self.assertEqual(dns['to'], DNS['to'])
+        self.assertCountEqual(dns['ports'], DNS['ports'])
+        self.assertCountEqual(egress, expected)
+        self.assertEqual(self.policies['homepage', 'homepage-ha-candidate']['egress'], [{
+            'toEntities': ['host', 'remote-node'],
+            'toPorts': [{'ports': [{'port': '8123', 'protocol': 'TCP'}]}],
+        }])
+
+    def test_reciprocal_monitor_and_asset_rules(self):
+        for ns, name, app, port, source in (
+                ('immich', 'homepage-monitor-candidate', 'immich-server', 2283, HOMEPAGE),
+                ('wger', 'homepage-monitor-candidate', 'wger', 8080, HOMEPAGE),
+                ('flux-system', 'homepage-artifact-candidate', 'source-controller', 9090,
+                 pod_peer({'app': 'homepage-assets'}, 'homepage'))):
+            spec = self.policies[ns, name]
+            self.assertEqual(spec, {
+                'podSelector': {'matchLabels': {'app': app}},
+                'policyTypes': ['Ingress'],
+                'ingress': [tcp_rule('from', port, source)],
+            })
+        spec = self.policies['homepage', 'homepage-assets-candidate']
+        self.assertEqual(spec['ingress'], [tcp_rule('from', 8080, CLOUDFLARED, GATUS)])
+        dns, artifact = spec['egress']
+        self.assertEqual(dns['to'], DNS['to'])
+        self.assertCountEqual(dns['ports'], DNS['ports'])
+        self.assertEqual(artifact, tcp_rule('to', 9090,
+                                           pod_peer({'app': 'source-controller'}, 'flux-system')))
+        for name, app in (('homepage-apiserver-candidate', 'homepage'),
+                          ('homepage-assets-apiserver-candidate', 'homepage-assets')):
+            self.assertEqual(self.policies['homepage', name], {
+                'endpointSelector': {'matchLabels': {'app': app}},
+                'egress': [{'toEntities': ['kube-apiserver'],
+                            'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
+            })
+
+    def test_nodeports_and_vaultwarden_egress_gate(self):
+        for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),
+                                     ('apps/vaultwarden/service.yaml', 80, 32080)):
+            service, = documents(path)
+            self.assertEqual(service['spec']['type'], 'NodePort')
+            self.assertEqual(service['spec']['ports'][0]['targetPort'], port)
+            self.assertEqual(service['spec']['ports'][0]['nodePort'], nodeport)
+        vault = self.policies['security', 'vaultwarden-candidate']
+        self.assertEqual(vault['policyTypes'], ['Ingress'])
+        self.assertNotIn('egress', vault)
+        self.assertEqual(vault['ingress'], [tcp_rule('from', 80, CLOUDFLARED, GATUS,
+                                                    HOMEPAGE, {'ipBlock': {'cidr': '192.168.1.0/24'}})])
+        self.assertEqual(len(self.policies), 9)
+        cilium, = documents('infra/cilium/helmrelease.yaml')
+        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
