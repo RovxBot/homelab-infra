@@ -319,6 +319,57 @@ class StagedReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "still configured"):
             CHECK.check_assessment_alert(before, before, {"retired"})
 
+    def test_bridge_retirement_removes_only_the_exact_old_endpoint(self):
+        after = yaml.safe_load((ROOT / CHECK.GATUS).read_text())
+        endpoints = after["spec"]["values"]["config"]["endpoints"]
+        endpoints[:] = [entry for entry in endpoints if entry["name"] != CHECK.BRIDGE]
+        before = copy.deepcopy(after)
+        before["spec"]["values"]["config"]["endpoints"].append(copy.deepcopy(CHECK.BRIDGE_ENDPOINT))
+        CHECK.check_assessment_alert(before, after, bridge_retired=True)
+        with self.assertRaises(AssertionError):
+            CHECK.check_assessment_alert(before, after)
+        with self.assertRaisesRegex(AssertionError, "still configured"):
+            CHECK.check_assessment_alert(before, before, bridge_retired=True)
+        next(entry for entry in endpoints if entry["name"] == "koito")["interval"] = "99m"
+        with self.assertRaisesRegex(AssertionError, "outside the assessment/collector endpoints"):
+            CHECK.check_assessment_alert(before, after, bridge_retired=True)
+
+    def test_bridge_retirement_qualifies_only_exact_sync_and_rbac_removals(self):
+        bridge = {"metadata": {"namespace": "koito", "name": CHECK.BRIDGE}}
+        sync = ('TARGETS = {\n    "alert(gatus): internal/koito-lastfm-bridge": {\n'
+                '        "workloads": (),\n    },\n    "other": {},\n}\n')
+        pruned_sync = 'TARGETS = {\n    "other": {},\n}\n'
+        old_rule = {"apiGroups": ["apps"], "resources": ["deployments"],
+                    "resourceNames": ["koito", CHECK.BRIDGE], "verbs": ["get"]}
+        old_role = {"kind": "Role", "metadata": {"namespace": "koito", "name": "gatus-github-issue-sync"},
+                    "rules": [old_rule]}
+        new_role = copy.deepcopy(old_role)
+        new_role["rules"][0]["resourceNames"] = ["koito"]
+        prior = {CHECK.BRIDGE_DEPLOYMENT: yaml.safe_dump(dict(bridge, kind="Deployment")),
+                 CHECK.KOITO_SERVICE: yaml.safe_dump(dict(bridge, kind="Service")),
+                 CHECK.SYNC: sync, CHECK.SYNC_RBAC: yaml.safe_dump(old_role)}
+        paths = [CHECK.BRIDGE_DEPLOYMENT, CHECK.SYNC, CHECK.SYNC_RBAC, CHECK.GATUS]
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(CHECK, "ROOT", Path(root)), \
+                mock.patch.object(CHECK.subprocess, "check_output", side_effect=lambda cmd, **kw: prior[cmd[-1].split(":", 1)[1]]), \
+                mock.patch("kustomize_inputs.production_entries", return_value=[]) as render:
+            (Path(root) / CHECK.SYNC).parent.mkdir(parents=True)
+            (Path(root) / CHECK.SYNC).write_text(pruned_sync)
+            (Path(root) / CHECK.SYNC_RBAC).write_text(yaml.safe_dump(new_role))
+            self.assertEqual(CHECK.qualified_bridge_retirement("base", paths),
+                             ({CHECK.SYNC, CHECK.SYNC_RBAC}, True))
+            self.assertEqual(CHECK.qualified_bridge_retirement("base", paths[1:]), (set(), False))
+            render.return_value = [({"spec": {}}, [dict(bridge, kind="Service")])]
+            with self.assertRaisesRegex(AssertionError, "still present in Flux"):
+                CHECK.qualified_bridge_retirement("base", paths)
+            render.return_value = []
+            new_role["rules"][0]["verbs"].append("list")
+            (Path(root) / CHECK.SYNC_RBAC).write_text(yaml.safe_dump(new_role))
+            with self.assertRaisesRegex(AssertionError, "Gatus RBAC changed"):
+                CHECK.qualified_bridge_retirement("base", paths)
+            (Path(root) / CHECK.SYNC).write_text(pruned_sync.replace('"other"', '"modified"'))
+            with self.assertRaisesRegex(AssertionError, "Gatus sync changed"):
+                CHECK.qualified_bridge_retirement("base", paths)
+
     def test_retirement_rejects_every_remaining_namespace_consumer(self):
         owner = {"spec": {}}
         namespace = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "retired"}}
