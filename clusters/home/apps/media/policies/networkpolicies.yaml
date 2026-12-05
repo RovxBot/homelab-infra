@@ -1,0 +1,318 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jellyfin
+spec:
+  podSelector:
+    matchLabels: {app: jellyfin}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: wireguard}
+          podSelector:
+            matchLabels: {app: wireguard-client}
+        - podSelector:
+            matchLabels: {app: jellyseerr}
+      ports:
+        - {port: 8096, protocol: TCP}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jellyseerr
+spec:
+  podSelector:
+    matchLabels: {app: jellyseerr}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cloudflared}
+          podSelector:
+            matchLabels: {app: cloudflared}
+      ports:
+        - {port: 5055, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: jellyfin}
+      ports:
+        - {port: 8096, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: radarr}
+      ports:
+        - {port: 7878, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: sonarr}
+      ports:
+        - {port: 8989, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prowlarr
+spec:
+  podSelector:
+    matchLabels: {app: prowlarr}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cloudflared}
+          podSelector:
+            matchLabels: {app: cloudflared}
+        - podSelector:
+            matchLabels: {app: radarr}
+        - podSelector:
+            matchLabels: {app: sonarr}
+      ports:
+        - {port: 9696, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: radarr}
+      ports:
+        - {port: 7878, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: sabnzbd}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: sonarr}
+      ports:
+        - {port: 8989, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: radarr
+spec:
+  podSelector:
+    matchLabels: {app: radarr}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cloudflared}
+          podSelector:
+            matchLabels: {app: cloudflared}
+        - podSelector:
+            matchLabels: {app: jellyseerr}
+        - podSelector:
+            matchLabels: {app: prowlarr}
+      ports:
+        - {port: 7878, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: prowlarr}
+      ports:
+        - {port: 9696, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: sabnzbd}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sabnzbd
+spec:
+  podSelector:
+    matchLabels: {app: sabnzbd}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cloudflared}
+          podSelector:
+            matchLabels: {app: cloudflared}
+        - podSelector:
+            matchLabels: {app: prowlarr}
+        - podSelector:
+            matchLabels: {app: radarr}
+        - podSelector:
+            matchLabels: {app: sonarr}
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sonarr
+spec:
+  podSelector:
+    matchLabels: {app: sonarr}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: homepage}
+          podSelector:
+            matchLabels: {app: homepage}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cloudflared}
+          podSelector:
+            matchLabels: {app: cloudflared}
+        - podSelector:
+            matchLabels: {app: jellyseerr}
+        - podSelector:
+            matchLabels: {app: prowlarr}
+      ports:
+        - {port: 8989, protocol: TCP}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: prowlarr}
+      ports:
+        - {port: 9696, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels: {app: sabnzbd}
+      ports:
+        - {port: 8080, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: media-dns
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [jellyfin, jellyseerr, prowlarr, radarr, sabnzbd, sonarr]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: TCP}
+        - {port: 53, protocol: UDP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: media-public-https
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [jellyfin, jellyseerr, prowlarr, radarr, sabnzbd, sonarr]
+  policyTypes: [Egress]
+  egress:
+    # Metadata, artwork, plugins, indexers and release checks use public HTTPS.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jellyfin-anidb
+spec:
+  podSelector:
+    matchLabels: {app: jellyfin}
+  policyTypes: [Egress]
+  egress:
+    # The installed AniDB plugin uses HTTP on TCP 9001 for anime metadata.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 9001, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sabnzbd-nntps
+spec:
+  podSelector:
+    matchLabels: {app: sabnzbd}
+  policyTypes: [Egress]
+  egress:
+    # The configured Usenet provider uses TLS on TCP 563.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
+              192.0.0.0/24, 192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24,
+              203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {port: 563, protocol: TCP}

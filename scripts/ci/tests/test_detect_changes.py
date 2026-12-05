@@ -63,7 +63,10 @@ class CheckSelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 checks = detect.classify_changes([path])
                 self.assertEqual(checks['unit_tests'], 'true')
-                self.assertEqual(json.loads(checks['script_tests']), ['test_cloudflared_policy.py'])
+                patterns = ['test_cloudflared_policy.py']
+                if path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml'):
+                    patterns.insert(0, 'test_application_network_policy.py')
+                self.assertEqual(json.loads(checks['script_tests']), patterns)
 
     def test_application_policy_contract_sources_select_its_test(self):
         for path in ('apps/immich/server.yaml', 'apps/invoiceninja/networkpolicies.yaml',
@@ -73,6 +76,23 @@ class CheckSelectionTests(unittest.TestCase):
                      'infra/observability/gatus-helmrelease.yaml', 'infra/cilium/helmrelease.yaml',
                      'clusters/home/apps/immich-policies-kustomization.yaml',
                      'clusters/home/apps/media/kustomization.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertEqual(checks['unit_tests'], 'true')
+                self.assertIn('test_application_network_policy.py', json.loads(checks['script_tests']))
+
+    def test_media_policy_contract_sources_select_application_policy_tests(self):
+        for path in (
+                'clusters/home/apps/media/policies/networkpolicies.yaml',
+                'clusters/home/apps/media/policies/nodeport-forwarding.yaml',
+                'clusters/home/apps/media/policies/kustomization.yaml',
+                'clusters/home/apps/arr/kustomization.yaml',
+                'clusters/home/apps/arr-kustomization.yaml',
+                'apps/jellyfin/deployment.yaml', 'apps/jellyseerr/service.yaml',
+                'apps/prowlarr/service.yaml', 'apps/radarr/service.yaml',
+                'apps/sabnzbd/service.yaml', 'apps/sonarr/service.yaml',
+                'apps/homepage/config/services.yaml', 'infra/observability/gatus-helmrelease.yaml',
+                'infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml'):
             with self.subTest(path=path):
                 checks = detect.classify_changes([path])
                 self.assertEqual(checks['unit_tests'], 'true')

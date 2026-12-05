@@ -144,10 +144,12 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'ops/kubelet-serving-trust/canary/'): ['test_zabbix*.py'],
         ('apps/koito/',): ['test_koito*.py'],
         ('apps/immich/', 'apps/invoiceninja/', 'apps/koito/', 'apps/memos/', 'apps/stirling-pdf/', 'apps/wger/',
+         'apps/jellyfin/', 'apps/jellyseerr/', 'apps/prowlarr/', 'apps/radarr/', 'apps/sabnzbd/', 'apps/sonarr/',
+         'apps/homepage/config/services.yaml', 'infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml',
          'infra/backups/', 'infra/cilium/helmrelease.yaml',
          'infra/observability/gatus-helmrelease.yaml', 'clusters/home/kustomization.yaml',
          'clusters/home/apps/apps-kustomization.yaml', 'clusters/home/apps/immich-policies-kustomization.yaml',
-         'clusters/home/apps/media/'):
+         'clusters/home/apps/media/', 'clusters/home/apps/arr/', 'clusters/home/apps/arr-kustomization.yaml'):
             ['test_application_network_policy.py'],
         ('infra/observability/', 'infra/pod-report/'):
             ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_native_publisher.py', 'test_security_admission_observer.py'],

@@ -308,3 +308,140 @@ class KoitoMemosStirlingWgerPolicyTests(unittest.TestCase):
                 self.assertNotIn('homelab.cooked.beer/bootstrap', ns['metadata'].get('labels', {}))
         cilium, = documents('infra/cilium/helmrelease.yaml')
         self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
+
+
+MEDIA_POLICY_ROOT = Path('clusters/home/apps/media/policies')
+MEDIA_SERVICES = {
+    'jellyfin': (8096, 32096, 'jellyfin'),
+    'jellyseerr': (5055, 30055, 'jellyseerr-login'),
+    'prowlarr': (9696, 30696, 'prowlarr-ping'),
+    'radarr': (7878, 30878, 'radarr'),
+    'sabnzbd': (8080, 30880, 'sabnzbd'),
+    'sonarr': (8989, 30989, 'sonarr-ping'),
+}
+MEDIA_API_CLIENTS = {
+    'jellyfin': ('jellyseerr',),
+    'jellyseerr': (),
+    'prowlarr': ('radarr', 'sonarr'),
+    'radarr': ('jellyseerr', 'prowlarr'),
+    'sabnzbd': ('prowlarr', 'radarr', 'sonarr'),
+    'sonarr': ('jellyseerr', 'prowlarr'),
+}
+MEDIA_SELECTOR = {'matchExpressions': [
+    {'key': 'app', 'operator': 'In', 'values': list(MEDIA_SERVICES)},
+]}
+
+
+class MediaNetworkPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.policies = {doc['metadata']['name']: doc['spec']
+                        for doc in documents(MEDIA_POLICY_ROOT / 'networkpolicies.yaml')}
+
+    def test_ingress_and_egress_pair_only_documented_application_apis(self):
+        for app, (port, _, _) in MEDIA_SERVICES.items():
+            with self.subTest(app=app):
+                edge = (pod_peer({'app': 'wireguard-client'}, 'wireguard')
+                        if app == 'jellyfin' else CLOUDFLARED)
+                ingress, = self.policies[app]['ingress']
+                self.assertCountEqual(ingress['from'], [
+                    {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                    GATUS, HOMEPAGE, edge,
+                    *(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app]),
+                ])
+                self.assertEqual(ingress['ports'], [{'port': port, 'protocol': 'TCP'}])
+                self.assertEqual(self.policies[app]['podSelector'], {'matchLabels': {'app': app}})
+                self.assertCountEqual(self.policies[app]['policyTypes'], ['Ingress', 'Egress'])
+                self.assertCountEqual(self.policies[app]['egress'], [
+                    tcp_rule('to', MEDIA_SERVICES[target][0], pod_peer({'app': target}))
+                    for target, clients in MEDIA_API_CLIENTS.items() if app in clients
+                ])
+
+    def test_service_ports_monitoring_and_tunnel_routes_match_policy(self):
+        gatus, = documents('infra/observability/gatus-helmrelease.yaml')
+        checks = {endpoint['name']: urlsplit(endpoint['url'])
+                  for endpoint in gatus['spec']['values']['config']['endpoints']}
+        homepage, = documents('apps/homepage/config/services.yaml')
+        homepage_checks = [urlsplit(config['siteMonitor'])
+                           for group in homepage for entries in group.values() for entry in entries
+                           for config in entry.values() if 'siteMonitor' in config]
+        tunnel, = documents('infra/cloudflared/config.yaml')
+        origins = [urlsplit(route['service']) for route in tunnel['ingress']]
+        tunnel_policies = documents('infra/cloudflared/networkpolicies.yaml')
+        tunnel_egress = [rule for policy in tunnel_policies if policy['kind'] == 'NetworkPolicy'
+                         and policy['spec']['podSelector'] == {'matchLabels': {'app': 'cloudflared'}}
+                         for rule in policy['spec'].get('egress', [])]
+        for app, (port, node_port, check) in MEDIA_SERVICES.items():
+            with self.subTest(app=app):
+                service, = documents(f'apps/{app}/service.yaml')
+                self.assertEqual(service['metadata']['namespace'], 'media')
+                spec = service['spec']
+                self.assertEqual(spec['type'], 'NodePort')
+                self.assertEqual(spec.get('externalTrafficPolicy', 'Cluster'), 'Cluster')
+                self.assertEqual(spec['selector'], {'app': app})
+                service_port, = spec['ports']
+                self.assertEqual((service_port['port'], service_port['targetPort'], service_port['nodePort']),
+                                 (port, port, node_port))
+                deploy, = documents(f'apps/{app}/deployment.yaml')
+                template = deploy['spec']['template']
+                self.assertEqual(template['metadata']['labels']['app'], app)
+                self.assertFalse(template['spec'].get('hostNetwork', False))
+                named_ports = [p for c in template['spec']['containers'] for p in c.get('ports', [])
+                               if p.get('name') == 'http']
+                self.assertEqual(named_ports, [{'name': 'http', 'containerPort': port}])
+
+                destination = (f'{app}.media.svc.cluster.local', port)
+                self.assertEqual((checks[check].hostname, checks[check].port), destination)
+                self.assertIn(destination, [(url.hostname, url.port) for url in homepage_checks])
+                if app != 'jellyfin':
+                    self.assertIn(destination, [(url.hostname, url.port) for url in origins])
+                    self.assertTrue(any(
+                        pod_peer({'app': app}, 'media') in rule.get('to', [])
+                        and {'port': port, 'protocol': 'TCP'} in rule.get('ports', [])
+                        for rule in tunnel_egress
+                    ))
+                else:
+                    self.assertNotIn(destination, [(url.hostname, url.port) for url in origins])
+
+    def test_only_dns_and_scoped_public_ports_are_additive_egress(self):
+        public_ports = {
+            'media-public-https': (MEDIA_SELECTOR, 443),
+            'jellyfin-anidb': ({'matchLabels': {'app': 'jellyfin'}}, 9001),
+            'sabnzbd-nntps': ({'matchLabels': {'app': 'sabnzbd'}}, 563),
+        }
+        self.assertEqual(set(self.policies), MEDIA_SERVICES.keys() | public_ports.keys() | {'media-dns'})
+        self.assertEqual(self.policies['media-dns'], {
+            'podSelector': MEDIA_SELECTOR,
+            'policyTypes': ['Egress'],
+            'egress': [DNS],
+        })
+        for policy, (selector, port) in public_ports.items():
+            with self.subTest(policy=policy):
+                egress, = self.policies[policy]['egress']
+                self.assertEqual(self.policies[policy], {
+                    'podSelector': selector, 'policyTypes': ['Egress'], 'egress': [egress],
+                })
+                peer, = egress['to']
+                self.assertEqual(set(peer), {'ipBlock'})
+                self.assertEqual(peer['ipBlock']['cidr'], '0.0.0.0/0')
+                self.assertEqual(egress['ports'], [{'port': port, 'protocol': 'TCP'}])
+                excluded = [ip_network(cidr) for cidr in peer['ipBlock']['except']]
+                for cidr in ('10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '100.64.0.0/10',
+                             '127.0.0.0/8', '169.254.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4'):
+                    self.assertTrue(any(ip_network(cidr).subnet_of(block) for block in excluded), cidr)
+
+    def test_nodeport_exception_matches_only_remote_nodes_and_named_http_ports(self):
+        policy, = documents(MEDIA_POLICY_ROOT / 'nodeport-forwarding.yaml')
+        self.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
+        self.assertEqual(policy['spec'], {
+            'endpointSelector': MEDIA_SELECTOR,
+            'ingress': [{'fromEntities': ['remote-node'],
+                         'toPorts': [{'ports': [{'port': 'http', 'protocol': 'TCP'}]}]}],
+        })
+
+    def test_candidate_targets_only_media_with_enforcement_disabled(self):
+        candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
+        self.assertEqual(candidate['namespace'], 'media')
+        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
+        cilium, = documents('infra/cilium/helmrelease.yaml')
+        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
