@@ -322,7 +322,7 @@ def check_post_render(raw, rendered):
     assert actual == expected, "post-render changed fields outside qualified edits"
 
 
-def check_scope(changed_paths):
+def check_scope(changed_paths, qualified_retirement_paths=()):
     protected = ("infra/kyverno/", "infra/kyverno-policies/", "infra/observability/", "infra/cilium/")
     # The publisher lives in its own static monitoring subtree and is
     # qualified separately; unrelated observability/kyverno changes remain blocked.
@@ -332,7 +332,7 @@ def check_scope(changed_paths):
                "infra/observability/security-incident-publisher/kustomization.yaml",
                "infra/observability/security-incident-publisher/workload.yaml",
                "infra/observability/security-incident-publisher/publisher.py"}
-    return [p for p in changed_paths if p.startswith(protected) and p not in allowed]
+    return [p for p in changed_paths if p.startswith(protected) and p not in allowed and p not in qualified_retirement_paths]
 
 
 def retired_namespaces(base_ref, paths):
@@ -357,7 +357,64 @@ def retired_namespaces(base_ref, paths):
     return removed
 
 
-def check_assessment_alert(before, after, retired=()):
+BRIDGE = "koito-lastfm-bridge"
+BRIDGE_DEPLOYMENT = "apps/koito/lastfm-bridge.yaml"
+KOITO_SERVICE = "apps/koito/service.yaml"
+SYNC = "infra/observability/gatus-github-issue-sync.py"
+SYNC_RBAC = "infra/observability/gatus-github-issue-sync-rbac.yaml"
+GATUS = "infra/observability/gatus-helmrelease.yaml"
+BRIDGE_ENDPOINT = {
+    "name": BRIDGE, "group": "internal",
+    "url": "http://koito-lastfm-bridge.koito.svc.cluster.local:9078/api/health",
+    "interval": "1m", "conditions": ["[STATUS] == 200"], "alerts": [{"type": "github"}],
+}
+
+
+def qualified_bridge_retirement(base_ref, paths):
+    """Permit only removal of a verified retired workload's exact Gatus wiring."""
+    if BRIDGE_DEPLOYMENT not in paths or (ROOT / BRIDGE_DEPLOYMENT).exists():
+        return set(), False
+
+    def prior(path):
+        return subprocess.check_output(["git", "show", base_ref + ":" + path], cwd=ROOT, text=True)
+
+    def bridge(doc, kind, namespace=None):
+        meta = doc["metadata"]
+        return (doc.get("kind"), namespace or meta.get("namespace"), meta.get("name")) == (
+            kind, "koito", BRIDGE)
+
+    assert any(bridge(doc, "Deployment") for doc in documents(prior(BRIDGE_DEPLOYMENT)))
+    assert any(bridge(doc, "Service") for doc in documents(prior(KOITO_SERVICE)))
+    from kustomize_inputs import production_entries
+    for owner, docs in production_entries(ROOT):
+        ns = owner["spec"].get("targetNamespace")
+        for doc in docs:
+            assert not any(bridge(doc, kind, ns) for kind in ("Deployment", "Service")), (
+                "Retired bridge is still present in Flux")
+
+    allowed = set()
+    if SYNC in paths:
+        pattern = r'^    "alert\(gatus\): internal/koito-lastfm-bridge": \{\n.*?^    \},\n'
+        expected, count = re.subn(pattern, "", prior(SYNC), flags=re.MULTILINE | re.DOTALL)
+        assert count == 1 and expected == (ROOT / SYNC).read_text(), (
+            "Gatus sync changed outside the retired bridge target")
+        allowed.add(SYNC)
+    if SYNC_RBAC in paths:
+        expected = documents(prior(SYNC_RBAC))
+        role, = [doc for doc in expected if doc.get("kind") == "Role"
+                 and doc["metadata"].get("namespace") == "koito"
+                 and doc["metadata"].get("name") == "gatus-github-issue-sync"]
+        rule, = [rule for rule in role["rules"] if rule == {
+            "apiGroups": ["apps"], "resources": ["deployments"],
+            "resourceNames": ["koito", BRIDGE], "verbs": ["get"]}]
+        rule["resourceNames"].remove(BRIDGE)
+        assert expected == documents((ROOT / SYNC_RBAC).read_text()), (
+            "Gatus RBAC changed outside the retired bridge deployment read")
+        allowed.add(SYNC_RBAC)
+    return allowed, GATUS in paths
+
+
+def check_assessment_alert(before, after, retired=(), bridge_retired=False):
     """Only exact reviewed assessment/collector health endpoints may change."""
     expected = {"name": "kubescape-assessments", "group": "cluster",
                 "url": "http://pod-report.homepage.svc.cluster.local:80/kubescape-health.json",
@@ -394,6 +451,10 @@ def check_assessment_alert(before, after, retired=()):
     from urllib.parse import urlsplit
     endpoints = before["spec"]["values"]["config"]["endpoints"]
     retained = after["spec"]["values"]["config"]["endpoints"]
+    if bridge_retired:
+        assert endpoints.count(BRIDGE_ENDPOINT) == 1, "Retired bridge endpoint differs"
+        assert not any(e["name"] == BRIDGE for e in retained), "Retired bridge endpoint still configured"
+        endpoints.remove(BRIDGE_ENDPOINT)
     for endpoint in endpoints[:]:
         host = (urlsplit(endpoint.get("url", "")).hostname or "").split(".")
         if len(host) == 5 and host[2:] == ["svc", "cluster", "local"] and host[1] in retired:
@@ -530,7 +591,9 @@ def run(args):
         # The scope guard protects Kubescape infrastructure work. A Kyverno
         # compatibility-only tooling change does not activate that task scope.
         if scope_guard_required(paths):
-            assert not check_scope(paths), "Protected infrastructure changed"
+            retirement_paths, bridge_retired = qualified_bridge_retirement(args.base_ref, paths)
+            unexpected = check_scope(paths, retirement_paths)
+            assert not unexpected, f"Protected infrastructure changed: {unexpected}"
             policy_source = "infra/kyverno-policies/kustomization.yaml"
             if policy_source in paths:
                 before = yaml.safe_load(subprocess.check_output(["git", "show", args.base_ref + ":" + policy_source], cwd=ROOT))
@@ -549,7 +612,7 @@ def run(args):
             if alert_path in paths:
                 before = yaml.safe_load(subprocess.check_output(["git", "show", args.base_ref + ":" + alert_path], cwd=ROOT))
                 check_assessment_alert(before, yaml.safe_load((ROOT / alert_path).read_text()),
-                                       retired_namespaces(args.base_ref, paths))
+                                       retired_namespaces(args.base_ref, paths), bridge_retired=bridge_retired)
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
     archive = work / f"kubescape-operator-{VERSION}.tgz"

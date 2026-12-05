@@ -27,10 +27,6 @@
       "reason": "Curated public application image; sequential bounded assessment with independent outcome"
     },
     {
-      "identity": "koito/Deployment/koito-lastfm-bridge/multi-scrobbler",
-      "reason": "Curated public application image; sequential bounded assessment with independent outcome"
-    },
-    {
       "identity": "gitea/Deployment/gitea-mcp/mcp",
       "reason": "Curated public application image; sequential bounded assessment with independent outcome"
     },
@@ -77,7 +73,6 @@
     "invoiceninja/deployment-invoiceninja-mysql",
     "invoiceninja/deployment-invoiceninja-redis",
     "koito/deployment-koito",
-    "koito/deployment-koito-lastfm-bridge",
     "media/deployment-jellyfin",
     "media/deployment-jellyseerr",
     "media/deployment-prowlarr",

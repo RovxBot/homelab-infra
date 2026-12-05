@@ -90,7 +90,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/koito-export-lastfm.py',
         'scripts/koito-prepare-lastfm-import.py',
         'scripts/tests/test_koito_audit_lastfm.py',
-        'scripts/tests/test_koito_bridge_manifest.py',
+        'scripts/tests/test_koito_retirement_manifest.py',
         'scripts/tests/test_koito_export_lastfm.py',
         'scripts/tests/test_koito_prepare_lastfm_import.py',
     },

@@ -75,7 +75,7 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertFalse(container["securityContext"]["allowPrivilegeEscalation"])
         self.assertEqual(container["securityContext"]["capabilities"]["drop"],["ALL"])
         self.assertEqual(container["image"],
-            "ghcr.io/rovxbot/security-receiver@sha256:5ca6be935f42c5253913eb199b9cda8cb073f729a49f7e7ecdcee6f0868f340e")
+            "ghcr.io/rovxbot/security-receiver@sha256:7b086d0ea3a0ba708f26dedbeb29ea11783c92ff7cde6bdb1fb474185870088d")
         self.assertEqual(obj["Service"]["spec"]["type"],"ClusterIP")
         self.assertTrue(all(p["httpGet"]["scheme"]=="HTTPS"
                             for p in (container["startupProbe"],container["readinessProbe"],
@@ -154,7 +154,7 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertEqual(koito["rules"],[
             {"apiGroups":[""],"resources":["pods"],"verbs":["get"]},
             {"apiGroups":["apps"],"resources":["replicasets"],"verbs":["get"]},
-            {"apiGroups":["apps"],"resources":["deployments"],"resourceNames":["koito","koito-lastfm-bridge"],"verbs":["get"]}])
+            {"apiGroups":["apps"],"resources":["deployments"],"resourceNames":["koito"],"verbs":["get"]}])
         bindings=[x for x in items if x["kind"].endswith("Binding")]
         self.assertEqual(len(bindings),14)
         for namespace, names in {"monitoring":["gatus"],"stirling-pdf":["stirling-pdf"],"cloudflared":["cloudflared"],"mqtt":["mosquitto"],"security":["vaultwarden"]}.items():

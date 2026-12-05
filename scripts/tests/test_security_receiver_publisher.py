@@ -92,7 +92,7 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(self.receiver.publication("bound-test-token")["incidents"],[])
         result=self.receiver.publication("bound-test-token",private=True)
         self.assertEqual({r["workload"] for r in result["incidents"]},
-                         {"koito/Deployment/koito","koito/Deployment/koito-lastfm-bridge"})
+                         {"koito/Deployment/koito"})
         self.assertNotIn("PRIVATE_",json.dumps(result))
         self.trust.user="system:serviceaccount:monitoring:gatus-github-issue-sync"
         with self.assertRaises(Rejected):

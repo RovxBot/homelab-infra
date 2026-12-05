@@ -75,7 +75,7 @@ metadata:
 rules:
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [koito, koito-lastfm-bridge]
+    resourceNames: [koito]
     verbs: [get]
   - apiGroups: ['']
     resources: [pods, events]

@@ -200,7 +200,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
         },
         'koito': {
-            'test_koito_audit_lastfm', 'test_koito_bridge_manifest',
+            'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
             'test_koito_export_lastfm', 'test_koito_prepare_lastfm_import',
         },
         'longhorn': {
@@ -500,7 +500,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             ('scripts/koito-export-lastfm.py', 'scripts/tests/test_koito_export_lastfm.py', ('koito',)),
             ('scripts/longhorn-upgrade-engines.py', 'scripts/tests/helpers/longhorn_retention.py', ('longhorn',)),
             ('scripts/koito-audit-lastfm.py', 'scripts/longhorn-retire-backup-history.py', ('koito', 'longhorn')),
-            ('scripts/tests/test_longhorn_prune_snapshots.py', 'scripts/tests/test_koito_bridge_manifest.py', ('koito', 'longhorn')),
+            ('scripts/tests/test_longhorn_prune_snapshots.py', 'scripts/tests/test_koito_retirement_manifest.py', ('koito', 'longhorn')),
         ):
             with self.subTest(old=old, new=new):
                 self.assert_ids(self.git_selection([old], [new]),

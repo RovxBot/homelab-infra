@@ -1,11 +1,8 @@
-# Koito with Last.fm as the source
+# Koito and Last.fm history
 
-Players continue scrobbling to **Last.fm user `rovbot`**. Multi-Scrobbler polls
-that account and submits listens to Koito over its internal ListenBrainz API:
-
-```text
-Music players → Last.fm (rovbot) → Multi-Scrobbler → Koito
-```
+For current Koito operation and direct scrobbling, see the
+[Koito Wiki page](https://github.com/RovxBot/homelab-infra/wiki/Koito).
+This runbook documents the historical import tools.
 
 Koito is available at `https://koito.cooked.beer`, using its local `rovbot`
 account. Native Entra OAuth/OIDC and trusted authentication headers are not
@@ -21,23 +18,9 @@ chosen initial setup uses Koito's own login and `KOITO_LOGIN_GATE=true`.
   `VIPS_CONCURRENCY=2` to leave headroom for native image processing.
 - `koito-data`: 20 GiB Longhorn volume mounted at `/etc/koito`; includes the
   SQLite database, import files, uploaded artwork and image cache.
-- `koito-lastfm-bridge-data`: 1 GiB Longhorn volume mounted at `/config`;
-  preserves Multi-Scrobbler's database, duplicate tracking and Last.fm session.
-- Multi-Scrobbler: pinned 0.19.2 image; its web UI is available only through a
-  localhost port-forward. The upstream Node entry point runs directly as a
-  non-root user, bypassing the image's root-only s6 initialization.
-- The bridge runs at one replica after its dedicated Koito token is configured.
-  The token, API key and shared secret are in `secrets/koito.enc.yaml`.
-  For a fresh database, stage the bridge at zero replicas until a new token is
-  generated and encrypted.
+- `koito-lastfm-bridge-data`: retained with historical bridge state.
 
-Neither the bridge nor Koito forwards listens back to Last.fm. The sole
-configured source is Last.fm; the sole client is Koito. Keep existing player
-scrobbling settings unchanged, and avoid adding a second direct Koito source
-for the same plays.
-
-The new PVCs use the existing Longhorn replication and backup configuration.
-Verify their backup coverage after provisioning, using the existing
+Both claims remain in GitOps. Verify their backup coverage after provisioning, using the existing
 [volume backup runbook](longhorn-volume-backups.md). Before a version upgrade
 or large import, take and verify a backup of `koito-data`; single-instance
 SQLite does not support scaling this deployment to multiple writers.
@@ -73,65 +56,10 @@ the account password. `KOITO_LOG_LEVEL=warn` intentionally suppresses an
 upstream INFO log that prints the bootstrap password on first startup. Do
 not enable INFO/DEBUG during the initial creation of the account.
 
-## Connect Last.fm to the bridge
-
-Create a [Last.fm API account](https://www.last.fm/api/account/create) with:
-
-- Application homepage: `https://koito.cooked.beer`
-- Callback URL: `http://localhost:9078/lastfm/callback`
-
-Using the existing SOPS workflow, keep the API key and shared secret in
-`LASTFM_API_KEY` and `LASTFM_SHARED_SECRET` in `secrets/koito.enc.yaml`. Do not
-commit the plaintext account details. Koito also uses `LASTFM_API_KEY` for
-artwork; restart Koito after a later change to that value.
-
-In Koito Settings > API Keys, create a dedicated key labelled
-`Last.fm bridge`. Put its value in `KOITO_API_TOKEN` in the same encrypted
-Secret. The token authenticates the internal bridge even with the login gate
-enabled. Multi-Scrobbler's `KOITO_URL` is the application's **base URL**, with
-no `/apis/listenbrainz` suffix; its native Koito client adds that path.
-
-If the bridge was staged at zero replicas, change `replicas` to `1` in
-`apps/koito/lastfm-bridge.yaml`. Commit the encrypted Secret and replica change,
-and wait for Flux to start the bridge. Establish:
-
-```bash
-kubectl -n koito port-forward deployment/koito-lastfm-bridge 9078:9078
-```
-
-Open `http://localhost:9078`, use the Last.fm source's authentication action,
-sign in to **rovbot**, and authorize the application. The localhost callback
-reaches the bridge through this port-forward. Its session persists on the
-bridge PVC, so subsequent restarts do not require authorization again.
-
-Until authorization succeeds, the bridge's readiness probe and Flux health
-check can report not ready. Its TCP liveness probe deliberately leaves it
-running so the authentication flow can be completed. Once authenticated,
-check `http://localhost:9078/api/health` returns 200 and both the Last.fm source
-and Koito client are ready; then close the port-forward. Gatus checks this
-endpoint internally and alerts if either connection becomes unhealthy.
-
-After the first successful authorization, restart the bridge once to verify
-the saved session and start its discovery worker immediately. In 0.19.2 the
-authorization callback can start polling while the discovery queue waits for
-the next 20-minute heartbeat. Close the old port-forward before restarting:
-
-```bash
-kubectl -n koito rollout restart deployment/koito-lastfm-bridge
-kubectl -n koito rollout status deployment/koito-lastfm-bridge --timeout=5m
-```
-
-Play a track through an existing player. Confirm it appears first in Last.fm,
-then in Koito with the same timestamp, and confirm restarting the bridge does
-not add another copy. The bridge uses its persistent history plus Koito's
-existing listens for duplicate checks. Koito also ignores identical
-track/timestamp inserts; renamed tracks or different metadata can still need
-manual reconciliation.
-
 ## Import all history
 
-Start the live bridge before the full export to cover plays during a long
-import. Use the included exporter, which reads every page of
+The exporter requires a Last.fm API key with recent-track read access.
+You can use an existing export for import. For a backfill, the exporter reads every page of
 `user.getRecentTracks`, fixes the end timestamp, excludes now-playing entries,
 retries temporary failures, and verifies the completed count against Last.fm.
 Only a complete export is published. It never writes scrobbles to Last.fm.
@@ -233,7 +161,7 @@ For a bulk recovery, temporarily pause network enrichment through GitOps:
 set `KOITO_DISABLE_MUSICBRAINZ`, `KOITO_DISABLE_DEEZER` and
 `KOITO_DISABLE_COVER_ART_ARCHIVE` to `true`, and temporarily replace the
 `KOITO_LASTFM_API_KEY` environment reference with `value: ""`. This leaves
-the encrypted Last.fm credentials and the live polling bridge intact. Existing
+the encrypted Last.fm credentials intact. Existing
 artwork stays on the volume. After **every batch** completes, restore all three
 disable flags to `false` and restore `KOITO_LASTFM_API_KEY` from the Secret.
 The rollout starts metadata and missing-artwork backfills with the normal
@@ -244,8 +172,7 @@ artists; existing aliases and supplied MusicBrainz IDs are retained. Last.fm
 does not supply track duration, so hours listened may initially be incomplete;
 Koito's MusicBrainz backfill and future listens can fill durations where available.
 
-The bridge replays up to 200 recent listens on startup; this is not a complete
-history recovery mechanism after a long outage. Re-run the exporter with
+For a missed interval and an eligible Last.fm API key, re-run the exporter with
 `--after-unix <timestamp-before-the-gap>` and a new `recenttracks` filename
 to import a missed interval. Include a small overlap and verify the resulting
 counts and timestamps.
@@ -268,8 +195,7 @@ if the cache approaches its capacity.
 
 ## Rollback
 
-To stop polling, return the bridge to zero replicas in Git; Last.fm continues
-receiving plays from existing players. To withdraw web access, remove the
+Keep both PVCs when retiring the bridge. To withdraw web access, remove the
 Koito tunnel route and its DNS record, and remove the Homepage/Gatus entries.
 Keep the application manifests and PVCs while investigating so Flux pruning
 does not delete the data claims. Restore the verified data backup before
@@ -279,6 +205,4 @@ downgrading across a database or image-cache migration.
 
 - [Koito configuration](https://koito.io/reference/configuration/)
 - [Koito history import format](https://koito.io/guides/importing/)
-- [Multi-Scrobbler Last.fm source](https://foxxmd.github.io/multi-scrobbler/configuration/sources/lastfm-source/)
-- [Multi-Scrobbler Koito client](https://foxxmd.github.io/multi-scrobbler/configuration/clients/koito/)
 - [Last.fm user.getRecentTracks](https://www.last.fm/api/show/user.getRecentTracks)

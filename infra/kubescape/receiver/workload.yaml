@@ -67,7 +67,7 @@ spec:
         - name: receiver
           # Candidate immutable digest; receiver-image CI must qualify and verify
           # anonymous retrieval before this change is merged.
-          image: ghcr.io/rovxbot/security-receiver@sha256:5ca6be935f42c5253913eb199b9cda8cb073f729a49f7e7ecdcee6f0868f340e
+          image: ghcr.io/rovxbot/security-receiver@sha256:7b086d0ea3a0ba708f26dedbeb29ea11783c92ff7cde6bdb1fb474185870088d
           imagePullPolicy: IfNotPresent
           args: ["--config", "/config/config.json"]
           ports:

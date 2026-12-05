@@ -217,13 +217,6 @@ TARGETS = {
         "guidance": "Check Koito readiness, its data volume and the apps-koito reconciliation.",
         "recovery": "Koito /apis/web/v1/health returns HTTP 200 for two fresh successful Gatus samples.",
     },
-    "alert(gatus): internal/koito-lastfm-bridge": {
-        "workloads": (workload("koito", "koito-lastfm-bridge"),),
-        "flux": (("flux-system", "kustomizations", "apps-koito"),),
-        "guidance": "Inspect bridge readiness and Service endpoints; verify its Koito and Last.fm dependencies locally. "
-                    "Never copy authentication responses, configuration secrets or raw logs to the issue.",
-        "recovery": "The bridge /api/health returns HTTP 200 for two fresh successful Gatus samples.",
-    },
     "alert(gatus): internal/gitea-backup": {
         "workloads": (workload("gitea", "gitea-protection"),),
         "flux": (("flux-system", "kustomizations", "apps-gitea"),),
