@@ -12,6 +12,7 @@ resources:
   - infrastructure/cilium-kustomization.yaml
   - infrastructure/cloudflared-policies-kustomization.yaml
   - apps/apps-kustomization.yaml
+  - apps/immich-policies-kustomization.yaml
   - apps/arr-kustomization.yaml
   - apps/homepage-kustomization.yaml
   - apps/grimguzzler-registration-kustomization.yaml
