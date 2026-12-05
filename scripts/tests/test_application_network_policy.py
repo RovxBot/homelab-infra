@@ -1,4 +1,4 @@
-"""Guard Immich and Invoice Ninja policy contracts before Cilium activation."""
+"""Guard application policy contracts before Cilium activation."""
 
 from ipaddress import ip_network
 from pathlib import Path
@@ -37,6 +37,8 @@ def tcp_rule(direction, port, *peers):
 GATUS = pod_peer({'app.kubernetes.io/instance': 'gatus', 'app.kubernetes.io/name': 'gatus'}, 'monitoring')
 DNS = tcp_rule('to', 53, pod_peer({'k8s-app': 'kube-dns'}, 'kube-system'))
 DNS['ports'].append({'port': 53, 'protocol': 'UDP'})
+CLOUDFLARED = pod_peer({'app': 'cloudflared'}, 'cloudflared')
+HOMEPAGE = pod_peer({'app': 'homepage'}, 'homepage')
 
 
 class ApplicationNetworkPolicyTests(unittest.TestCase):
@@ -190,3 +192,119 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                           documents(f'apps/{app}/kustomization.yaml')[0]['resources'])
         self.assertIn('restic-immich-photos.yaml',
                       documents('infra/backups/kustomization.yaml')[0]['resources'])
+
+
+class KoitoMemosStirlingWgerPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.policies = {
+            namespace: {doc['metadata']['name']: doc['spec']
+                        for doc in documents(f'apps/{namespace}/networkpolicies.yaml')}
+            for namespace in ('koito', 'memos', 'stirling-pdf', 'wger')
+        }
+
+    def assert_dns(self, rule):
+        self.assertEqual(rule['to'], DNS['to'])
+        self.assertCountEqual(rule['ports'], DNS['ports'])
+
+    def assert_public_web(self, rule, ports):
+        self.assertCountEqual(rule['ports'], [{'port': port, 'protocol': 'TCP'} for port in ports])
+        peer, = rule['to']
+        self.assertEqual(set(peer), {'ipBlock'})
+        self.assertEqual(peer['ipBlock']['cidr'], '0.0.0.0/0')
+        exclusions = [ip_network(cidr) for cidr in peer['ipBlock']['except']]
+        for cidr in ('10.245.0.0/16', '10.96.0.0/12', '10.77.0.0/24', '192.168.1.0/24',
+                     '172.16.0.0/12', '100.64.0.0/10', '169.254.0.0/16', '127.0.0.0/8',
+                     '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4'):
+            with self.subTest(cidr=cidr):
+                self.assertTrue(any(ip_network(cidr).subnet_of(block) for block in exclusions))
+
+    def assert_app_selector(self, spec, *apps):
+        if len(apps) == 1:
+            self.assertEqual(spec['podSelector'], {'matchLabels': {'app': apps[0]}})
+        else:
+            self.assertEqual(spec['podSelector'], {'matchExpressions': [
+                {'key': 'app', 'operator': 'In', 'values': list(apps)},
+            ]})
+
+    def test_single_workloads_keep_ingress_and_allow_only_dns_and_public_web(self):
+        for namespace, port, peers in (
+                ('koito', 4110, (CLOUDFLARED, GATUS, HOMEPAGE)),
+                ('memos', 5230, (CLOUDFLARED, GATUS)),
+                ('stirling-pdf', 8080, (CLOUDFLARED, GATUS, HOMEPAGE))):
+            with self.subTest(app=namespace):
+                policies = self.policies[namespace]
+                self.assertEqual(set(policies), {f'{namespace}-ingress'})
+                spec = policies[f'{namespace}-ingress']
+                self.assert_app_selector(spec, namespace)
+                self.assertCountEqual(spec['policyTypes'], ['Ingress', 'Egress'])
+                self.assertEqual(spec['ingress'], [tcp_rule('from', port, *peers)])
+                dns, public_web = spec['egress']
+                self.assert_dns(dns)
+                self.assert_public_web(public_web, (80, 443))
+
+    def test_wger_ingress_reciprocates_the_proxy_and_database_paths(self):
+        policies = self.policies['wger']
+        self.assertEqual(set(policies), {
+            'wger-ingress', 'wger-web-ingress', 'wger-powersync-ingress', 'wger-postgres-ingress',
+            'wger-redis-ingress', 'wger-celery-ingress', 'wger-data-egress', 'wger-dns-egress',
+            'wger-external-egress',
+        })
+        for app, port, clients, gatus in (
+                ('wger-web', 8000, ['wger', 'wger-powersync'], False),
+                ('wger-postgres', 5432,
+                 ['wger-web', 'wger-celery-worker', 'wger-celery-beat', 'wger-powersync'], True),
+                ('wger-redis', 6379, ['wger-web', 'wger-celery-worker', 'wger-celery-beat'], True)):
+            spec = policies[f'{app}-ingress']
+            self.assert_app_selector(spec, app)
+            expected = [{'podSelector': {'matchExpressions': [
+                {'key': 'app', 'operator': 'In', 'values': clients},
+            ]}}]
+            if gatus:
+                expected.append(GATUS)
+            self.assertEqual(spec['ingress'], [tcp_rule('from', port, *expected)])
+        self.assertEqual(policies['wger-ingress']['ingress'], [tcp_rule('from', 8080, CLOUDFLARED, GATUS)])
+        self.assertEqual(policies['wger-powersync-ingress']['ingress'],
+                         [tcp_rule('from', 8080, pod_peer({'app': 'wger'}))])
+        celery = policies['wger-celery-ingress']
+        self.assert_app_selector(celery, 'wger-celery-worker', 'wger-celery-beat')
+        self.assertEqual(celery['policyTypes'], ['Ingress'])
+        self.assertEqual(celery['ingress'], [])
+
+    def test_wger_egress_scopes_dns_upstreams_and_external_https(self):
+        policies = self.policies['wger']
+        for policy, apps, destinations in (
+                ('wger-ingress', ('wger',), {'wger-web': 8000, 'wger-powersync': 8080}),
+                ('wger-powersync-ingress', ('wger-powersync',), {'wger-postgres': 5432, 'wger-web': 8000}),
+                ('wger-data-egress', ('wger-web', 'wger-celery-worker', 'wger-celery-beat'),
+                 {'wger-postgres': 5432, 'wger-redis': 6379}),
+                ('wger-postgres-ingress', ('wger-postgres',), {}),
+                ('wger-redis-ingress', ('wger-redis',), {})):
+            with self.subTest(policy=policy):
+                spec = policies[policy]
+                self.assert_app_selector(spec, *apps)
+                self.assertIn('Egress', spec['policyTypes'])
+                self.assertCountEqual(spec['egress'], [
+                    tcp_rule('to', port, pod_peer({'app': app})) for app, port in destinations.items()
+                ])
+        dns = policies['wger-dns-egress']
+        self.assert_app_selector(dns, 'wger', 'wger-web', 'wger-powersync',
+                                 'wger-celery-worker', 'wger-celery-beat')
+        self.assertEqual(dns['policyTypes'], ['Egress'])
+        dns_rule, = dns['egress']
+        self.assert_dns(dns_rule)
+        external = policies['wger-external-egress']
+        self.assert_app_selector(external, 'wger-web', 'wger-celery-worker')
+        self.assertEqual(external['policyTypes'], ['Egress'])
+        public_web, = external['egress']
+        self.assert_public_web(public_web, (443,))
+
+    def test_policy_sources_render_in_existing_apps_with_unchanged_enforcement(self):
+        for namespace in self.policies:
+            with self.subTest(app=namespace):
+                self.assertIn('networkpolicies.yaml',
+                              documents(f'apps/{namespace}/kustomization.yaml')[0]['resources'])
+                ns, = documents(f'apps/{namespace}/namespace.yaml')
+                self.assertNotIn('homelab.cooked.beer/bootstrap', ns['metadata'].get('labels', {}))
+        cilium, = documents('infra/cilium/helmrelease.yaml')
+        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
