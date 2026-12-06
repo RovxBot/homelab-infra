@@ -119,11 +119,18 @@ class CombinedGraphTests(unittest.TestCase):
         flux_root = 'clusters/home/flux-system/policies'
         flux_policy = resource('CiliumNetworkPolicy', 'flux-source-controller-connectivity-candidate',
                                'flux-system', 'cilium.io/v2')
+        cert_manager_root = 'infra/cert-manager/connectivity'
+        cert_manager_policy = resource('CiliumNetworkPolicy', 'cert-manager-controller-connectivity-candidate',
+                                       'cert-manager', 'cilium.io/v2')
+        cert_manager_fixture_root = cert_manager_root + '/staging'
+        cert_manager_fixture = resource('Certificate', 'connectivity-staging', 'cert-manager-connectivity-fixture',
+                                        'cert-manager.io/v1')
         rendered = {root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
                     media_root: [media_policy], home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
                     zabbix_root: [zabbix_policy], gatus_root: [gatus_policy],
-                    kyverno_root: [kyverno_policy]}
+                    kyverno_root: [kyverno_policy], cert_manager_root: [cert_manager_policy],
+                    cert_manager_fixture_root: [cert_manager_fixture]}
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -134,6 +141,10 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [{**canary, 'spec': {'suspend': False}}]),
                       owner('flux-policies', [], path='./' + flux_root),
                       owner('flux-system', [flux_policy]),
+                      owner('cert-manager-connectivity', [], path='./' + cert_manager_root),
+                      owner('infrastructure', [cert_manager_policy]),
+                      owner('cert-manager-fixture', [], path='./' + cert_manager_fixture_root),
+                      owner('infrastructure', [cert_manager_fixture]),
                       owner('pilot', [], path='./' + pilot_root),
                       owner('other', [pilot]),
                       owner('other', [pilot_policy]),

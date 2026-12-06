@@ -1,0 +1,22 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: connectivity-staging
+  namespace: cert-manager-connectivity-fixture
+  labels:
+    homelab.cooked.beer/owner: sam
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: connectivity-staging-account
+    solvers:
+      - selector:
+          dnsNames:
+            - kubernetes-mcp-pilot.internal.cooked.beer
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: connectivity-staging-dns01
+              key: api-token
