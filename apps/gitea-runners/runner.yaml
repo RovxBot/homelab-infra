@@ -60,7 +60,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: runner
-          image: docker.gitea.com/runner:5.4.1@sha256:a19f8dd10e66398e77429806e4fe10587cc7e9bade450f069cf5ad525d8a2b5d
+          image: docker.gitea.com/runner:6.1.0@sha256:09501115b020db95120141bd79ef51fb310f18ef6190f082f8b48a6170c08a2e
           command: [/bin/bash, -ec]
           args:
             - |
