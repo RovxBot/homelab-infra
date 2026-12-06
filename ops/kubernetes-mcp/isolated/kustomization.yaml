@@ -32,6 +32,11 @@ patches:
       - op: add
         path: /spec/egress/1/ports/-
         value: {port: 8444, protocol: TCP}
+      - op: test
+        path: /spec/egress/0/to/0/podSelector/matchLabels/k8s-app
+        value: kube-dns
+      - op: remove
+        path: /spec/egress/0
   - patch: |-
       apiVersion: apps/v1
       kind: Deployment
