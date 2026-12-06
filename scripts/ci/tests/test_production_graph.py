@@ -29,6 +29,15 @@ def wotlk():
     return [owner('infrastructure', [copy.deepcopy(ns)]), owner('apps-wotlk', [ns])]
 
 
+def isolated_mcp_policies():
+    return [
+        resource('CiliumNetworkPolicy', 'kubernetes-mcp-isolated-origin',
+                 'diagnostics-pilot', 'cilium.io/v2'),
+        resource('CiliumNetworkPolicy', 'cloudflared-mcp-isolated-dns-and-probes',
+                 'cloudflared-mcp', 'cilium.io/v2'),
+    ]
+
+
 def consumer(name='example', namespace='app'):
     return resource('Deployment', name, namespace, 'apps/v1',
                     spec={'template': {'spec': {'containers': [{'env': [{'valueFrom': {
@@ -149,6 +158,7 @@ class CombinedGraphTests(unittest.TestCase):
         longhorn_policy = resource('CiliumNetworkPolicy', 'longhorn-manager-connectivity-candidate',
                                    'longhorn-system', 'cilium.io/v2')
         rendered[longhorn_root] = [longhorn_policy]
+        rendered['ops/kubernetes-mcp/isolated'] = isolated_mcp_policies()
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -192,6 +202,42 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('longhorn-connectivity', [], path='./' + longhorn_root)):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
+
+    def test_isolated_mcp_excludes_production_root_and_policy_identities(self):
+        root = 'ops/kubernetes-mcp/isolated'
+        connector_path = './infra/cloudflared-mcp'
+        shared = [
+            resource('Namespace', 'cloudflared-mcp', None),
+            resource('Deployment', 'cloudflared-mcp', 'cloudflared-mcp', 'apps/v1'),
+            resource('NetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp', 'networking.k8s.io/v1'),
+        ]
+        policies = isolated_mcp_policies()
+        pilot_namespace = resource('Namespace', 'diagnostics-pilot', None)
+        rendered = {root: shared + policies + [pilot_namespace]}
+        connector = owner('cloudflared-mcp', shared, path=connector_path, suspend=True)
+        credentials = owner('kubernetes-mcp-dns01', [pilot_namespace],
+                            path='./infra/kubernetes-mcp/pilot/certificates/credentials')
+        unrelated_errors = graph.validate_isolation(rendered, [])
+        self.assertNotIn(f'Missing isolated render: {root}', unrelated_errors)
+        self.assertEqual(graph.validate_isolation(rendered, [connector, credentials]), unrelated_errors)
+        self.assertIn(f'Missing isolated render: {root}', graph.validate_isolation({}, [connector]))
+
+        blocked = f'Isolated fixture included in production: {root}'
+        direct = owner('isolated-mcp', [], path='./' + root, suspend=True)
+        self.assertIn(blocked, graph.validate_isolation(rendered, [connector, direct]))
+        for policy in policies:
+            with self.subTest(policy=policy['metadata']['name']):
+                copied = {**policy, 'spec': {'egress': []}}
+                for entry in (owner('other', [copied]), owner('cloudflared-mcp', shared + [copied],
+                                                           path=connector_path, suspend=True)):
+                    self.assertIn(blocked, graph.validate_isolation(rendered, [entry]))
+
+        for entry in (owner('other', shared, path=connector_path, suspend=True),
+                      owner('cloudflared-mcp', shared, suspend=True),
+                      owner('cloudflared-mcp', shared, path=connector_path, suspend=False),
+                      owner('other', [pilot_namespace])):
+            with self.subTest(owner=entry[0]):
+                self.assertIn(blocked, graph.validate_isolation(rendered, [entry]))
 
     def test_valid_cross_owner_reference(self):
         entries = [owner('consumer', [consumer()]), owner('secrets', [resource(name='credentials')])]

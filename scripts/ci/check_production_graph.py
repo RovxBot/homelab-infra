@@ -45,6 +45,7 @@ SCOPE_GROUPS = {
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
+ISOLATED_MCP_ROOT = 'ops/kubernetes-mcp/isolated'
 ISOLATED_ROOTS = {
     'clusters/home/apps/dashboard-security/policies',
     'clusters/home/apps/home-automation/policies',
@@ -61,9 +62,19 @@ ISOLATED_ROOTS = {
     'infra/observability/policies',
     'infra/zabbix/policies',
     'ops/kubelet-serving-trust/canary',
+    ISOLATED_MCP_ROOT,
     'ops/network-policy/api-connectivity',
     'ops/network-policy/storage-qualification',
 }
+# The isolated overlay reuses these identities with fixture-specific patches.
+MCP_CONNECTOR_ROOT = 'infra/cloudflared-mcp'
+MCP_CONNECTOR_IDENTITIES = {
+    ('', 'Namespace', '', 'cloudflared-mcp'),
+    ('apps', 'Deployment', 'cloudflared-mcp', 'cloudflared-mcp'),
+    ('networking.k8s.io', 'NetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp'),
+}
+MCP_CREDENTIALS_ROOT = 'infra/kubernetes-mcp/pilot/certificates/credentials'
+MCP_PILOT_NAMESPACE = ('', 'Namespace', '', 'diagnostics-pilot')
 CILIUM = ('flux-system', 'cilium')
 
 
@@ -110,13 +121,29 @@ def validate_isolation(rendered, entries):
     errors = []
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
                         [doc for root in ISOLATED_ROOTS for doc in rendered.get(root, [])])
-    production = {normalized_resource(ks, doc, scopes)[0] for ks, docs in entries for doc in docs}
-    owners = {Path(ks['spec']['path']).as_posix() for ks, _ in entries}
+    production = set()
+    isolated_mcp_conflicts = set()
+    owners = set()
+    for ks, docs in entries:
+        path = Path(ks['spec']['path']).as_posix()
+        owners.add(path)
+        identities = {normalized_resource(ks, doc, scopes)[0] for doc in docs}
+        production.update(identities)
+        meta = ks['metadata']
+        if (path == MCP_CONNECTOR_ROOT and meta.get('namespace') == 'flux-system'
+                and meta['name'] == 'cloudflared-mcp' and ks['spec'].get('suspend') is True):
+            identities -= MCP_CONNECTOR_IDENTITIES
+        if (path == MCP_CREDENTIALS_ROOT and meta.get('namespace') == 'flux-system'
+                and meta['name'] == 'kubernetes-mcp-dns01'):
+            # The standalone fixture consumes this Namespace document only.
+            identities.discard(MCP_PILOT_NAMESPACE)
+        isolated_mcp_conflicts.update(identities)
     for root in ISOLATED_ROOTS:
+        conflicts = isolated_mcp_conflicts if root == ISOLATED_MCP_ROOT else production
         if not rendered.get(root):
             errors.append(f'Missing isolated render: {root}')
         elif root in owners or any(normalized_resource({'spec': {}}, doc, scopes)[0]
-                                   in production for doc in rendered[root]):
+                                   in conflicts for doc in rendered[root]):
             errors.append(f'Isolated fixture included in production: {root}')
     return errors
 

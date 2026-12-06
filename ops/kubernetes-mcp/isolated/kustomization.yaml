@@ -1,0 +1,101 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../infra/kubernetes-mcp/pilot
+  - ../../../infra/kubernetes-mcp/pilot/certificates/credentials/namespace.yaml
+  - ../../../infra/cloudflared-mcp/namespace.yaml
+  - ../../../infra/cloudflared-mcp/deployment.yaml
+  - ../../../infra/cloudflared-mcp/networkpolicy.yaml
+  - policies.yaml
+configMapGenerator:
+  - name: cloudflared-mcp-dns
+    namespace: cloudflared-mcp
+    files: [Corefile]
+patches:
+  - patch: |-
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: kubernetes-mcp-pilot
+        namespace: diagnostics-pilot
+      $patch: delete
+  - target:
+      kind: NetworkPolicy
+      name: cloudflared-mcp
+      namespace: cloudflared-mcp
+    patch: |-
+      - op: replace
+        path: /spec/ingress
+        value: []
+      - op: test
+        path: /spec/egress/1/ports/0/port
+        value: 8443
+      - op: add
+        path: /spec/egress/1/ports/-
+        value: {port: 8444, protocol: TCP}
+      - op: test
+        path: /spec/egress/0/to/0/podSelector/matchLabels/k8s-app
+        value: kube-dns
+      - op: remove
+        path: /spec/egress/0
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: cloudflared-mcp
+        namespace: cloudflared-mcp
+      spec:
+        replicas: 0
+        template:
+          spec:
+            volumes:
+              - name: credentials
+                secret:
+                  secretName: cloudflared-mcp-isolated-credentials
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: kubernetes-mcp-pilot
+        namespace: diagnostics-pilot
+      spec:
+        template:
+          spec:
+            dnsPolicy: None
+            dnsConfig:
+              # Match the standalone K3s DNS address. The shorter search list
+              # keeps the API hostname from hitting denied namespace suffixes.
+              nameservers: ['10.43.0.10']
+              searches: [cluster.local]
+              options:
+                - name: ndots
+                  value: '1'
+            volumes:
+              - name: oauth
+                secret:
+                  secretName: kubernetes-mcp-isolated-oauth
+            containers:
+              - name: mcp
+                image: ghcr.io/rovxbot/kubernetes-mcp@sha256:b127d3f71912e4cdab7ae8d0ac0f4ce0588db88462bf0cadf479e173bc4b2836
+                startupProbe:
+                  httpGet: null
+                  timeoutSeconds: 5
+                  exec: &health
+                    # Probe the same container over loopback without allowing the node to reach the origin.
+                    command:
+                      - python
+                      - -c
+                      - |
+                        import http.client, ssl
+                        client = http.client.HTTPSConnection('127.0.0.1', 8443, timeout=3,
+                            context=ssl._create_unverified_context())
+                        client.request('GET', '/healthz')
+                        raise SystemExit(client.getresponse().status != 200)
+                readinessProbe:
+                  httpGet: null
+                  timeoutSeconds: 5
+                  exec: *health
+                livenessProbe:
+                  httpGet: null
+                  timeoutSeconds: 5
+                  exec: *health

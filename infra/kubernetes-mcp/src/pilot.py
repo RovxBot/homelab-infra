@@ -26,7 +26,6 @@ from server import PUBLIC_BASE, RestrictedAzureProvider, make_app
 
 PILOT_PATH = '/kubernetes-portal'
 PUBLIC_HOST = urlsplit(PUBLIC_BASE).hostname
-PILOT_ISSUER = f'https://{PUBLIC_HOST}{PILOT_PATH}'
 AUTH_METADATA = '/.well-known/oauth-authorization-server' + PILOT_PATH
 MCP_PATH = PILOT_PATH + '/mcp'
 RESOURCE_METADATA = '/.well-known/oauth-protected-resource' + MCP_PATH
@@ -40,6 +39,12 @@ PRIVATE_PORT = 8443
 OAUTH_PORT = 8444
 
 
+def is_dns_hostname(host):
+    labels = host.split('.')
+    return (len(host) <= 253 and len(labels) >= 2 and not labels[-1].isdigit() and
+            all(re.fullmatch(NAMESPACE, label) for label in labels))
+
+
 def oauth_error(error):
     return JSONResponse({'error': error}, status_code=400, headers={'Cache-Control': 'no-store'})
 
@@ -47,15 +52,14 @@ def oauth_error(error):
 class PilotOAuth(RestrictedAzureProvider):
     """One confidential portal client. Every grant still requires Entra user auth."""
 
-    def __init__(self, *, private_host, cloudflare_id, cloudflare_secret, owner_id, **kwargs):
-        labels = private_host.split('.')
-        if (len(private_host) > 253 or len(labels) < 2 or labels[-1].isdigit() or
-                not all(re.fullmatch(NAMESPACE, label) for label in labels) or private_host == PUBLIC_HOST):
-            raise ValueError('An exact and separate private DNS hostname is required')
+    def __init__(self, *, private_host, cloudflare_id, cloudflare_secret, owner_id, public_host=PUBLIC_HOST, **kwargs):
+        if not is_dns_hostname(private_host) or not is_dns_hostname(public_host) or private_host == public_host:
+            raise ValueError('Distinct exact public and private DNS hostnames are required')
         if (not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', cloudflare_id) or
                 not re.fullmatch(r'[A-Za-z0-9_-]{32,128}', cloudflare_secret)):
             raise ValueError('A confidential portal OAuth client is required')
         self.private_host = private_host
+        self.public_host = public_host
         self.resource = f'https://{private_host}{MCP_PATH}'
         self.token_exchange_lock = Lock()
         self.portal_client = OAuthClientInformationFull(
@@ -64,7 +68,7 @@ class PilotOAuth(RestrictedAzureProvider):
             grant_types=['authorization_code', 'refresh_token'], response_types=['code'], scope=SCOPE,
         )
         super().__init__(
-            allowed_user_ids={str(UUID(owner_id))}, required_scopes=[SCOPE], base_url=PILOT_ISSUER,
+            allowed_user_ids={str(UUID(owner_id))}, required_scopes=[SCOPE], base_url=f'https://{public_host}{PILOT_PATH}',
             resource_base_url=f'https://{private_host}{PILOT_PATH}',
             allowed_client_redirect_uris=[CLOUDFLARE_CALLBACK], require_authorization_consent=True,
             enable_cimd=False, forward_resource=False,
@@ -155,12 +159,12 @@ class PilotOAuth(RestrictedAzureProvider):
 
 
 class PilotHosts:
-    def __init__(self, app, private_host, private_port, oauth_port):
+    def __init__(self, app, private_host, public_host, private_port, oauth_port):
         self.app = app
         self.private_port = private_port
         self.paths = {
             (private_port, private_host.encode()): PRIVATE_PATHS,
-            (oauth_port, PUBLIC_HOST.encode()): PUBLIC_PATHS,
+            (oauth_port, public_host.encode()): PUBLIC_PATHS,
         }
 
     async def __call__(self, scope, receive, send):
@@ -181,13 +185,14 @@ class PilotHosts:
 def make_pilot_app(auth, client=None):
     diagnostics = Diagnostics(allowed_namespaces={FIXTURE_NAMESPACE}, allowed_resources=PILOT_RESOURCES,
                               allow_logs=False, client=client)
-    return PilotHosts(make_app(auth, diagnostics), auth.private_host, PRIVATE_PORT, OAUTH_PORT)
+    return PilotHosts(make_app(auth, diagnostics), auth.private_host, auth.public_host, PRIVATE_PORT, OAUTH_PORT)
 
 
 def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
     config = json.loads((directory / 'config.json').read_text())
     return PilotOAuth(
         private_host=config['private_host'], tenant_id=config['tenant_id'],
+        public_host=config.get('public_host', PUBLIC_HOST),
         client_id=config['client_id'], owner_id=config['owner_id'], cloudflare_id=config['cloudflare_id'],
         client_secret=(directory / 'client-secret').read_text().strip(),
         cloudflare_secret=(directory / 'cloudflare-secret').read_text().strip(),

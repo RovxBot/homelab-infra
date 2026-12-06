@@ -29,7 +29,7 @@ from key_value.aio.stores.memory import MemoryStore
 import diagnostics
 from diagnostics import LogQuery
 from pilot import (
-    AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_ISSUER, PILOT_RESOURCES,
+    AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_RESOURCES,
     OAUTH_PORT, PILOT_PATH, PRIVATE_PATHS, PRIVATE_PORT, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA,
     SCOPE, PilotHosts, PilotOAuth, make_pilot_app,
 )
@@ -37,6 +37,7 @@ from pilot_tls import PilotTLS
 from server import CHATGPT_CALLBACK, PUBLIC_BASE, StrictAzureJWTVerifier
 
 PRIVATE_HOST = 'pilot.example.invalid'
+PILOT_ISSUER = f'https://{PUBLIC_HOST}{PILOT_PATH}'
 CLIENT_ID = 'test-cloudflare-client'
 CLIENT_SECRET = 'test-only-cloudflare-client-secret-fixture'
 OWNER = '00000000-0000-0000-0000-000000000003'
@@ -58,11 +59,11 @@ def auth():
     return new_pilot_auth()
 
 
-def new_pilot_auth():
+def new_pilot_auth(**kwargs):
     return PilotOAuth(
         private_host=PRIVATE_HOST, cloudflare_id=CLIENT_ID, cloudflare_secret=CLIENT_SECRET, owner_id=OWNER,
         tenant_id=TENANT, client_id=ENTRA_CLIENT, client_secret='test-only-entra-secret',
-        jwt_signing_key='test-only-signing-key-for-pilot', client_storage=MemoryStore(),
+        jwt_signing_key='test-only-signing-key-for-pilot', client_storage=MemoryStore(), **kwargs,
     )
 
 
@@ -249,6 +250,29 @@ async def test_pilot_discovery_and_host_boundaries(auth, browser):
                     f'https://unexpected.example.invalid{MCP_PATH}'):
             assert (await browser.get(url, headers={'X-Forwarded-Host': PRIVATE_HOST})).status_code == 404
         assert (await browser.post(PILOT_ISSUER + '/register', json=authorize_params(auth))).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_pilot_has_a_dedicated_public_issuer(backend):
+    public_host = 'oauth.example.invalid'
+    auth = new_pilot_auth(public_host=public_host)
+    issuer = f'https://{public_host}{PILOT_PATH}'
+    async with httpx.AsyncClient(transport=pilot_transport(make_pilot_app(auth, backend[0]))) as client:
+        metadata = (await client.get(f'https://{public_host}{AUTH_METADATA}')).json()
+        assert metadata['issuer'] == issuer
+        assert metadata['authorization_endpoint'] == issuer + '/authorize'
+        assert metadata['token_endpoint'] == issuer + '/token'
+        resource = (await client.get(f'https://{PRIVATE_HOST}{RESOURCE_METADATA}')).json()
+        assert resource['authorization_servers'] == [issuer]
+        for url in (f'https://{PUBLIC_HOST}{AUTH_METADATA}', f'https://{public_host}{MCP_PATH}',
+                    f'https://{PRIVATE_HOST}{AUTH_METADATA}'):
+            assert (await client.get(url)).status_code == 404
+
+
+@pytest.mark.parametrize('public_host', [PRIVATE_HOST, 'oauth.example.invalid/path', '*.example.invalid', '127.0.0.1'])
+def test_pilot_rejects_invalid_public_hostnames(public_host):
+    with pytest.raises(ValueError, match='Distinct exact public and private DNS hostnames'):
+        new_pilot_auth(public_host=public_host)
 
 
 @pytest.mark.asyncio
@@ -452,7 +476,7 @@ async def test_projected_tls_rotation_preserves_grants(app, auth, browser, entra
     project('..first', first, key_a)
     tls = PilotTLS(tmp_path, PRIVATE_HOST)
     port, oauth_port = (listener.getsockname()[1] for listener in pilot_sockets)
-    network_app = PilotHosts(app.app, PRIVATE_HOST, port, oauth_port)
+    network_app = PilotHosts(app.app, PRIVATE_HOST, PUBLIC_HOST, port, oauth_port)
     server = uvicorn.Server(uvicorn.Config(
         network_app, log_level='warning', proxy_headers=False,
         ssl_context_factory=lambda config, default: tls.listener,

@@ -1,0 +1,18 @@
+# Candidate rules for the isolated private hostname only. Set actual precedence in Cloudflare.
+# Allow the exact portal routes before the host-wide block and check Do Not Inspect rules separately.
+- name: Isolated Kubernetes MCP allow portal paths
+  enabled: false
+  filters: [http]
+  action: allow
+  traffic: >-
+    http.request.host == "kubernetes-mcp-pilot.example.invalid" and
+    net.onramp.type == "mcp_portal" and
+    http.request.uri.path in {"/.well-known/oauth-protected-resource/kubernetes-portal/mcp" "/kubernetes-portal/mcp"}
+  rule_settings:
+    untrusted_cert:
+      action: block
+- name: Isolated Kubernetes MCP block remaining private host traffic
+  enabled: false
+  filters: [http]
+  action: block
+  traffic: http.request.host == "kubernetes-mcp-pilot.example.invalid"
