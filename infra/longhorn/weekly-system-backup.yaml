@@ -51,6 +51,8 @@ metadata:
 spec:
   schedule: "15 4 * * 0"
   timeZone: Etc/UTC
+  # Hold capture until the legacy scheduler is gone and cutover is reviewed.
+  suspend: true
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 2

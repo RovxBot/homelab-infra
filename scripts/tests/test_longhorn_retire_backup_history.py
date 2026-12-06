@@ -400,6 +400,33 @@ class WeeklyCapture(unittest.TestCase):
         self.assertIn("Ready", output.call_args.args[0])
 
     @mock.patch("builtins.print")
+    def test_create_commits_before_response_is_lost(self, output):
+        def request(path, body=None, **options):
+            result = self.request(path, body, **options)
+            if body is not None:
+                raise retention.http.client.RemoteDisconnected("response lost")
+            return result
+
+        self.client.request.side_effect = request
+        retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(len(self.writes), 1)
+        self.client.get.assert_called_with("systembackups", self.name, missing_ok=True)
+        self.assertIn("Ready", output.call_args.args[0])
+
+    def test_unconfirmed_create_fails_without_retrying(self):
+        def request(path, body=None, **options):
+            if body is not None:
+                raise TimeoutError("create timed out")
+            return self.request(path, **options)
+
+        self.client.request.side_effect = request
+        with self.assertRaisesRegex(retention.UnsafeRetention, "creation could not be confirmed"):
+            retention.capture_weekly_backup(self.client, self.job_uid)
+        post_calls = [call for call in self.client.request.call_args_list if call.kwargs.get("method") == "POST"]
+        self.assertEqual(len(post_calls), 1)
+        self.client.get.assert_called_with("systembackups", self.name, missing_ok=True)
+
+    @mock.patch("builtins.print")
     def test_error_archive_fails_job_and_is_preserved(self, output):
         self.archive = self.point("Error")
         with self.assertRaisesRegex(retention.UnsafeRetention, "reached Error"):

@@ -2,6 +2,7 @@
 """Capture weekly Longhorn recovery points and run guarded native retention."""
 import argparse
 import datetime as dt
+import http.client
 import importlib.util
 import json
 from pathlib import Path
@@ -320,16 +321,23 @@ def capture_weekly_backup(client, job_uid):
     }
     system = client.get("systembackups", name, missing_ok=True)
     if system is None:
-        system = client.request(BASE + "systembackups", manifest, method="POST", conflict_ok=True)
+        try:
+            system = client.request(BASE + "systembackups", manifest, method="POST", conflict_ok=True)
+        except (OSError, http.client.HTTPException, subprocess.TimeoutExpired, json.JSONDecodeError):
+            # The API may have committed the create before the response was lost.
+            # Recover only the original archive and never send another POST.
+            system = None
         if system is None:
-            system = client.get("systembackups", name)
+            system = client.get("systembackups", name, missing_ok=True)
+            if system is None:
+                raise UnsafeRetention(f"Weekly system backup {name} creation could not be confirmed")
     uid = system["metadata"]["uid"]
     print(f"Waiting for weekly system backup {name}", flush=True)
     deadline = time.monotonic() + WEEKLY_CAPTURE_TIMEOUT
     previous = None
     while time.monotonic() < deadline:
         meta = system["metadata"]
-        if meta["uid"] != uid or meta.get("deletionTimestamp") or \
+        if meta["name"] != name or meta["uid"] != uid or meta.get("deletionTimestamp") or \
                 meta.get("labels", {}).get(WEEKLY_CAPTURE_LABEL) != "true" or \
                 system["spec"].get("volumeBackupPolicy") != "always":
             raise UnsafeRetention(f"Weekly system backup {name} identity or policy changed")
