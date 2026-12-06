@@ -128,7 +128,10 @@ class CombinedGraphTests(unittest.TestCase):
         cert_manager_fixture_root = cert_manager_root + '/staging'
         cert_manager_fixture = resource('Certificate', 'connectivity-staging', 'cert-manager-connectivity-fixture',
                                         'cert-manager.io/v1')
-        rendered = {root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
+        backup_root = 'infra/backups/connectivity'
+        backup_policy = resource('CiliumNetworkPolicy', 'longhorn-backup-egress-candidate',
+                                 'longhorn-system', 'cilium.io/v2')
+        rendered = {backup_root: [backup_policy], root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
                     media_root: [media_policy], home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
                     zabbix_root: [zabbix_policy], gatus_root: [gatus_policy],
@@ -151,6 +154,8 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('flux-system', [flux_policy]),
                       owner('coredns-connectivity', [], path='./' + coredns_root),
                       owner('infrastructure', [coredns_policy]),
+                      owner('infrastructure', [backup_policy]),
+                      owner('backup-connectivity', [], path='./' + backup_root),
                       owner('cert-manager-connectivity', [], path='./' + cert_manager_root),
                       owner('infrastructure', [cert_manager_policy]),
                       owner('cert-manager-fixture', [], path='./' + cert_manager_fixture_root),

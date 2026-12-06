@@ -1,0 +1,124 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-backup-egress-candidate
+  namespace: longhorn-system
+specs:
+  - description: Manager storage target DNS and B2 HTTPS pending actor and failover qualification
+    endpointSelector:
+      matchLabels:
+        io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [longhorn-manager, longhorn-global-manager]
+    enableDefaultDeny: &observe {ingress: false, egress: false}
+    egress: &backup-store
+      - toEndpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: kube-system
+              k8s-app: kube-dns
+        toPorts:
+          - ports:
+              - {port: "53", protocol: UDP}
+              - {port: "53", protocol: TCP}
+      # Provider ranges in use by the IPv4 fixture. TLS and scoped B2 credentials
+      # authenticate the endpoint and constrain repository access.
+      - toCIDR:
+          - 45.11.36.0/22
+          - 104.153.232.0/21
+          - 149.137.128.0/20
+          - 153.76.128.0/20
+          - 206.190.208.0/21
+          - 207.166.148.0/22
+        toPorts:
+          - ports: [{port: "443", protocol: TCP}]
+  - description: V1 backup and restore transfer from dynamically generated instance managers
+    endpointSelector:
+      matchLabels:
+        longhorn.io/component: instance-manager
+        longhorn.io/data-engine: v1
+        longhorn.io/managed-by: longhorn-manager
+        io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+    enableDefaultDeny: *observe
+    egress: *backup-store
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-weekly-backup-job-candidate
+  namespace: longhorn-system
+spec:
+  description: Generated system backup job control paths
+  endpointSelector:
+    matchLabels:
+      longhorn.io/managed-by: longhorn-manager
+      recurring-job.longhorn.io: default-weekly-system-backup
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9500", protocol: TCP}]
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-retention-job-candidate
+  namespace: longhorn-system
+spec:
+  description: Retention worker DNS and Kubernetes API transport pending local API qualification
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.policy.serviceaccount: longhorn-latest-backup-retention
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: gitea-backup-repository-egress-candidate
+  namespace: gitea
+spec:
+  description: B2 destinations for cold backup and isolated restore review
+  endpointSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [gitea-backup, gitea-restore-test]
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    # Evaluate this alongside the existing public HTTPS allowance. Adding this
+    # rule alone does not narrow any effective policy.
+    - toCIDR:
+        - 45.11.36.0/22
+        - 104.153.232.0/21
+        - 149.137.128.0/20
+        - 153.76.128.0/20
+        - 206.190.208.0/21
+        - 207.166.148.0/22
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
