@@ -113,7 +113,10 @@ class CombinedGraphTests(unittest.TestCase):
         gatus_root = 'infra/observability/policies'
         gatus_policy = resource('CiliumNetworkPolicy', 'gatus-connectivity-candidate',
                                 'monitoring', 'cilium.io/v2')
-        rendered = {root: [canary], pilot_root: [pilot, pilot_policy],
+        flux_root = 'clusters/home/flux-system/policies'
+        flux_policy = resource('CiliumNetworkPolicy', 'flux-source-controller-connectivity-candidate',
+                               'flux-system', 'cilium.io/v2')
+        rendered = {root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
                     media_root: [media_policy], home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
                     zabbix_root: [zabbix_policy], gatus_root: [gatus_policy]}
@@ -125,6 +128,8 @@ class CombinedGraphTests(unittest.TestCase):
         for entry in (owner('canary', [], path='./' + root),
                       owner('other', [canary]),
                       owner('other', [{**canary, 'spec': {'suspend': False}}]),
+                      owner('flux-policies', [], path='./' + flux_root),
+                      owner('flux-system', [flux_policy]),
                       owner('pilot', [], path='./' + pilot_root),
                       owner('other', [pilot]),
                       owner('other', [pilot_policy]),
