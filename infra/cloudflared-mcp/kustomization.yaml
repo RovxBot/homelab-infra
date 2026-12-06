@@ -44,10 +44,5 @@ patches:
       - op: replace
         path: /spec/egress/1/to/0/podSelector/matchLabels/app
         value: kubernetes-mcp-portal
-      - op: replace
-        path: /spec/egress/1/ports
-        value:
-          - {port: 8443, protocol: TCP}
-          - {port: 8444, protocol: TCP}
       - op: remove
         path: /spec/egress/0
