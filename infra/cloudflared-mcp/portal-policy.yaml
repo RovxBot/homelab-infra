@@ -1,0 +1,34 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-mcp-portal-dns-and-probes
+  namespace: cloudflared-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared-mcp
+      io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '2000', protocol: TCP}
+            - {port: '8080', protocol: TCP}
+            - {port: '8181', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: ANY}
+          rules:
+            dns:
+              - matchName: kubernetes-mcp-portal.diagnostics-pilot.svc.cluster.local
+              - matchName: kubernetes-mcp-portal-oauth.diagnostics-pilot.svc.cluster.local
+              - matchName: _v2-origintunneld._tcp.argotunnel.com
+              - matchName: region1.v2.argotunnel.com
+              - matchName: region2.v2.argotunnel.com
+              - matchName: protocol-v2.argotunnel.com
+              - matchName: cfd-features.argotunnel.com

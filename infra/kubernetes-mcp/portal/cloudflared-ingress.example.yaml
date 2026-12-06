@@ -1,0 +1,11 @@
+# Proposed configuration for the existing dedicated remote-managed tunnel.
+# Its exact private hostname route is separate from these public OAuth paths.
+ingress:
+  - hostname: mcp-oauth.cooked.beer
+    path: '^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$'
+    service: https://kubernetes-mcp-portal-oauth.diagnostics-pilot.svc.cluster.local:443
+    originRequest:
+      originServerName: kubernetes-mcp-pilot.internal.cooked.beer
+      httpHostHeader: mcp-oauth.cooked.beer
+      noTLSVerify: false
+  - service: http_status:404

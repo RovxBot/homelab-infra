@@ -1,0 +1,18 @@
+# Disabled review examples. Install the allow before the exact-host block.
+# Inspect effective precedence, including Do Not Inspect rules.
+- name: Kubernetes MCP portal paths
+  enabled: false
+  filters: [http]
+  action: allow
+  traffic: >-
+    http.request.host == "kubernetes-mcp-pilot.internal.cooked.beer" and
+    net.onramp.type == "mcp_portal" and
+    http.request.uri.path in {"/.well-known/oauth-protected-resource/kubernetes-portal/mcp" "/kubernetes-portal/mcp"}
+  rule_settings:
+    untrusted_cert:
+      action: block
+- name: Block other Kubernetes MCP private traffic
+  enabled: false
+  filters: [http]
+  action: block
+  traffic: http.request.host == "kubernetes-mcp-pilot.internal.cooked.beer"

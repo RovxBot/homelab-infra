@@ -59,9 +59,9 @@ class StrictAzureJWTVerifier(JWTVerifier):
 
 
 class RestrictedAzureProvider(AzureProvider):
-    """Enforce explicit tenant, user and app role after upstream JWT validation."""
-    def __init__(self, *, allowed_user_ids: set[str], **kwargs):
-        if not allowed_user_ids:
+    """Enforce tenant, Diagnostics.Reader and any explicit user allowlist."""
+    def __init__(self, *, allowed_user_ids: set[str] | None, **kwargs):
+        if allowed_user_ids is not None and not allowed_user_ids:
             raise ValueError('At least one explicitly authorized user is required')
         self.allowed_user_ids = allowed_user_ids
         self.allowed_tenant = kwargs['tenant_id']
@@ -85,8 +85,9 @@ class RestrictedAzureProvider(AzureProvider):
             return False
         claims = validated.claims
         roles, oid = claims.get('roles'), claims.get('oid')
-        return (claims.get('tid') == self.allowed_tenant and isinstance(oid, str) and
-                oid in self.allowed_user_ids and isinstance(roles, list) and 'Diagnostics.Reader' in roles)
+        return (claims.get('tid') == self.allowed_tenant and isinstance(oid, str) and bool(oid) and
+                (self.allowed_user_ids is None or oid in self.allowed_user_ids) and
+                isinstance(roles, list) and 'Diagnostics.Reader' in roles)
 
 
 def make_auth():

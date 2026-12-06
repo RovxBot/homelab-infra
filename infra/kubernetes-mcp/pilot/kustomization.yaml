@@ -11,3 +11,10 @@ labels:
     includeTemplates: true
     pairs:
       homelab.cooked.beer/owner: sam
+patches:
+  - path: ../../mcp-platform/deployment-security.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ^kubernetes-mcp-pilot$

@@ -7,13 +7,47 @@ labels:
       homelab.cooked.beer/owner: sam
 resources:
   - namespace.yaml
+  - serviceaccount.yaml
   - deployment.yaml
   - pdb.yaml
   - metrics-service.yaml
   - networkpolicy.yaml
+  - portal-policy.yaml
   - ../../secrets/cloudflared-mcp-credentials.enc.yaml
 configMapGenerator:
   - name: cloudflared-mcp-dns
     namespace: cloudflared-mcp
     files:
       - Corefile
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: cloudflared-mcp
+        namespace: cloudflared-mcp
+      spec:
+        template:
+          spec:
+            serviceAccountName: cloudflared-mcp
+  - target:
+      group: networking.k8s.io
+      kind: NetworkPolicy
+      name: ^cloudflared-mcp$
+    patch: |-
+      - op: test
+        path: /spec/egress/0/to/0/podSelector/matchLabels/k8s-app
+        value: kube-dns
+      - op: test
+        path: /spec/egress/1/to/0/podSelector/matchLabels/app
+        value: kubernetes-mcp-pilot
+      - op: replace
+        path: /spec/egress/1/to/0/podSelector/matchLabels/app
+        value: kubernetes-mcp-portal
+      - op: replace
+        path: /spec/egress/1/ports
+        value:
+          - {port: 8443, protocol: TCP}
+          - {port: 8444, protocol: TCP}
+      - op: remove
+        path: /spec/egress/0

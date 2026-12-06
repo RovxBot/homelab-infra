@@ -1,0 +1,24 @@
+# Add to the production graph only in a separately reviewed promotion.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: flux-system
+spec:
+  suspend: true
+  path: ./infra/kubernetes-mcp/portal
+  interval: 10m
+  timeout: 5m
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cilium
+    - name: cloudflared-mcp
+    - name: kubernetes-mcp-production-certificate
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

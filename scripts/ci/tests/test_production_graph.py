@@ -159,6 +159,9 @@ class CombinedGraphTests(unittest.TestCase):
                                    'longhorn-system', 'cilium.io/v2')
         rendered[longhorn_root] = [longhorn_policy]
         rendered['ops/kubernetes-mcp/isolated'] = isolated_mcp_policies()
+        portal_root = 'infra/kubernetes-mcp/portal'
+        portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1')
+        rendered[portal_root] = [portal]
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -180,6 +183,8 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('pilot', [], path='./' + pilot_root),
                       owner('other', [pilot]),
                       owner('other', [pilot_policy]),
+                      owner('kubernetes-mcp-portal', [], path='./' + portal_root),
+                      owner('infrastructure', [portal]),
                       owner('media-policies', [], path='./' + media_root),
                       owner('apps-media', [media_policy]),
                       owner('home-automation-policies', [], path='./' + home_root),

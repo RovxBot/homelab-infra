@@ -1,0 +1,170 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: diagnostics-pilot
+spec:
+  # The inherited image pin is a baseline only. Promotion must pin a build
+  # containing portal.py and supply the encrypted portal OAuth Secret.
+  replicas: 0
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kubernetes-mcp-portal
+  template:
+    metadata:
+      annotations:
+        homelab.cooked.beer/oauth-state-format: encrypted-json-v1
+      labels:
+        app: kubernetes-mcp-portal
+    spec:
+      serviceAccountName: kubernetes-mcp-portal
+      # Keep API requests on workers so kube-proxy can only select remote API
+      # backends. Local host TCP 6443 is intentionally outside the CNP.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+                  - key: node-role.kubernetes.io/master
+                    operator: DoesNotExist
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ['10.96.0.10']
+        searches: [cluster.local]
+        options:
+          - name: ndots
+            value: '1'
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: mcp
+          command: ['python', '-B', '/app/portal.py']
+          image: ghcr.io/rovxbot/kubernetes-mcp@sha256:37e9879ddee341ec417c0a52981238335b097628a0843762062626129c103ad5
+          env:
+            - name: FASTMCP_HOME
+              value: /state/fastmcp
+          ports:
+            - name: https
+              containerPort: 8443
+            - name: oauth-https
+              containerPort: 8444
+          startupProbe:
+            exec: &health
+              command:
+                - python
+                - -c
+                - |
+                  import http.client, ssl
+                  conn = http.client.HTTPSConnection('127.0.0.1', 8443, timeout=2,
+                      context=ssl._create_unverified_context())
+                  conn.request('GET', '/healthz')
+                  raise SystemExit(conn.getresponse().status != 200)
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            exec: *health
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec: *health
+            periodSeconds: 20
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          volumeMounts:
+            - name: api-identity
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: oauth
+              mountPath: /var/run/portal-oauth
+              readOnly: true
+            - name: tls
+              mountPath: /var/run/portal-tls
+              readOnly: true
+            - name: state
+              mountPath: /state
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: api-identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        - name: oauth
+          secret:
+            secretName: kubernetes-mcp-portal-oauth
+            defaultMode: 0440
+        - name: tls
+          secret:
+            secretName: kubernetes-mcp-pilot-tls
+            defaultMode: 0440
+        - name: state
+          persistentVolumeClaim:
+            claimName: kubernetes-mcp-portal-oauth
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: diagnostics-pilot
+spec:
+  selector:
+    app: kubernetes-mcp-portal
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubernetes-mcp-portal-oauth
+  namespace: diagnostics-pilot
+spec:
+  selector:
+    app: kubernetes-mcp-portal
+  type: ClusterIP
+  ports:
+    - name: https
+      port: 443
+      targetPort: oauth-https
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubernetes-mcp-portal-oauth
+  namespace: diagnostics-pilot
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 1Gi

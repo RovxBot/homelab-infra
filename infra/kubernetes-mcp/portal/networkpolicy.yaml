@@ -1,0 +1,42 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: diagnostics-pilot
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kubernetes-mcp-portal
+      io.cilium.k8s.policy.serviceaccount: kubernetes-mcp-portal
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cloudflared-mcp
+            k8s:app: cloudflared-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: ANY}
+          rules:
+            dns:
+              - matchName: kubernetes.default.svc
+              - matchName: kubernetes.default.svc.cluster.local
+              - matchName: login.microsoftonline.com
+    - toFQDNs:
+        - matchName: login.microsoftonline.com
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            - {port: '6443', protocol: TCP}
