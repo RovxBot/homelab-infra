@@ -1,0 +1,5 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: staged-cilium-network-policy
+$patch: delete
