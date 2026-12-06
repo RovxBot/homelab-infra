@@ -12,3 +12,18 @@ resources:
   - deployment.yaml
   - networkpolicies.yaml
   - ../../secrets/kubernetes-mcp-oauth.enc.yaml
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-ciliumnetworkpolicy.yaml
+    target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: ^kubernetes-mcp-apiserver$
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^kubernetes-mcp$

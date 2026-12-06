@@ -10,9 +10,7 @@ resources:
   - infrastructure/kubescape-runtime-bindings-kustomization.yaml
   - infrastructure/gpu-operator-kustomization.yaml
   - infrastructure/cilium-kustomization.yaml
-  - infrastructure/cloudflared-policies-kustomization.yaml
   - apps/apps-kustomization.yaml
-  - apps/immich-policies-kustomization.yaml
   - apps/arr-kustomization.yaml
   - apps/homepage-kustomization.yaml
   - apps/grimguzzler-registration-kustomization.yaml
@@ -33,3 +31,12 @@ resources:
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml
   - infrastructure/cloudflared-mcp-kustomization.yaml
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^(allow-egress|allow-scraping|allow-webhooks)$

@@ -18,3 +18,12 @@ configMapGenerator:
   - name: birdnet-dashboard-reader
     files:
       - api.py=dashboard/api.py
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^birdnet-go-ingress$

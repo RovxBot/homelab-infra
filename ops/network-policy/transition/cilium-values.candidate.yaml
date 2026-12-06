@@ -1,0 +1,6 @@
+# Render over the pinned production HelmRelease values for the first enforcement
+# phase. Apply this candidate only in an isolated Talos qualification environment.
+policyEnforcementMode: default
+l7Proxy: true
+extraConfig:
+  allow-localhost: policy

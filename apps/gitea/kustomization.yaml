@@ -42,3 +42,18 @@ configMapGenerator:
     files:
       - backup.sh=../../ops/gitea/backup.sh
       - protected-repositories.json=../../ops/gitea/protected-repositories.json
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-ciliumnetworkpolicy.yaml
+    target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: ^(gitea-cold-backup-apiserver|gitea-nodeport-forwarding)$
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^(gitea-database|gitea-external-egress|gitea-ingress|gitea-mcp-ingress|gitea-protection-egress|gitea-selective-sync-mirror-egress|gitea-server-and-backup-database-egress|gitea-server-http-egress)$
