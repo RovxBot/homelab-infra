@@ -148,9 +148,9 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
         cilium = documents('infra/cilium/helmrelease.yaml')[0]
         self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
 
-    def test_cilium_policy_waits_for_apps_media_and_cilium_crd(self):
+    def test_staged_cilium_policy_retains_media_and_cilium_dependencies(self):
         entrypoint = documents('clusters/home/kustomization.yaml')[0]
-        self.assertIn('apps/immich-policies-kustomization.yaml', entrypoint['resources'])
+        self.assertNotIn('apps/immich-policies-kustomization.yaml', entrypoint['resources'])
         owner = documents('clusters/home/apps/immich-policies-kustomization.yaml')[0]
         self.assertEqual(owner['spec']['path'], './apps/immich/policies')
         self.assertCountEqual(owner['spec']['dependsOn'], [{'name': 'apps-media'}, {'name': 'cilium'}])
