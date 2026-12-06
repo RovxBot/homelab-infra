@@ -73,6 +73,8 @@ MCP_CONNECTOR_IDENTITIES = {
     ('apps', 'Deployment', 'cloudflared-mcp', 'cloudflared-mcp'),
     ('networking.k8s.io', 'NetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp'),
 }
+MCP_CREDENTIALS_ROOT = 'infra/kubernetes-mcp/pilot/certificates/credentials'
+MCP_PILOT_NAMESPACE = ('', 'Namespace', '', 'diagnostics-pilot')
 CILIUM = ('flux-system', 'cilium')
 
 
@@ -131,6 +133,10 @@ def validate_isolation(rendered, entries):
         if (path == MCP_CONNECTOR_ROOT and meta.get('namespace') == 'flux-system'
                 and meta['name'] == 'cloudflared-mcp' and ks['spec'].get('suspend') is True):
             identities -= MCP_CONNECTOR_IDENTITIES
+        if (path == MCP_CREDENTIALS_ROOT and meta.get('namespace') == 'flux-system'
+                and meta['name'] == 'kubernetes-mcp-dns01'):
+            # The standalone fixture consumes this Namespace document only.
+            identities.discard(MCP_PILOT_NAMESPACE)
         isolated_mcp_conflicts.update(identities)
     for root in ISOLATED_ROOTS:
         conflicts = isolated_mcp_conflicts if root == ISOLATED_MCP_ROOT else production

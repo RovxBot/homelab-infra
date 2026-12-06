@@ -2,6 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../../infra/kubernetes-mcp/pilot
+  - ../../../infra/kubernetes-mcp/pilot/certificates/credentials/namespace.yaml
   - ../../../infra/cloudflared-mcp/namespace.yaml
   - ../../../infra/cloudflared-mcp/deployment.yaml
   - ../../../infra/cloudflared-mcp/networkpolicy.yaml
@@ -70,6 +71,7 @@ patches:
                   secretName: kubernetes-mcp-isolated-oauth
             containers:
               - name: mcp
+                image: ghcr.io/rovxbot/kubernetes-mcp@sha256:b127d3f71912e4cdab7ae8d0ac0f4ce0588db88462bf0cadf479e173bc4b2836
                 startupProbe:
                   httpGet: null
                   exec: &health

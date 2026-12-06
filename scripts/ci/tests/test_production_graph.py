@@ -212,11 +212,14 @@ class CombinedGraphTests(unittest.TestCase):
             resource('NetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp', 'networking.k8s.io/v1'),
         ]
         policies = isolated_mcp_policies()
-        rendered = {root: shared + policies}
+        pilot_namespace = resource('Namespace', 'diagnostics-pilot', None)
+        rendered = {root: shared + policies + [pilot_namespace]}
         connector = owner('cloudflared-mcp', shared, path=connector_path, suspend=True)
+        credentials = owner('kubernetes-mcp-dns01', [pilot_namespace],
+                            path='./infra/kubernetes-mcp/pilot/certificates/credentials')
         unrelated_errors = graph.validate_isolation(rendered, [])
         self.assertNotIn(f'Missing isolated render: {root}', unrelated_errors)
-        self.assertEqual(graph.validate_isolation(rendered, [connector]), unrelated_errors)
+        self.assertEqual(graph.validate_isolation(rendered, [connector, credentials]), unrelated_errors)
         self.assertIn(f'Missing isolated render: {root}', graph.validate_isolation({}, [connector]))
 
         blocked = f'Isolated fixture included in production: {root}'
@@ -231,7 +234,8 @@ class CombinedGraphTests(unittest.TestCase):
 
         for entry in (owner('other', shared, path=connector_path, suspend=True),
                       owner('cloudflared-mcp', shared, suspend=True),
-                      owner('cloudflared-mcp', shared, path=connector_path, suspend=False)):
+                      owner('cloudflared-mcp', shared, path=connector_path, suspend=False),
+                      owner('other', [pilot_namespace])):
             with self.subTest(owner=entry[0]):
                 self.assertIn(blocked, graph.validate_isolation(rendered, [entry]))
 
