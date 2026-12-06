@@ -4,8 +4,7 @@ metadata:
   name: kubernetes-mcp-portal
   namespace: diagnostics-pilot
 spec:
-  # The inherited image pin is a baseline only. Promotion must pin a build
-  # containing portal.py and supply the encrypted portal OAuth Secret.
+  # Supply the encrypted portal OAuth Secret in the reviewed promotion.
   replicas: 0
   revisionHistoryLimit: 2
   strategy:
@@ -46,7 +45,7 @@ spec:
       containers:
         - name: mcp
           command: ['python', '-B', '/app/portal.py']
-          image: ghcr.io/rovxbot/kubernetes-mcp@sha256:37e9879ddee341ec417c0a52981238335b097628a0843762062626129c103ad5
+          image: ghcr.io/rovxbot/kubernetes-mcp@sha256:9734129b24ab0fd298c467e310cb1d0c69c138c91b1b33d6b263c30362bd7583
           env:
             - name: FASTMCP_HOME
               value: /state/fastmcp
