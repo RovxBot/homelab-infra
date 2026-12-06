@@ -1,4 +1,4 @@
-"""Guard application policy contracts before Cilium activation."""
+"""Guard application policy contracts and the first Cilium enforcement settings."""
 
 from ipaddress import ip_network
 from pathlib import Path
@@ -52,6 +52,12 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
         values = documents('infra/observability/gatus-helmrelease.yaml')[0]['spec']['values']
         cls.endpoints = {endpoint['name']: urlsplit(endpoint['url'])
                          for endpoint in values['config']['endpoints']}
+
+    def test_cilium_uses_the_first_enforcement_candidate(self):
+        cilium, = documents('infra/cilium/helmrelease.yaml')
+        candidate, = documents('ops/network-policy/transition/cilium-values.candidate.yaml')
+        values = cilium['spec']['values']
+        self.assertEqual({key: values[key] for key in candidate}, candidate)
 
     def assert_service_contract(self, namespace, filename, app, check, service_port, pod_port):
         directory = ROOT / 'apps' / namespace
@@ -145,8 +151,6 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
             'ingress': [{'fromEntities': ['remote-node'],
                          'toPorts': [{'ports': [{'port': '2283', 'protocol': 'TCP'}]}]}],
         })
-        cilium = documents('infra/cilium/helmrelease.yaml')[0]
-        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
 
     def test_staged_cilium_policy_retains_media_and_cilium_dependencies(self):
         entrypoint = documents('clusters/home/kustomization.yaml')[0]
@@ -299,15 +303,13 @@ class KoitoMemosStirlingWgerPolicyTests(unittest.TestCase):
         public_web, = external['egress']
         self.assert_public_web(public_web, (443,))
 
-    def test_policy_sources_render_in_existing_apps_with_unchanged_enforcement(self):
+    def test_policy_sources_remain_in_app_roots_without_namespace_bootstrap(self):
         for namespace in self.policies:
             with self.subTest(app=namespace):
                 self.assertIn('networkpolicies.yaml',
                               documents(f'apps/{namespace}/kustomization.yaml')[0]['resources'])
                 ns, = documents(f'apps/{namespace}/namespace.yaml')
                 self.assertNotIn('homelab.cooked.beer/bootstrap', ns['metadata'].get('labels', {}))
-        cilium, = documents('infra/cilium/helmrelease.yaml')
-        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
 
 
 MEDIA_POLICY_ROOT = Path('clusters/home/apps/media/policies')
@@ -439,12 +441,10 @@ class MediaNetworkPolicyTests(unittest.TestCase):
                          'toPorts': [{'ports': [{'port': 'http', 'protocol': 'TCP'}]}]}],
         })
 
-    def test_candidate_targets_only_media_with_enforcement_disabled(self):
+    def test_candidate_targets_only_media(self):
         candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
         self.assertEqual(candidate['namespace'], 'media')
         self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
-        cilium, = documents('infra/cilium/helmrelease.yaml')
-        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
 
 
 class HomeAutomationNetworkPolicyTests(unittest.TestCase):
@@ -639,8 +639,6 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         })
         self.assertEqual(len(policies), 9)
-        cilium, = documents('infra/cilium/helmrelease.yaml')
-        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')
 
 class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
     @classmethod
@@ -739,5 +737,3 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         self.assertEqual(vault['ingress'], [tcp_rule('from', 80, CLOUDFLARED, GATUS,
                                                     HOMEPAGE, {'ipBlock': {'cidr': '192.168.1.0/24'}})])
         self.assertEqual(len(self.policies), 7)
-        cilium, = documents('infra/cilium/helmrelease.yaml')
-        self.assertEqual(cilium['spec']['values']['policyEnforcementMode'], 'never')

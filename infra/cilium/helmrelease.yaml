@@ -51,7 +51,10 @@ spec:
         clusterPoolIPv4PodCIDRList:
           - 10.245.0.0/16
         clusterPoolIPv4MaskSize: 24
-    policyEnforcementMode: never
+    # The first enforcing phase retains only the policy-check bootstrap policy.
+    policyEnforcementMode: default
+    extraConfig:
+      allow-localhost: policy
     bpf:
       # Talos forwards Kubernetes DNS to the host by default. Keep legacy host
       # routing until that separate Talos/DNS design is explicitly changed.
@@ -64,9 +67,7 @@ spec:
         enabled: false
       hostRoot: /sys/fs/cgroup
     tls:
-      # L7/TLS policy features remain disabled. Retain a
-      # dedicated, labelled namespace for future TLS-aware policies rather
-      # than granting the agent access to kube-system Secrets.
+      # Keep TLS secret access scoped to a dedicated, labelled namespace.
       readSecretsOnlyFromSecretsNamespace: true
       secretsNamespace:
         create: true
@@ -124,9 +125,8 @@ spec:
         enabled: false
       ui:
         enabled: false
-    # No existing policy requires L7 matching. Keep the agent-side L7 proxy
-    # and the standalone Envoy DaemonSet disabled until that changes.
-    l7Proxy: false
+    # Enable agent-side DNS policy for subsequent scoped FQDN policies.
+    l7Proxy: true
     # This lab deliberately uses Gatus and Upptime rather than a Prometheus
     # stack. Disable every chart-provided metrics endpoint/ServiceMonitor.
     prometheus:
