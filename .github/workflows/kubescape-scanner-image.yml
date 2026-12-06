@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test-build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
       digest: ${{ steps.scan-input.outputs.digest }}
@@ -145,7 +145,7 @@ jobs:
 
   scan:
     needs: test-build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       contents: read
