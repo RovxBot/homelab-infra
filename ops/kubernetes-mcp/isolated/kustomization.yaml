@@ -61,7 +61,12 @@ patches:
       spec:
         template:
           spec:
+            dnsPolicy: None
             dnsConfig:
+              # Match the standalone K3s DNS address. The shorter search list
+              # keeps the API hostname from hitting denied namespace suffixes.
+              nameservers: ['10.43.0.10']
+              searches: [cluster.local]
               options:
                 - name: ndots
                   value: '1'
@@ -74,6 +79,7 @@ patches:
                 image: ghcr.io/rovxbot/kubernetes-mcp@sha256:b127d3f71912e4cdab7ae8d0ac0f4ce0588db88462bf0cadf479e173bc4b2836
                 startupProbe:
                   httpGet: null
+                  timeoutSeconds: 5
                   exec: &health
                     # Probe the same container over loopback without allowing the node to reach the origin.
                     command:
@@ -81,13 +87,15 @@ patches:
                       - -c
                       - |
                         import http.client, ssl
-                        client = http.client.HTTPSConnection('127.0.0.1', 8443, timeout=1,
+                        client = http.client.HTTPSConnection('127.0.0.1', 8443, timeout=3,
                             context=ssl._create_unverified_context())
                         client.request('GET', '/healthz')
                         raise SystemExit(client.getresponse().status != 200)
                 readinessProbe:
                   httpGet: null
+                  timeoutSeconds: 5
                   exec: *health
                 livenessProbe:
                   httpGet: null
+                  timeoutSeconds: 5
                   exec: *health
