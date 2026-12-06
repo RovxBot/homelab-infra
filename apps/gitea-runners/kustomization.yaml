@@ -18,3 +18,18 @@ configMapGenerator:
   namespace: gitea-runners
   files:
   - config.yaml
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-ciliumnetworkpolicy.yaml
+    target:
+      group: cilium.io
+      version: v2
+      kind: CiliumNetworkPolicy
+      name: ^gitea-runner-apiserver$
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^(core-linux-jobs|gitea-runner-egress|gitea-runner-ingress|runner-jobs-default-deny|wowdecomp-linux-jobs|wowdecomp-linux-runner-ingress)$

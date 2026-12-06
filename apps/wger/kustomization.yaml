@@ -28,3 +28,12 @@ configMapGenerator:
     files:
       - entra.py
       - entra_adapter.py
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^(wger-celery-ingress|wger-data-egress|wger-dns-egress|wger-external-egress|wger-ingress|wger-postgres-ingress|wger-powersync-ingress|wger-redis-ingress|wger-web-ingress)$

@@ -20,3 +20,12 @@ resources:
   - ../../../secrets/homelab-security-gitea.enc.yaml
   - ../../../secrets/wotlk-mariadb-auth.enc.yaml
   - ../../../secrets/security-remediation-github-read.enc.yaml
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^(cloudflared|restic-immich-photos)$

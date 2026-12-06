@@ -54,3 +54,12 @@ resources:
   - worldserver-deployment.yaml
   - ../../secrets/wotlk-soap-auth.enc.yaml
   - ../../secrets/wotlk-accountmgr-invite.enc.yaml
+
+patches:
+  # #2350: stage these exact policies before the first default-mode rollout.
+  - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
+    target:
+      group: networking.k8s.io
+      version: v1
+      kind: NetworkPolicy
+      name: ^wotlk-worldserver-soap-ingress$
