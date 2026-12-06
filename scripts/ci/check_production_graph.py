@@ -51,6 +51,7 @@ ISOLATED_ROOTS = {
     'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',
     'infra/kubernetes-mcp/pilot',
+    'infra/kyverno/connectivity',
     'infra/observability/policies',
     'infra/zabbix/policies',
     'ops/kubelet-serving-trust/canary',

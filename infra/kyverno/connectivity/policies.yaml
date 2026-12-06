@@ -1,0 +1,82 @@
+# Review candidates for Kyverno chart 3.10.0. Webhook ingress stays
+# non-isolating until the observed remote-node identity can be scoped
+# to the control planes. The kubelet probes use backend TCP 9443.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kyverno-admission-controller-connectivity-candidate
+  namespace: kyverno
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: admission-controller
+      app.kubernetes.io/instance: kyverno
+      app.kubernetes.io/part-of: kyverno
+      io.cilium.k8s.policy.serviceaccount: kyverno-admission-controller
+  enableDefaultDeny:
+    ingress: false
+  ingress:
+    - fromEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "9443", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kyverno-background-controller-connectivity-candidate
+  namespace: kyverno
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: background-controller
+      app.kubernetes.io/instance: kyverno
+      app.kubernetes.io/part-of: kyverno
+      io.cilium.k8s.policy.serviceaccount: kyverno-background-controller
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kyverno-cleanup-controller-connectivity-candidate
+  namespace: kyverno
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: cleanup-controller
+      app.kubernetes.io/instance: kyverno
+      app.kubernetes.io/part-of: kyverno
+      io.cilium.k8s.policy.serviceaccount: kyverno-cleanup-controller
+  enableDefaultDeny:
+    ingress: false
+  ingress:
+    - fromEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "9443", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kyverno-reports-controller-connectivity-candidate
+  namespace: kyverno
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: reports-controller
+      app.kubernetes.io/instance: kyverno
+      app.kubernetes.io/part-of: kyverno
+      io.cilium.k8s.policy.serviceaccount: kyverno-reports-controller
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
