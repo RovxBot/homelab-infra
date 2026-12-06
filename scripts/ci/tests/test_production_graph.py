@@ -139,6 +139,13 @@ class CombinedGraphTests(unittest.TestCase):
         api_policy = resource('CiliumNetworkPolicy', 'api-remote-identity', 'api-connectivity-fixture',
                               'cilium.io/v2')
         rendered[api_root] = [api_policy]
+        storage_root = 'ops/network-policy/storage-qualification'
+        storage_class = resource('StorageClass', 'storage-qualification', None, 'storage.k8s.io/v1')
+        rendered[storage_root] = [storage_class]
+        longhorn_root = 'infra/longhorn/connectivity'
+        longhorn_policy = resource('CiliumNetworkPolicy', 'longhorn-manager-connectivity-candidate',
+                                   'longhorn-system', 'cilium.io/v2')
+        rendered[longhorn_root] = [longhorn_policy]
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -173,7 +180,11 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('gatus-policies', [], path='./' + gatus_root),
                       owner('monitoring', [gatus_policy]),
                       owner('api-connectivity', [], path='./' + api_root),
-                      owner('infrastructure', [api_policy])):
+                      owner('infrastructure', [api_policy]),
+                      owner('infrastructure', [storage_class]),
+                      owner('storage-qualification', [], path='./' + storage_root),
+                      owner('infrastructure', [longhorn_policy]),
+                      owner('longhorn-connectivity', [], path='./' + longhorn_root)):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 

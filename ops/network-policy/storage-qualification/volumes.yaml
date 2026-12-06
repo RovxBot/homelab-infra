@@ -1,0 +1,52 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: storage-qualification
+  labels:
+    homelab.cooked.beer/owner: sam
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+---
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: storage-qualification
+provisioner: driver.longhorn.io
+parameters:
+  dataEngine: v1
+  numberOfReplicas: "3"
+  fsType: ext4
+  nodeSelector: storage-qualification
+  diskSelector: storage-qualification
+  backupTargetName: storage-qualification
+reclaimPolicy: Retain
+allowVolumeExpansion: true
+volumeBindingMode: Immediate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qualification-rwo
+  namespace: storage-qualification
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: storage-qualification
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qualification-rwx
+  namespace: storage-qualification
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: storage-qualification
+  resources:
+    requests:
+      storage: 1Gi
