@@ -59,6 +59,7 @@ ISOLATED_ROOTS = {
     'infra/observability/policies',
     'infra/zabbix/policies',
     'ops/kubelet-serving-trust/canary',
+    'ops/network-policy/api-connectivity',
 }
 CILIUM = ('flux-system', 'cilium')
 

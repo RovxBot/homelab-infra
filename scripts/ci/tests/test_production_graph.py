@@ -135,6 +135,10 @@ class CombinedGraphTests(unittest.TestCase):
                     kyverno_root: [kyverno_policy], coredns_root: [coredns_policy],
                     cert_manager_root: [cert_manager_policy],
                     cert_manager_fixture_root: [cert_manager_fixture]}
+        api_root = 'ops/network-policy/api-connectivity'
+        api_policy = resource('CiliumNetworkPolicy', 'api-remote-identity', 'api-connectivity-fixture',
+                              'cilium.io/v2')
+        rendered[api_root] = [api_policy]
         self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -167,7 +171,9 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('kyverno-connectivity', [], path='./' + kyverno_root),
                       owner('infrastructure', [kyverno_policy]),
                       owner('gatus-policies', [], path='./' + gatus_root),
-                      owner('monitoring', [gatus_policy])):
+                      owner('monitoring', [gatus_policy]),
+                      owner('api-connectivity', [], path='./' + api_root),
+                      owner('infrastructure', [api_policy])):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 
