@@ -51,6 +51,7 @@ ISOLATED_ROOTS = {
     'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',
     'clusters/home/flux-system/policies',
+    'infra/backups/connectivity',
     'infra/cert-manager/connectivity',
     'infra/cert-manager/connectivity/staging',
     'infra/coredns/connectivity',
