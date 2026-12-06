@@ -1,0 +1,183 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-manager-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: Manager API and recovery paths pending cold-start and webhook origin qualification
+  endpointSelector:
+    matchLabels:
+      app: longhorn-manager
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+        - matchLabels: {app: longhorn-csi-plugin, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+        - matchLabels: {app: longhorn-driver-deployer, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+        - matchLabels: {app: longhorn-ui, io.cilium.k8s.policy.serviceaccount: longhorn-ui-service-account}
+        - matchLabels: {longhorn.io/managed-by: longhorn-manager, recurring-job.longhorn.io: default-weekly-system-backup, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9500", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels: {longhorn.io/component: share-manager, longhorn.io/managed-by: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9503", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9500", protocol: TCP}]
+    # API-server and webhook identities need separate same-node and remote cases.
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {longhorn.io/component: instance-manager, longhorn.io/data-engine: v1, longhorn.io/managed-by: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports:
+            - {port: "8500", protocol: TCP}
+            - {port: "8501", protocol: TCP}
+            - {port: "8502", protocol: TCP}
+            - {port: "8503", protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-global-manager-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: Global manager API egress pending local API qualification
+  endpointSelector:
+    matchLabels:
+      app: longhorn-global-manager
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9505", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-csi-controllers-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: CSI sidecar API transport with node-local CSI sockets outside this rule
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.policy.serviceaccount: longhorn-csi-service-account
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [csi-attacher, csi-provisioner, csi-resizer, csi-snapshotter]
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-v1-instance-peer-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: V1 engine and replica peers with lifecycle-allocated data and rebuild ports
+  endpointSelector:
+    matchLabels:
+      longhorn.io/component: instance-manager
+      longhorn.io/data-engine: v1
+      longhorn.io/managed-by: longhorn-manager
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {longhorn.io/component: instance-manager, longhorn.io/data-engine: v1, longhorn.io/managed-by: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+    - fromEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports:
+            - {port: "8500", protocol: TCP}
+            - {port: "8501", protocol: TCP}
+            - {port: "8502", protocol: TCP}
+            - {port: "8503", protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels: {longhorn.io/component: instance-manager, longhorn.io/data-engine: v1, longhorn.io/managed-by: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-share-recovery-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: Generated share-manager workload egress for DNS and NFS lock recovery
+  endpointSelector:
+    matchLabels:
+      longhorn.io/component: share-manager
+      longhorn.io/managed-by: longhorn-manager
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            longhorn.io/recovery-backend: longhorn-recovery-backend
+            io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+      toPorts:
+        - ports: [{port: "9503", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-ui-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: UI backend and monitoring traffic pending NodePort identity qualification
+  endpointSelector:
+    matchLabels:
+      app: longhorn-ui
+      io.cilium.k8s.policy.serviceaccount: longhorn-ui-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: monitoring, k8s:app.kubernetes.io/name: gatus}
+        - matchLabels: {k8s:io.kubernetes.pod.namespace: homepage, k8s:app: homepage, k8s:io.cilium.k8s.policy.serviceaccount: homepage}
+      toPorts:
+        - ports: [{port: "8000", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9500", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: longhorn-csi-node-connectivity-candidate
+  namespace: longhorn-system
+spec:
+  description: CSI node plugin manager API path independent of mounted volume data
+  endpointSelector:
+    matchLabels:
+      app: longhorn-csi-plugin
+      io.cilium.k8s.policy.serviceaccount: longhorn-service-account
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: longhorn-manager, io.cilium.k8s.policy.serviceaccount: longhorn-service-account}
+      toPorts:
+        - ports: [{port: "9500", protocol: TCP}]

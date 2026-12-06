@@ -1,0 +1,39 @@
+# Render by substituting FIXTURE_CLIENT, FIXTURE_NODE and FIXTURE_CLAIM.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: FIXTURE_CLIENT
+  namespace: storage-qualification
+  labels:
+    app: storage-qualification
+    homelab.cooked.beer/owner: sam
+spec:
+  nodeSelector:
+    homelab.cooked.beer/storage-qualification-node: FIXTURE_NODE
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: client
+      image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+      command: ["sleep", "2147483647"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests: {cpu: 50m, memory: 32Mi}
+        limits: {cpu: 250m, memory: 128Mi}
+      volumeMounts:
+        - {name: fixture, mountPath: /data}
+  volumes:
+    - name: fixture
+      persistentVolumeClaim:
+        claimName: FIXTURE_CLAIM
