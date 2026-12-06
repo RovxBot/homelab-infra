@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Dormant production bundle. A reviewed promotion must add the SOPS credential
+# and establish the Flux dependencies.
+resources:
+  - deployment.yaml
+  - rbac.yaml
+  - networkpolicy.yaml
+labels:
+  - includeSelectors: false
+    includeTemplates: true
+    pairs:
+      homelab.cooked.beer/owner: sam
+patches:
+  - path: ../../mcp-platform/deployment-security.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: ^kubernetes-mcp-portal$

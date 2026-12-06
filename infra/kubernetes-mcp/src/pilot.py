@@ -49,10 +49,11 @@ def oauth_error(error):
     return JSONResponse({'error': error}, status_code=400, headers={'Cache-Control': 'no-store'})
 
 
-class PilotOAuth(RestrictedAzureProvider):
+class PortalOAuth(RestrictedAzureProvider):
     """One confidential portal client. Every grant still requires Entra user auth."""
 
-    def __init__(self, *, private_host, cloudflare_id, cloudflare_secret, owner_id, public_host=PUBLIC_HOST, **kwargs):
+    def __init__(self, *, private_host, cloudflare_id, cloudflare_secret, allowed_user_ids,
+                 public_host=PUBLIC_HOST, **kwargs):
         if not is_dns_hostname(private_host) or not is_dns_hostname(public_host) or private_host == public_host:
             raise ValueError('Distinct exact public and private DNS hostnames are required')
         if (not re.fullmatch(r'[A-Za-z0-9_-]{16,128}', cloudflare_id) or
@@ -68,7 +69,7 @@ class PilotOAuth(RestrictedAzureProvider):
             grant_types=['authorization_code', 'refresh_token'], response_types=['code'], scope=SCOPE,
         )
         super().__init__(
-            allowed_user_ids={str(UUID(owner_id))}, required_scopes=[SCOPE], base_url=f'https://{public_host}{PILOT_PATH}',
+            allowed_user_ids=allowed_user_ids, required_scopes=[SCOPE], base_url=f'https://{public_host}{PILOT_PATH}',
             resource_base_url=f'https://{private_host}{PILOT_PATH}',
             allowed_client_redirect_uris=[CLOUDFLARE_CALLBACK], require_authorization_consent=True,
             enable_cimd=False, forward_resource=False,
@@ -158,6 +159,11 @@ class PilotOAuth(RestrictedAzureProvider):
         return result
 
 
+class PilotOAuth(PortalOAuth):
+    def __init__(self, *, owner_id, **kwargs):
+        super().__init__(allowed_user_ids={str(UUID(owner_id))}, **kwargs)
+
+
 class PilotHosts:
     def __init__(self, app, private_host, public_host, private_port, oauth_port):
         self.app = app
@@ -185,15 +191,23 @@ class PilotHosts:
 def make_pilot_app(auth, client=None):
     diagnostics = Diagnostics(allowed_namespaces={FIXTURE_NAMESPACE}, allowed_resources=PILOT_RESOURCES,
                               allow_logs=False, client=client)
+    return make_portal_app(auth, diagnostics)
+
+
+def make_portal_app(auth, diagnostics):
     return PilotHosts(make_app(auth, diagnostics), auth.private_host, auth.public_host, PRIVATE_PORT, OAUTH_PORT)
 
 
 def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
     config = json.loads((directory / 'config.json').read_text())
-    return PilotOAuth(
+    return PilotOAuth(owner_id=config['owner_id'], **portal_auth_settings(directory, config))
+
+
+def portal_auth_settings(directory, config):
+    return dict(
         private_host=config['private_host'], tenant_id=config['tenant_id'],
         public_host=config.get('public_host', PUBLIC_HOST),
-        client_id=config['client_id'], owner_id=config['owner_id'], cloudflare_id=config['cloudflare_id'],
+        client_id=config['client_id'], cloudflare_id=config['cloudflare_id'],
         client_secret=(directory / 'client-secret').read_text().strip(),
         cloudflare_secret=(directory / 'cloudflare-secret').read_text().strip(),
         jwt_signing_key=(directory / 'signing-key').read_text().strip(),
@@ -201,14 +215,18 @@ def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):
 
 
 async def serve_pilot():
+    auth = load_pilot_auth()
+    await serve_portal(auth, make_pilot_app(auth), Path('/var/run/pilot-tls'))
+
+
+async def serve_portal(auth, app, certificate_dir):
     import uvicorn
     from anyio import create_task_group
     from pilot_tls import PilotTLS
 
-    auth = load_pilot_auth()
-    tls = PilotTLS(Path('/var/run/pilot-tls'), auth.private_host)
+    tls = PilotTLS(certificate_dir, auth.private_host)
     server = uvicorn.Server(uvicorn.Config(
-        make_pilot_app(auth), access_log=False,
+        app, access_log=False,
         log_level='warning', proxy_headers=False,
         ssl_context_factory=lambda config, default: tls.listener,
     ))
@@ -225,11 +243,15 @@ async def serve_pilot():
                 tasks.cancel_scope.cancel()
 
 
-if __name__ == '__main__':
-    import asyncio
-
+def configure_logging():
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     # OAuth exceptions can include transaction data. Keep only the adapter's body-free request audit.
     for logger in ('fastmcp', 'mcp', 'httpx', 'httpx2', 'authlib'):
         logging.getLogger(logger).setLevel(logging.CRITICAL)
+
+
+if __name__ == '__main__':
+    import asyncio
+
+    configure_logging()
     asyncio.run(serve_pilot())

@@ -57,6 +57,7 @@ ISOLATED_ROOTS = {
     'infra/cert-manager/connectivity/staging',
     'infra/coredns/connectivity',
     'infra/kubernetes-mcp/pilot',
+    'infra/kubernetes-mcp/portal',
     'infra/kyverno/connectivity',
     'infra/longhorn/connectivity',
     'infra/observability/policies',

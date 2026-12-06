@@ -18,7 +18,7 @@ BACKENDS = {
     'memos-web.memos': (5230, {'app': 'memos'}),
     'stirling-pdf.stirling-pdf': (8080, {'app': 'stirling-pdf'}),
     'wger.wger': (8080, {'app': 'wger'}),
-    'kubernetes-mcp-pilot-oauth.diagnostics-pilot': (8444, {'app': 'kubernetes-mcp-pilot'}),
+    'kubernetes-mcp-portal-oauth.diagnostics-pilot': (8444, {'app': 'kubernetes-mcp-portal'}),
 }
 
 
@@ -34,8 +34,8 @@ class CloudflaredPolicyTests(unittest.TestCase):
 
     def test_workload_peers_match_active_origins_dns_and_candidate_oauth_port(self):
         shared = yaml.safe_load((CLOUDFLARED / 'config.yaml').read_text())['ingress']
-        pilot = ROOT / 'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'
-        candidate = yaml.safe_load(pilot.read_text())
+        portal = ROOT / 'infra/kubernetes-mcp/portal/cloudflared-ingress.example.yaml'
+        candidate = yaml.safe_load(portal.read_text())
         expected = {
             connection('kube-system', {'k8s-app': 'kube-dns'}, 53, protocol)
             for protocol in ('UDP', 'TCP')

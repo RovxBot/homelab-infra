@@ -174,14 +174,14 @@ spec:
               app: wger
       ports:
         - {port: 8080, protocol: TCP}
-    # Candidate public OAuth listener from #2407, for its separately reviewed route.
+    # Public OAuth listener from #2407, for its separately reviewed production route.
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: diagnostics-pilot
           podSelector:
             matchLabels:
-              app: kubernetes-mcp-pilot
+              app: kubernetes-mcp-portal
       ports:
         - {port: 8444, protocol: TCP}
     - to:

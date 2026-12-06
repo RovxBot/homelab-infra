@@ -15,6 +15,7 @@ spec:
     name: flux-system
   dependsOn:
     - name: infrastructure
+    - name: cilium
     - name: kyverno-policies
   decryption:
     provider: sops
