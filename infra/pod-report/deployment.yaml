@@ -91,9 +91,10 @@ spec:
                       valid = NF == 2 && $1 ~ namespaced && $2 ~ /^(Pending|Bound|Lost)$/
                     else if (kind == "flux") {
                       valid = NF == 3 && flux_identity($1) && ($3 == "" || $3 ~ /^(true|false)$/)
-                      # Explicit allowlist: staged Kubescape has never reconciled.
-                      # Omit this neutral row; never synthesize Ready=True.
-                      if (valid && $1 == "kubescape/HelmRelease/kubescape" && $3 == "true" && $2 == "") next
+                      # Omit only declared suspensions with no Ready condition.
+                      if (valid && $3 == "true" && $2 == "" &&
+                          ($1 == "kubescape/HelmRelease/kubescape" ||
+                           $1 == "flux-system/Kustomization/cloudflared-mcp")) next
                       # The Ready= marker distinguishes an absent condition from
                       # a present condition with a malformed or missing status.
                       # A suspended resource cannot establish successful health

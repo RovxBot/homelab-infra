@@ -271,6 +271,21 @@ print(value)
                 self.assertEqual(health['collectionErrors'], {'flux': 'empty_result'})
                 self.assertEqual(health['failures']['flux'], [])
 
+    def test_expected_mcp_suspension_is_neutral_and_recent_job_failure_survives(self):
+        self.data[FLUX_QUERY] += '\nflux-system/Kustomization/cloudflared-mcp\t\ttrue'
+        health = self.health()
+        self.assertEqual(health['status'], 'healthy')
+        self.assertEqual(health['checks']['flux'], 'ok')
+        self.assertEqual(health['collectionErrors'], {})
+        self.assertEqual(health['failures']['flux'], [])
+
+        self.data['jobs'] = f'test/failed|1|{datetime.now(timezone.utc).isoformat()}|'
+        health = self.health()
+        self.assertEqual(health['status'], 'unhealthy')
+        self.assertEqual(health['checks']['flux'], 'ok')
+        self.assertEqual(health['checks']['recentJobs'], 'failed')
+        self.assertEqual(health['failures']['recentJobs'], ['test/failed failed-attempts=1'])
+
     def test_missing_flux_ready_is_unknown_without_exact_suspension_allowlist(self):
         for identity, suspend in (
                 ('kubescape/HelmRelease/kubescape', ''),
@@ -278,6 +293,10 @@ print(value)
                 ('other/HelmRelease/kubescape', 'true'),
                 ('kubescape/HelmRelease/other', 'true'),
                 ('kubescape/Kustomization/kubescape', 'true'),
+                ('flux-system/Kustomization/cloudflared-mcp', 'false'),
+                ('other/Kustomization/cloudflared-mcp', 'true'),
+                ('flux-system/HelmRelease/cloudflared-mcp', 'true'),
+                ('flux-system/Kustomization/cloudflared-mcp-other', 'true'),
                 ('flux-system/Kustomization/running', 'false'),
                 ('monitoring/HelmRelease/running', '')):
             with self.subTest(identity=identity, suspend=suspend):
@@ -303,7 +322,7 @@ print(value)
 
     def test_suspended_flux_failure_conditions_are_never_hidden(self):
         for identity in ('kubescape/HelmRelease/kubescape', 'other/HelmRelease/release',
-                         'flux-system/Kustomization/other'):
+                         'flux-system/Kustomization/cloudflared-mcp', 'flux-system/Kustomization/other'):
             for ready in ('False', 'Unknown'):
                 with self.subTest(identity=identity, ready=ready):
                     self.data[FLUX_QUERY] = f'{identity}\tReady={ready}\ttrue'
@@ -315,7 +334,7 @@ print(value)
 
     def test_suspended_ready_true_cannot_claim_successful_flux_health(self):
         for identity in ('kubescape/HelmRelease/kubescape', 'other/HelmRelease/release',
-                         'flux-system/Kustomization/other'):
+                         'flux-system/Kustomization/cloudflared-mcp', 'flux-system/Kustomization/other'):
             with self.subTest(identity=identity):
                 self.data[FLUX_QUERY] = f'{identity}\tReady=True\ttrue'
                 health = self.health()
