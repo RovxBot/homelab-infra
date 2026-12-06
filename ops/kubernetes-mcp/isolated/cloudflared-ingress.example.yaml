@@ -1,0 +1,11 @@
+# Candidate ingress for the dedicated tunnel. All fields below are illustrative.
+# Private hostname routing is registered separately, with no CIDR route.
+ingress:
+  - hostname: mcp-oauth.example.invalid
+    path: ^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$
+    service: https://kubernetes-mcp-pilot-oauth.diagnostics-pilot.svc.cluster.local:443
+    originRequest:
+      originServerName: kubernetes-mcp-pilot.example.invalid
+      httpHostHeader: mcp-oauth.example.invalid
+      noTLSVerify: false
+  - service: http_status:404

@@ -1,0 +1,53 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kubernetes-mcp-isolated-origin
+  namespace: diagnostics-pilot
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kubernetes-mcp-pilot
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cloudflared-mcp
+            k8s:app: cloudflared-mcp
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: ANY}
+          rules:
+            dns:
+              - matchName: kubernetes.default.svc
+              - matchName: kubernetes.default.svc.cluster.local
+              - matchName: login.microsoftonline.com
+    - toFQDNs:
+        - matchName: login.microsoftonline.com
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-mcp-isolated-probes
+  namespace: cloudflared-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared-mcp
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '2000', protocol: TCP}
+            - {port: '8080', protocol: TCP}
+            - {port: '8181', protocol: TCP}
