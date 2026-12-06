@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager-connectivity-fixture
+  labels:
+    homelab.cooked.beer/owner: sam
+    pod-security.kubernetes.io/enforce: restricted

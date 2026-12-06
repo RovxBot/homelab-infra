@@ -1,0 +1,111 @@
+# Review candidates for the cert-manager v1.20.5 release. Keep outside Flux.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cert-manager-controller-connectivity-candidate
+  namespace: cert-manager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/name: cert-manager
+      io.cilium.k8s.policy.serviceaccount: cert-manager
+  # ACME and Cloudflare HTTPS and direct authoritative DNS still need a
+  # qualified dynamic destination boundary. See the isolated test contract.
+  enableDefaultDeny:
+    egress: false
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9403", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: zabbix
+            app: zabbix-server
+            io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+      toPorts:
+        - ports: [{port: "9402", protocol: TCP}]
+  egress:
+    # The API Service translates 443 to 6443. The local control-plane IP
+    # is classified as host in the agent IPCache on that node.
+    - toEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+            io.cilium.k8s.policy.serviceaccount: coredns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cert-manager-webhook-connectivity-candidate
+  namespace: cert-manager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: webhook
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/name: webhook
+      io.cilium.k8s.policy.serviceaccount: cert-manager-webhook
+  # API admission arrives on backend 10250. Keep ingress non-isolating
+  # until API-server source attribution is qualified on every placement.
+  enableDefaultDeny:
+    ingress: false
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "6080", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+            homelab.cooked.beer/component: internal-health
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports: [{port: "10250", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cert-manager-cainjector-connectivity-candidate
+  namespace: cert-manager
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: cainjector
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/name: cainjector
+      io.cilium.k8s.policy.serviceaccount: cert-manager-cainjector
+  egress:
+    - toEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cert-manager-startupapicheck-connectivity-candidate
+  namespace: cert-manager
+spec:
+  # The Helm hook creates its own ServiceAccount and submits a dry-run
+  # CertificateRequest through the API server, which calls the webhook.
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: startupapicheck
+      app.kubernetes.io/instance: cert-manager
+      app.kubernetes.io/name: startupapicheck
+      io.cilium.k8s.policy.serviceaccount: cert-manager-startupapicheck
+  egress:
+    - toEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
