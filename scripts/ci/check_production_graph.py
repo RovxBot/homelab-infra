@@ -53,6 +53,7 @@ ISOLATED_ROOTS = {
     'clusters/home/flux-system/policies',
     'infra/cert-manager/connectivity',
     'infra/cert-manager/connectivity/staging',
+    'infra/coredns/connectivity',
     'infra/kubernetes-mcp/pilot',
     'infra/kyverno/connectivity',
     'infra/observability/policies',
