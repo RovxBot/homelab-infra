@@ -50,6 +50,7 @@ ISOLATED_ROOTS = {
     'clusters/home/apps/home-automation/policies',
     'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',
+    'clusters/home/flux-system/policies',
     'infra/kubernetes-mcp/pilot',
     'infra/observability/policies',
     'infra/zabbix/policies',

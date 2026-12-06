@@ -1,0 +1,138 @@
+# Review candidate. Readiness and artifact delivery share the HTTP listener.
+# Source egress stays non-isolating until cold fetch and verification are qualified.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flux-source-controller-connectivity-candidate
+  namespace: flux-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: source-controller
+      io.cilium.k8s.policy.serviceaccount: source-controller
+  enableDefaultDeny:
+    egress: false
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: kustomize-controller
+            io.cilium.k8s.policy.serviceaccount: kustomize-controller
+        - matchLabels:
+            app: helm-controller
+            io.cilium.k8s.policy.serviceaccount: helm-controller
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}, {port: "9440", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels:
+            app: notification-controller
+            io.cilium.k8s.policy.serviceaccount: notification-controller
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flux-kustomize-controller-connectivity-candidate
+  namespace: flux-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: kustomize-controller
+      io.cilium.k8s.policy.serviceaccount: kustomize-controller
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9440", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels:
+            app: source-controller
+            io.cilium.k8s.policy.serviceaccount: source-controller
+        - matchLabels:
+            app: notification-controller
+            io.cilium.k8s.policy.serviceaccount: notification-controller
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flux-helm-controller-connectivity-candidate
+  namespace: flux-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: helm-controller
+      io.cilium.k8s.policy.serviceaccount: helm-controller
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9440", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: TCP}, {port: "53", protocol: UDP}]
+    - toEndpoints:
+        - matchLabels:
+            app: source-controller
+            io.cilium.k8s.policy.serviceaccount: source-controller
+        - matchLabels:
+            app: notification-controller
+            io.cilium.k8s.policy.serviceaccount: notification-controller
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+---
+# The event listener is in use. The separate 9292 receiver listener has no
+# Receiver objects or production route in the observed configuration.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: flux-notification-controller-connectivity-candidate
+  namespace: flux-system
+spec:
+  endpointSelector:
+    matchLabels:
+      app: notification-controller
+      io.cilium.k8s.policy.serviceaccount: notification-controller
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "9440", protocol: TCP}]
+    - fromEndpoints:
+        - matchLabels:
+            app: source-controller
+            io.cilium.k8s.policy.serviceaccount: source-controller
+        - matchLabels:
+            app: kustomize-controller
+            io.cilium.k8s.policy.serviceaccount: kustomize-controller
+        - matchLabels:
+            app: helm-controller
+            io.cilium.k8s.policy.serviceaccount: helm-controller
+      toPorts:
+        - ports: [{port: "9090", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
