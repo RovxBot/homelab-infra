@@ -57,10 +57,12 @@ ISOLATED_ROOTS = {
     'infra/coredns/connectivity',
     'infra/kubernetes-mcp/pilot',
     'infra/kyverno/connectivity',
+    'infra/longhorn/connectivity',
     'infra/observability/policies',
     'infra/zabbix/policies',
     'ops/kubelet-serving-trust/canary',
     'ops/network-policy/api-connectivity',
+    'ops/network-policy/storage-qualification',
 }
 CILIUM = ('flux-system', 'cilium')
 
