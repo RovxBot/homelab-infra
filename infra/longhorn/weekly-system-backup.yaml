@@ -1,0 +1,110 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: longhorn-weekly-system-backup
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-weekly-system-backup
+  namespace: longhorn-system
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [systembackups]
+    verbs: [create, get, list]
+  - apiGroups: [longhorn.io]
+    resources: [backuptargets]
+    resourceNames: [default]
+    verbs: [get]
+  - apiGroups: [longhorn.io]
+    resources: [recurringjobs]
+    resourceNames: [default-weekly-system-backup]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [default-weekly-system-backup]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-weekly-system-backup
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-weekly-system-backup
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-weekly-system-backup
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: longhorn-weekly-system-backup
+  namespace: longhorn-system
+spec:
+  schedule: "15 4 * * 0"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 75600
+      template:
+        metadata:
+          labels:
+            homelab.cooked.beer/owner: sam
+        spec:
+          serviceAccountName: longhorn-weekly-system-backup
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: capture
+              image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+              command:
+                - python3
+                - /policy/longhorn-retire-backup-history.py
+                - --capture-weekly-system-backup
+                - $(JOB_UID)
+              env:
+                - name: JOB_UID
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              volumeMounts:
+                - name: policy
+                  mountPath: /policy
+                  readOnly: true
+          volumes:
+            - name: policy
+              configMap:
+                name: longhorn-latest-backup-retention-code

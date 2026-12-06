@@ -5,7 +5,7 @@ resources:
   - longhorn-helmrepository.yaml
   - longhorn-helmrelease.yaml
   - default-backup-target.yaml
-  - recurring-jobs.yaml
+  - weekly-system-backup.yaml
   - settings.yaml
   - weekly-backup-retention.yaml
 configMapGenerator:

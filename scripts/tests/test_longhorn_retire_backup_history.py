@@ -150,7 +150,7 @@ class RetentionGuards(unittest.TestCase):
 
     def test_weekly_retention_requires_this_run_to_capture_every_volume(self):
         client = FakeClient()
-        client.system["metadata"]["labels"] = {"recurring-job.longhorn.io/system-backup": "default-weekly-system-backup"}
+        client.system["metadata"]["labels"] = {retention.WEEKLY_CAPTURE_LABEL: "true"}
         guards = retention.load_guards()
         retention.after_weekly_backup(client, guards)
         self.assertEqual(client.deleted, [])
@@ -159,6 +159,25 @@ class RetentionGuards(unittest.TestCase):
         self.assertEqual(client.deleted, [])
         client.system["status"]["state"] = "Error"
         with self.assertRaises(retention.UnsafeRetention): retention.after_weekly_backup(client, guards, True)
+        self.assertEqual(client.deleted, [])
+
+    def test_earlier_failed_archive_blocks_weekly_retention_before_volume_deletion(self):
+        client = FakeClient()
+        client.system["metadata"]["labels"] = {retention.WEEKLY_CAPTURE_LABEL: "true"}
+        older = copy.deepcopy(client.system)
+        older["metadata"].update(name="failed", uid="failed-uid", creationTimestamp="2026-01-01T00:00:00Z")
+        older["status"]["state"] = "Error"
+        original_get = client.get
+
+        def get(resource, name=None, missing_ok=False):
+            if resource == "systembackups":
+                return {"items": [older, client.system]}
+            return original_get(resource, name, missing_ok)
+
+        with mock.patch.object(client, "get", side_effect=get), mock.patch.object(retention, "retire_volume") as retire:
+            with self.assertRaisesRegex(retention.UnsafeRetention, "Finish system backup creation"):
+                retention.after_weekly_backup(client, retention.load_guards(), True)
+        retire.assert_not_called()
         self.assertEqual(client.deleted, [])
 
     def test_stale_or_previous_version_archive_blocks_retention(self):
@@ -329,6 +348,92 @@ class ReviewedPlanGuards(unittest.TestCase):
         with self.assertRaises(retention.UnsafeRetention): self.check()
         self.assertEqual(self.client.deleted, [])
 
+
+class WeeklyCapture(unittest.TestCase):
+    job_uid = "3db79887-d423-4159-81ac-edd89f04f3e7"
+    name = "weekly-" + job_uid
+
+    def setUp(self):
+        self.client = mock.Mock()
+        self.client.get.side_effect = self.get
+        self.client.request.side_effect = self.request
+        self.archive = None
+        self.native = None
+        self.jobs = []
+        self.others = []
+        self.writes = []
+
+    def get(self, resource, name=None, missing_ok=False):
+        if resource == "recurringjobs":
+            return self.native
+        if resource == "systembackups":
+            if name is None:
+                return {"items": self.others}
+            self.assertEqual(name, self.name)
+            return self.archive
+        return FakeClient().get(resource, name, missing_ok)
+
+    def request(self, path, body=None, **options):
+        if path.startswith(retention.BATCH + "cronjobs/"):
+            return None
+        if path.startswith(retention.BATCH + "jobs?"):
+            return {"items": self.jobs}
+        self.assertEqual(path, retention.BASE + "systembackups")
+        self.assertEqual(options, {"method": "POST", "conflict_ok": True})
+        self.assertEqual(body["metadata"]["name"], self.name)
+        self.assertNotIn("ownerReferences", body["metadata"])
+        self.assertEqual(body["spec"]["volumeBackupPolicy"], "always")
+        self.writes.append(body)
+        self.archive = self.point("Ready")
+        return self.archive
+
+    def point(self, state):
+        return {"metadata": {"name": self.name, "uid": "archive-uid",
+                             "labels": {retention.WEEKLY_CAPTURE_LABEL: "true"}},
+                "spec": {"volumeBackupPolicy": "always"}, "status": {"state": state}}
+
+    @mock.patch("builtins.print")
+    def test_create_and_reuse_ready_archive(self, output):
+        retention.capture_weekly_backup(self.client, self.job_uid)
+        retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(len(self.writes), 1)
+        self.assertIn("Ready", output.call_args.args[0])
+
+    @mock.patch("builtins.print")
+    def test_error_archive_fails_job_and_is_preserved(self, output):
+        self.archive = self.point("Error")
+        with self.assertRaisesRegex(retention.UnsafeRetention, "reached Error"):
+            retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.archive["status"]["state"], "Error")
+
+    def test_native_scheduler_or_unfinished_native_job_blocks_capture(self):
+        self.native = {"metadata": {"name": retention.NATIVE_WEEKLY_JOB}}
+        with self.assertRaisesRegex(retention.UnsafeRetention, "scheduler still exists"):
+            retention.capture_weekly_backup(self.client, self.job_uid)
+        self.native = None
+        self.jobs = [{"status": {"active": 1}}]
+        with self.assertRaisesRegex(retention.UnsafeRetention, "still running"):
+            retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(self.writes, [])
+
+    @mock.patch("builtins.print")
+    def test_timeout_fails_closed(self, output):
+        self.archive = self.point("CreatingVolumeBackups")
+        with mock.patch.object(retention.time, "monotonic", side_effect=[0, retention.WEEKLY_CAPTURE_TIMEOUT]):
+            with self.assertRaisesRegex(retention.UnsafeRetention, "timed out"):
+                retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(self.writes, [])
+
+    @mock.patch("builtins.print")
+    def test_existing_archive_with_wrong_label_fails(self, output):
+        self.archive = self.point("Ready")
+        self.archive["metadata"]["labels"] = {}
+        with self.assertRaisesRegex(retention.UnsafeRetention, "identity or policy changed"):
+            retention.capture_weekly_backup(self.client, self.job_uid)
+        self.assertEqual(self.writes, [])
+
+
 class InClusterReadThrottling(unittest.TestCase):
     def client(self):
         client = retention.Client.__new__(retention.Client)
@@ -361,6 +466,12 @@ class InClusterReadThrottling(unittest.TestCase):
             with mock.patch.object(retention.urllib.request, "urlopen", side_effect=self.error(code)) as request:
                 with self.assertRaises(retention.UnsafeRetention): self.client().request("/resource", body)
                 self.assertEqual(request.call_count, 1)
+
+    def test_create_conflict_is_read_back_without_retrying_mutation(self):
+        with mock.patch.object(retention.urllib.request, "urlopen", side_effect=self.error(409)) as request:
+            self.assertIsNone(self.client().request("/resource", {}, method="POST", conflict_ok=True))
+            self.assertEqual(request.call_count, 1)
+            self.assertEqual(request.call_args.args[0].method, "POST")
 
     def test_missing_resource_and_long_server_pause_stop_without_retries(self):
         with mock.patch.object(retention.urllib.request, "urlopen", side_effect=self.error(404)) as request:

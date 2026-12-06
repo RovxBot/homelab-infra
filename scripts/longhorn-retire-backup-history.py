@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retire older remote recovery points through Longhorn's guarded native deletion."""
+"""Capture weekly Longhorn recovery points and run guarded native retention."""
 import argparse
 import datetime as dt
 import importlib.util
@@ -21,6 +21,10 @@ NAMESPACE = "longhorn-system"
 BASE = "/apis/longhorn.io/v1beta2/namespaces/" + NAMESPACE + "/"
 DESTINATION = "s3://cooked-k8s@us-east-005/longhorn"
 CSI_CONTENTS = "/apis/snapshot.storage.k8s.io/v1/volumesnapshotcontents"
+BATCH = "/apis/batch/v1/namespaces/" + NAMESPACE + "/"
+NATIVE_WEEKLY_JOB = "default-weekly-system-backup"
+WEEKLY_CAPTURE_LABEL = "homelab.cooked.beer/weekly-system-backup"
+WEEKLY_CAPTURE_TIMEOUT = 20 * 60 * 60
 
 def load_guards():
     path = Path(__file__).with_name("longhorn-upgrade-engines.py")
@@ -38,8 +42,9 @@ class Client:
         if self.in_cluster:
             self.context = ssl.create_default_context(cafile=str(directory / "ca.crt"))
 
-    def request(self, path, body=None, missing_ok=False):
-        method = "GET" if body is None else "DELETE"
+    def request(self, path, body=None, missing_ok=False, *, method=None, conflict_ok=False):
+        if method is None:
+            method = "GET" if body is None else "DELETE"
         if self.in_cluster:
             for attempt in range(6):
                 # Match client-go's default 5 QPS, without bursts. Reads are
@@ -59,6 +64,8 @@ class Client:
                     error.close()
                     if missing_ok and error.code == 404:
                         return None
+                    if conflict_ok and error.code == 409:
+                        return None
                     if method == "GET" and error.code == 429 and attempt < 5:
                         retry_after = error.headers.get("Retry-After", "") if error.headers else ""
                         delay = int(retry_after) if retry_after.isdigit() else 2 ** attempt
@@ -67,13 +74,14 @@ class Client:
                         time.sleep(max(1, delay))
                         continue
                     raise UnsafeRetention(f"Kubernetes {method} failed with HTTP {error.code}") from None
-        command = ["kubectl", "--request-timeout=20s", "get" if body is None else "delete", "--raw", path]
+        verb = {"GET": "get", "DELETE": "delete", "POST": "create"}[method]
+        command = ["kubectl", "--request-timeout=20s", verb, "--raw", path]
         if body is not None:
             command += ["-f", "-"]
         result = subprocess.run(command, input=None if body is None else json.dumps(body),
                                 capture_output=True, text=True, timeout=45)
         if result.returncode:
-            if missing_ok and "(NotFound)" in result.stderr:
+            if (missing_ok and "(NotFound)" in result.stderr) or (conflict_ok and "(AlreadyExists)" in result.stderr):
                 return None
             raise UnsafeRetention(f"Kubernetes {method} failed (exit {result.returncode})")
         return json.loads(result.stdout)
@@ -144,6 +152,13 @@ def delete_options(obj):
     return {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions":
             {"uid": obj["metadata"]["uid"], "resourceVersion": obj["metadata"]["resourceVersion"]}}
 
+def guard_backup_target(client):
+    target = client.get("backuptargets", "default")
+    if target["spec"]["backupTargetURL"] != DESTINATION or target["spec"]["credentialSecret"] != "longhorn-b2-credentials" or \
+            target.get("status", {}).get("available") is not True or \
+            any(c["type"] == "Unavailable" and c["status"] == "True" for c in target.get("status", {}).get("conditions", [])):
+        raise UnsafeRetention("The reviewed backup destination is unavailable or changed")
+
 def global_state(client, guards):
     manager = client.request("/apis/apps/v1/namespaces/longhorn-system/daemonsets/longhorn-manager")
     status = manager["status"]
@@ -151,11 +166,7 @@ def global_state(client, guards):
             status.get("updatedNumberScheduled") != status.get("desiredNumberScheduled") or \
             status.get("observedGeneration") != manager["metadata"]["generation"]:
         raise UnsafeRetention("The manager rollout is incomplete")
-    target = client.get("backuptargets", "default")
-    if target["spec"]["backupTargetURL"] != DESTINATION or target["spec"]["credentialSecret"] != "longhorn-b2-credentials" or \
-            target.get("status", {}).get("available") is not True or \
-            any(c["type"] == "Unavailable" and c["status"] == "True" for c in target.get("status", {}).get("conditions", [])):
-        raise UnsafeRetention("The reviewed backup destination is unavailable or changed")
+    guard_backup_target(client)
     if client.get("settings", "auto-cleanup-when-delete-backup")["value"] != "false":
         raise UnsafeRetention("Remote retention must not automatically delete local snapshots")
     systems = client.get("systembackups")["items"]
@@ -281,6 +292,60 @@ def retire_systems(client, guards, expected_latest, apply=False):
     global_state(client, guards)
     print("Verified: newest system archive and current volume recovery points preserved", flush=True)
 
+def capture_weekly_backup(client, job_uid):
+    if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", job_uid):
+        raise UnsafeRetention("Weekly capture requires the Kubernetes Job UID")
+    name = "weekly-" + job_uid
+    if client.get("recurringjobs", NATIVE_WEEKLY_JOB, missing_ok=True) is not None or \
+            client.request(BATCH + "cronjobs/" + NATIVE_WEEKLY_JOB, missing_ok=True) is not None:
+        raise UnsafeRetention("Native weekly scheduler still exists; wait for Flux pruning")
+    selector = urllib.parse.urlencode({"labelSelector": "recurring-job.longhorn.io=" + NATIVE_WEEKLY_JOB})
+    native_jobs = client.request(BATCH + "jobs?" + selector)["items"]
+    if any(not any(c["type"] in {"Complete", "Failed"} and c["status"] == "True"
+                   for c in job.get("status", {}).get("conditions", [])) for job in native_jobs):
+        raise UnsafeRetention("Native weekly Job is still running")
+    guard_backup_target(client)
+    for system in client.get("systembackups")["items"]:
+        meta = system["metadata"]
+        if meta["name"] != name and (meta.get("deletionTimestamp") or
+                system.get("status", {}).get("state") not in {"Ready", "Error"}):
+            raise UnsafeRetention("Another system backup operation is in progress")
+
+    # No owner reference to this Job. Longhorn owns the archive lifecycle.
+    manifest = {
+        "apiVersion": "longhorn.io/v1beta2",
+        "kind": "SystemBackup",
+        "metadata": {"name": name, "namespace": NAMESPACE, "labels": {WEEKLY_CAPTURE_LABEL: "true"}},
+        "spec": {"volumeBackupPolicy": "always"},
+    }
+    system = client.get("systembackups", name, missing_ok=True)
+    if system is None:
+        system = client.request(BASE + "systembackups", manifest, method="POST", conflict_ok=True)
+        if system is None:
+            system = client.get("systembackups", name)
+    uid = system["metadata"]["uid"]
+    print(f"Waiting for weekly system backup {name}", flush=True)
+    deadline = time.monotonic() + WEEKLY_CAPTURE_TIMEOUT
+    previous = None
+    while time.monotonic() < deadline:
+        meta = system["metadata"]
+        if meta["uid"] != uid or meta.get("deletionTimestamp") or \
+                meta.get("labels", {}).get(WEEKLY_CAPTURE_LABEL) != "true" or \
+                system["spec"].get("volumeBackupPolicy") != "always":
+            raise UnsafeRetention(f"Weekly system backup {name} identity or policy changed")
+        state = system.get("status", {}).get("state") or "Pending"
+        if state != previous:
+            print(f"Weekly system backup {name}: {state}", flush=True)
+            previous = state
+        if state == "Ready":
+            return
+        if state in {"Error", "Deleting"}:
+            raise UnsafeRetention(f"Weekly system backup {name} reached {state}; archive history preserved")
+        time.sleep(30)
+        system = client.get("systembackups", name)
+    raise UnsafeRetention(f"Weekly system backup {name} timed out; inspect its current state")
+
+
 def after_weekly_backup(client, guards, apply=False):
     # Wait on Kubernetes status only. No bucket inventory, secret access or
     # backup-data reads occur here. The native system backup owns uploads.
@@ -288,7 +353,7 @@ def after_weekly_backup(client, guards, apply=False):
     for _ in range(2400):
         systems = client.get("systembackups")["items"]
         candidates = [s for s in systems if s["metadata"].get("labels", {}).get(
-            "recurring-job.longhorn.io/system-backup") == "default-weekly-system-backup"]
+            WEEKLY_CAPTURE_LABEL) == "true"]
         if not candidates:
             raise UnsafeRetention("No weekly system backup exists")
         selected = max(candidates, key=lambda s: s["metadata"]["creationTimestamp"])
@@ -307,7 +372,7 @@ def after_weekly_backup(client, guards, apply=False):
     else:
         raise UnsafeRetention("Weekly backup is incomplete; preserve all earlier recovery points")
     items = global_state(client, guards)
-    newest_system = max(client.get("systembackups")["items"], key=lambda s: s["metadata"]["creationTimestamp"])
+    newest_system, _ = system_plan(client.get("systembackups")["items"], selected["metadata"]["name"])
     if newest_system["metadata"]["uid"] != selected["metadata"]["uid"]:
         raise UnsafeRetention("Another maintenance backup superseded this week's archive; review manually")
     captured_after = selected["metadata"]["creationTimestamp"]
@@ -411,12 +476,19 @@ def main():
     parser.add_argument("volume", nargs="?")
     parser.add_argument("--system-archives", action="store_true")
     parser.add_argument("--after-weekly-system-backup", action="store_true")
+    parser.add_argument("--capture-weekly-system-backup", metavar="JOB_UID")
     parser.add_argument("--reviewed-plan", type=Path, help="Immutable reviewed identity plan with successful restore proof")
     parser.add_argument("--expected-latest")
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    if sum([bool(args.volume), args.system_archives, args.after_weekly_system_backup, bool(args.reviewed_plan)]) != 1:
-        raise UnsafeRetention("Select exactly one volume or the system archives")
+    if sum(map(bool, (args.volume, args.system_archives, args.after_weekly_system_backup,
+                      args.reviewed_plan, args.capture_weekly_system_backup))) != 1:
+        raise UnsafeRetention("Select exactly one capture or retention operation")
+    if args.capture_weekly_system_backup:
+        if args.apply or args.expected_latest:
+            raise UnsafeRetention("Retention arguments are not valid for capture")
+        capture_weekly_backup(Client(), args.capture_weekly_system_backup)
+        return
     if args.volume and not re.fullmatch(r"pvc-[a-f0-9-]{36}", args.volume):
         raise UnsafeRetention("Use the exact reviewed PVC-backed Longhorn volume identity")
     if args.apply and not args.expected_latest and not args.after_weekly_system_backup and not args.reviewed_plan:
