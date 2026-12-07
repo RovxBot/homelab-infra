@@ -201,6 +201,8 @@ def validate(entries):
     occurrences = defaultdict(list)
     refs = []
     declared = set()
+    certificate_outputs = defaultdict(list)
+    owner_specs = {}
     owners = set()
     errors = validate_cilium_policy_order(entries)
     for ks, docs in entries:
@@ -208,12 +210,17 @@ def validate(entries):
         if owner in owners:
             errors.append(f'Duplicate Flux owner entry: {owner}')
         owners.add(owner)
+        owner_specs[owner] = ks['spec']
         for doc in docs:
             identity, desired = normalized_resource(ks, doc, scopes)
             occurrences[identity].append((owner, desired))
             group, kind, ns, name = identity
             if group == '' and kind == 'Secret':
                 declared.add((ns, name))
+            elif group == 'cert-manager.io' and kind == 'Certificate':
+                output = desired.get('spec', {}).get('secretName')
+                if isinstance(output, str) and output:
+                    certificate_outputs[(ns, output)].append((owner, identity))
             for ref in production_refs_from_doc(desired, ns or None):
                 refs.append((owner, identity, ref))
     for identity, copies in sorted(occurrences.items()):
@@ -229,9 +236,31 @@ def validate(entries):
             errors.append(f'Unexpected multiple ownership: {identity}; owners={membership}')
     if WOTLK not in occurrences:
         errors.append('Missing Namespace/wotlk and its reviewed owners')
+    # Certificate.spec.secretName is controller-generated, not a rendered Secret.
+    # Require a unique same-namespace producer, an active distinct Flux owner
+    # waiting for readiness, and an explicit consumer dependency. Do not add a
+    # name-only exception or treat an Issuer account key as a workload output.
+    for ref, producers in sorted(certificate_outputs.items()):
+        if len(producers) != 1 or ref in declared:
+            errors.append(f'Conflicting Certificate Secret producers: {ref}')
+    generated_references = []
     for owner, identity, (ns, name) in refs:
-        if name not in ALLOWLIST_NAMES and (ns, name) not in declared:
-            errors.append(f'Unresolved Secret {ns or "<no-namespace>"}/{name}; owner={owner}; resource={identity}')
+        if name in ALLOWLIST_NAMES or (ns, name) in declared:
+            continue
+        producers = certificate_outputs.get((ns, name), [])
+        if len(producers) == 1:
+            producer, certificate = producers[0]
+            spec = owner_specs[producer]
+            direct_dependencies = {
+                (dep.get('namespace', owner[0]), dep['name'])
+                for dep in owner_specs[owner].get('dependsOn', [])
+            }
+            if (producer != owner and producer in direct_dependencies
+                    and spec.get('suspend') in (None, False) and spec.get('wait') is True):
+                generated_references.append({'owner': owner, 'resource': identity, 'namespace': ns,
+                                             'name': name, 'producer': producer, 'certificate': certificate})
+                continue
+        errors.append(f'Unresolved Secret {ns or "<no-namespace>"}/{name}; owner={owner}; resource={identity}')
     receipt = {
         'owners': [{'namespace': ks['metadata'].get('namespace', 'default'), 'name': ks['metadata']['name'],
                     'path': ks['spec']['path'], 'resources': len(docs), 'dependsOn': ks['spec'].get('dependsOn', [])}
@@ -243,6 +272,7 @@ def validate(entries):
         'duplicateIdentities': [{'identity': identity, 'owners': [owner for owner, _ in copies]}
                                 for identity, copies in sorted(occurrences.items()) if len(copies) > 1],
         'secretReferenceCount': len(refs),
+        'certificateGeneratedReferences': generated_references,
         'allowlistedReferences': [{'owner': owner, 'resource': identity, 'namespace': ns, 'name': name}
                                  for owner, identity, (ns, name) in refs if name in ALLOWLIST_NAMES],
     }

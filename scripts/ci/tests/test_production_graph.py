@@ -278,6 +278,37 @@ class CombinedGraphTests(unittest.TestCase):
         credentials['metadata']['namespace'] = 'pilot'
         self.assertEqual(self.errors([issuance, owner('secrets', [credentials])]), [])
 
+    def test_certificate_output_requires_unique_ready_dependency_and_local_namespace(self):
+        cert = resource('Certificate', 'tls', 'app', 'cert-manager.io/v1',
+                        spec={'secretName': 'credentials'})
+        provider = owner('certificate', [cert], wait=True)
+        workload = owner('consumer', [consumer()], dependsOn=[{'name': 'certificate'}])
+        errors, receipt = graph.validate(wotlk() + [provider, workload])
+        self.assertEqual(errors, [])
+        self.assertEqual(receipt['certificateGeneratedReferences'], [{
+            'owner': ('flux-system', 'consumer'),
+            'resource': ('apps', 'Deployment', 'app', 'example'),
+            'namespace': 'app', 'name': 'credentials',
+            'producer': ('flux-system', 'certificate'),
+            'certificate': ('cert-manager.io', 'Certificate', 'app', 'tls'),
+        }])
+        for entries in (
+            [workload],
+            [provider, owner('consumer', [consumer()])],
+            [owner('certificate', [cert], wait=False), workload],
+            [owner('certificate', [cert], wait=True, suspend=True), workload],
+            [owner('certificate', [{**cert, 'spec': {'secretName': 'wrong'}}], wait=True), workload],
+            [owner('certificate', [cert], wait=True, targetNamespace='other'), workload],
+            [owner('certificate', [cert, consumer()], wait=True)],
+            [provider, workload, owner('another', [
+                resource('Certificate', 'second', 'app', 'cert-manager.io/v1',
+                         spec={'secretName': 'credentials'})], wait=True)],
+        ):
+            with self.subTest(entries=entries):
+                self.assertIn('Unresolved Secret app/credentials', str(self.errors(entries)))
+        self.assertIn('Conflicting Certificate Secret producers',
+                      str(self.errors([provider, workload, owner('static', [resource(name='credentials')])])))
+
     @staticmethod
     def deployment_reference(shape, explicit_namespace=None):
         ref = {'name': 'credentials'}
