@@ -61,7 +61,6 @@ ISOLATED_ROOTS = {
     'infra/cert-manager/connectivity/staging',
     'infra/coredns/connectivity',
     'infra/kubernetes-mcp/pilot',
-    'infra/kubernetes-mcp/portal',
     'infra/kyverno/connectivity',
     'infra/longhorn/connectivity',
     'infra/observability/policies',
@@ -71,6 +70,9 @@ ISOLATED_ROOTS = {
     'ops/network-policy/storage-qualification',
 }
 CILIUM = ('flux-system', 'cilium')
+MCP_PORTAL_ROOT = 'infra/kubernetes-mcp/portal'
+MCP_PORTAL_OWNER = ('flux-system', 'kubernetes-mcp-portal')
+MCP_PORTAL_DEPLOYMENT = ('apps', 'Deployment', 'diagnostics-pilot', 'kubernetes-mcp-portal')
 
 
 def flux_prerequisites(owner, dependencies):
@@ -111,11 +113,41 @@ def validate_cilium_policy_order(entries):
     return errors
 
 
+def validate_portal_preparation(rendered, entries, scopes):
+    """Permit the reviewed portal owner only, and keep the origin scaled to zero."""
+    docs = rendered.get(MCP_PORTAL_ROOT, [])
+    expected = {normalized_resource({'spec': {}}, doc, scopes)[0] for doc in docs}
+    errors = []
+    if MCP_PORTAL_DEPLOYMENT not in expected:
+        errors.append('Missing MCP portal preparation render')
+    count = 0
+    for ks, owned_docs in entries:
+        meta = ks['metadata']
+        owner = (meta.get('namespace', 'default'), meta['name'])
+        path = Path(ks['spec']['path']).as_posix()
+        actual = {normalized_resource(ks, doc, scopes)[0] for doc in owned_docs}
+        if owner == MCP_PORTAL_OWNER and path == MCP_PORTAL_ROOT:
+            count += 1
+            if actual != expected or ks['spec'].get('suspend') is not False:
+                errors.append('MCP portal preparation requires exact active Flux owner and rendered identities')
+            for doc in owned_docs:
+                if normalized_resource(ks, doc, scopes)[0] == MCP_PORTAL_DEPLOYMENT:
+                    replicas = doc.get('spec', {}).get('replicas')
+                    if type(replicas) is not int or replicas != 0:
+                        errors.append('MCP portal preparation requires zero replicas')
+        elif owner == MCP_PORTAL_OWNER or path == MCP_PORTAL_ROOT or actual & expected:
+            errors.append('MCP portal resources outside reviewed Flux owner')
+    if count != 1:
+        errors.append('MCP portal preparation requires exactly one reviewed Flux owner')
+    return errors
+
+
 def validate_isolation(rendered, entries):
-    """Review fixtures must be rendered but never owned by production Flux."""
+    """Review fixtures stay excluded; the portal has a dedicated zero-replica contract."""
     errors = []
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
-                        [doc for root in ISOLATED_ROOTS for doc in rendered.get(root, [])])
+                        [doc for root in ISOLATED_ROOTS | {MCP_PORTAL_ROOT} for doc in rendered.get(root, [])])
+    errors.extend(validate_portal_preparation(rendered, entries, scopes))
     production = set()
     owners = set()
     for ks, docs in entries:
@@ -169,6 +201,8 @@ def validate(entries):
     occurrences = defaultdict(list)
     refs = []
     declared = set()
+    certificate_outputs = defaultdict(list)
+    owner_specs = {}
     owners = set()
     errors = validate_cilium_policy_order(entries)
     for ks, docs in entries:
@@ -176,12 +210,17 @@ def validate(entries):
         if owner in owners:
             errors.append(f'Duplicate Flux owner entry: {owner}')
         owners.add(owner)
+        owner_specs[owner] = ks['spec']
         for doc in docs:
             identity, desired = normalized_resource(ks, doc, scopes)
             occurrences[identity].append((owner, desired))
             group, kind, ns, name = identity
             if group == '' and kind == 'Secret':
                 declared.add((ns, name))
+            elif group == 'cert-manager.io' and kind == 'Certificate':
+                output = desired.get('spec', {}).get('secretName')
+                if isinstance(output, str) and output:
+                    certificate_outputs[(ns, output)].append((owner, identity))
             for ref in production_refs_from_doc(desired, ns or None):
                 refs.append((owner, identity, ref))
     for identity, copies in sorted(occurrences.items()):
@@ -197,9 +236,31 @@ def validate(entries):
             errors.append(f'Unexpected multiple ownership: {identity}; owners={membership}')
     if WOTLK not in occurrences:
         errors.append('Missing Namespace/wotlk and its reviewed owners')
+    # Certificate.spec.secretName is controller-generated, not a rendered Secret.
+    # Require a unique same-namespace producer, an active distinct Flux owner
+    # waiting for readiness, and an explicit consumer dependency. Do not add a
+    # name-only exception or treat an Issuer account key as a workload output.
+    for ref, producers in sorted(certificate_outputs.items()):
+        if len(producers) != 1 or ref in declared:
+            errors.append(f'Conflicting Certificate Secret producers: {ref}')
+    generated_references = []
     for owner, identity, (ns, name) in refs:
-        if name not in ALLOWLIST_NAMES and (ns, name) not in declared:
-            errors.append(f'Unresolved Secret {ns or "<no-namespace>"}/{name}; owner={owner}; resource={identity}')
+        if name in ALLOWLIST_NAMES or (ns, name) in declared:
+            continue
+        producers = certificate_outputs.get((ns, name), [])
+        if len(producers) == 1:
+            producer, certificate = producers[0]
+            spec = owner_specs[producer]
+            direct_dependencies = {
+                (dep.get('namespace', owner[0]), dep['name'])
+                for dep in owner_specs[owner].get('dependsOn', [])
+            }
+            if (producer != owner and producer in direct_dependencies
+                    and spec.get('suspend') in (None, False) and spec.get('wait') is True):
+                generated_references.append({'owner': owner, 'resource': identity, 'namespace': ns,
+                                             'name': name, 'producer': producer, 'certificate': certificate})
+                continue
+        errors.append(f'Unresolved Secret {ns or "<no-namespace>"}/{name}; owner={owner}; resource={identity}')
     receipt = {
         'owners': [{'namespace': ks['metadata'].get('namespace', 'default'), 'name': ks['metadata']['name'],
                     'path': ks['spec']['path'], 'resources': len(docs), 'dependsOn': ks['spec'].get('dependsOn', [])}
@@ -211,6 +272,7 @@ def validate(entries):
         'duplicateIdentities': [{'identity': identity, 'owners': [owner for owner, _ in copies]}
                                 for identity, copies in sorted(occurrences.items()) if len(copies) > 1],
         'secretReferenceCount': len(refs),
+        'certificateGeneratedReferences': generated_references,
         'allowlistedReferences': [{'owner': owner, 'resource': identity, 'namespace': ns, 'name': name}
                                  for owner, identity, (ns, name) in refs if name in ALLOWLIST_NAMES],
     }

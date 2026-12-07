@@ -158,10 +158,11 @@ class CombinedGraphTests(unittest.TestCase):
         longhorn_policy = resource('CiliumNetworkPolicy', 'longhorn-manager-connectivity-candidate',
                                    'longhorn-system', 'cilium.io/v2')
         rendered[longhorn_root] = [longhorn_policy]
-        portal_root = 'infra/kubernetes-mcp/portal'
-        portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1')
+        portal_root = graph.MCP_PORTAL_ROOT
+        portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         rendered[portal_root] = [portal]
-        self.assertEqual(graph.validate_isolation(rendered, wotlk()), [])
+        portal_owner = owner('kubernetes-mcp-portal', [portal], path='./' + portal_root, suspend=False)
+        self.assertEqual(graph.validate_isolation(rendered, wotlk() + [portal_owner]), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
         # Reject direct ownership, transitive composition, and a copied resource
@@ -205,7 +206,31 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('infrastructure', [longhorn_policy]),
                       owner('longhorn-connectivity', [], path='./' + longhorn_root)):
             with self.subTest(entry=entry):
-                self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
+                self.assertTrue(graph.validate_isolation(rendered, wotlk() + [portal_owner, entry]))
+
+    def test_portal_preparation_requires_reviewed_owner_and_zero_replicas(self):
+        root = graph.MCP_PORTAL_ROOT
+        portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
+        credential = resource('Secret', 'kubernetes-mcp-portal-oauth', 'diagnostics-pilot')
+        docs = [portal, credential]
+        rendered = {root: docs}
+        scopes = graph.scopes_for(docs)
+        def check(entries):
+            return graph.validate_portal_preparation(rendered, entries, scopes)
+        def reviewed(resources=docs, **kwargs):
+            return owner('kubernetes-mcp-portal', resources, **({'path': './' + root, 'suspend': False} | kwargs))
+        good = reviewed()
+        self.assertEqual(check([good]), [])
+        for entry in ([], [reviewed(suspend=True)], [reviewed([portal])],
+                      [reviewed(path='./apps/example')], [good, good],
+                      [good, owner('other', [credential])], [owner('other', docs, path='./' + root)]):
+            with self.subTest(entry=entry):
+                self.assertTrue(check(entry))
+        for value in (1, None, False, '0'):
+            with self.subTest(replicas=value):
+                changed = {**portal, 'spec': {'replicas': value}}
+                self.assertIn('MCP portal preparation requires zero replicas', check([reviewed([changed, credential])]))
+        self.assertTrue(check([reviewed([{**portal, 'spec': {}}, credential])]))
 
     def test_retired_mcp_fixture_cannot_return_and_connector_can_activate(self):
         root = 'ops/kubernetes-mcp/isolated'
@@ -252,6 +277,37 @@ class CombinedGraphTests(unittest.TestCase):
                       str(self.errors([issuance, owner('secrets', [credentials])])))
         credentials['metadata']['namespace'] = 'pilot'
         self.assertEqual(self.errors([issuance, owner('secrets', [credentials])]), [])
+
+    def test_certificate_output_requires_unique_ready_dependency_and_local_namespace(self):
+        cert = resource('Certificate', 'tls', 'app', 'cert-manager.io/v1',
+                        spec={'secretName': 'credentials'})
+        provider = owner('certificate', [cert], wait=True)
+        workload = owner('consumer', [consumer()], dependsOn=[{'name': 'certificate'}])
+        errors, receipt = graph.validate(wotlk() + [provider, workload])
+        self.assertEqual(errors, [])
+        self.assertEqual(receipt['certificateGeneratedReferences'], [{
+            'owner': ('flux-system', 'consumer'),
+            'resource': ('apps', 'Deployment', 'app', 'example'),
+            'namespace': 'app', 'name': 'credentials',
+            'producer': ('flux-system', 'certificate'),
+            'certificate': ('cert-manager.io', 'Certificate', 'app', 'tls'),
+        }])
+        for entries in (
+            [workload],
+            [provider, owner('consumer', [consumer()])],
+            [owner('certificate', [cert], wait=False), workload],
+            [owner('certificate', [cert], wait=True, suspend=True), workload],
+            [owner('certificate', [{**cert, 'spec': {'secretName': 'wrong'}}], wait=True), workload],
+            [owner('certificate', [cert], wait=True, targetNamespace='other'), workload],
+            [owner('certificate', [cert, consumer()], wait=True)],
+            [provider, workload, owner('another', [
+                resource('Certificate', 'second', 'app', 'cert-manager.io/v1',
+                         spec={'secretName': 'credentials'})], wait=True)],
+        ):
+            with self.subTest(entries=entries):
+                self.assertIn('Unresolved Secret app/credentials', str(self.errors(entries)))
+        self.assertIn('Conflicting Certificate Secret producers',
+                      str(self.errors([provider, workload, owner('static', [resource(name='credentials')])])))
 
     @staticmethod
     def deployment_reference(shape, explicit_namespace=None):
