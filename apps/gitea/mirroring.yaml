@@ -190,7 +190,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: mirror
-        image: ghcr.io/raylabshq/gitea-mirror:v3.62.2@sha256:066d500461c08cc058cea5bbfb065527cb652a8152d8e989359ce196a1100165
+        image: ghcr.io/raylabshq/gitea-mirror:v3.68.3@sha256:8541eb3f4ee45fe05f70e12fe81f23a5d5cd845bb216238222ada1e88838c322
         envFrom:
         - configMapRef:
             name: gitea-mirror-config
