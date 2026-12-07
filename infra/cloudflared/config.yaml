@@ -2,6 +2,17 @@ tunnel: 19dd24d6-5e63-4ba3-a23c-fbebc7312e3f
 credentials-file: /etc/cloudflared/credentials.json
 metrics: 0.0.0.0:2000
 ingress:
+  # Portal pilot: public OAuth only; private MCP paths explicitly denied.
+  - hostname: git.cooked.beer
+    path: '^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))$'
+    service: https://kubernetes-mcp-portal-oauth.diagnostics-pilot.svc.cluster.local:443
+    originRequest:
+      originServerName: kubernetes-mcp-pilot.internal.cooked.beer
+      httpHostHeader: git.cooked.beer
+      noTLSVerify: false
+  - hostname: git.cooked.beer
+    path: '^(/kubernetes-portal(/.*)?|/\.well-known/oauth-protected-resource/kubernetes-portal(/.*)?)$'
+    service: http_status:404
   # Independent Kubernetes MCP issuer/resource; never send these to Gitea.
   - hostname: git.cooked.beer
     path: ^/kubernetes(/.*)?$
