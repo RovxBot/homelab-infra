@@ -81,6 +81,9 @@ metadata:
   labels:
     homelab.cooked.beer/component: security-native-issues
 spec:
+  # #2347 / #2432: pause the obsolete Kubescape publisher pending retirement review.
+  # Retain the PVC and confidential evidence; do not report this pause as recovery.
+  suspend: true
   schedule: "*/10 * * * *"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
