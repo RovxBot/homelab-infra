@@ -158,7 +158,6 @@ class CombinedGraphTests(unittest.TestCase):
         longhorn_policy = resource('CiliumNetworkPolicy', 'longhorn-manager-connectivity-candidate',
                                    'longhorn-system', 'cilium.io/v2')
         rendered[longhorn_root] = [longhorn_policy]
-        rendered['ops/kubernetes-mcp/isolated'] = isolated_mcp_policies()
         portal_root = 'infra/kubernetes-mcp/portal'
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1')
         rendered[portal_root] = [portal]
@@ -208,7 +207,7 @@ class CombinedGraphTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [entry]))
 
-    def test_isolated_mcp_excludes_production_root_and_policy_identities(self):
+    def test_retired_mcp_fixture_cannot_return_and_connector_can_activate(self):
         root = 'ops/kubernetes-mcp/isolated'
         connector_path = './infra/cloudflared-mcp'
         shared = [
@@ -216,33 +215,18 @@ class CombinedGraphTests(unittest.TestCase):
             resource('Deployment', 'cloudflared-mcp', 'cloudflared-mcp', 'apps/v1'),
             resource('NetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp', 'networking.k8s.io/v1'),
         ]
-        policies = isolated_mcp_policies()
-        pilot_namespace = resource('Namespace', 'diagnostics-pilot', None)
-        rendered = {root: shared + policies + [pilot_namespace]}
-        connector = owner('cloudflared-mcp', shared, path=connector_path, suspend=True)
-        credentials = owner('kubernetes-mcp-dns01', [pilot_namespace],
-                            path='./infra/kubernetes-mcp/pilot/certificates/credentials')
-        unrelated_errors = graph.validate_isolation(rendered, [])
-        self.assertNotIn(f'Missing isolated render: {root}', unrelated_errors)
-        self.assertEqual(graph.validate_isolation(rendered, [connector, credentials]), unrelated_errors)
-        self.assertIn(f'Missing isolated render: {root}', graph.validate_isolation({}, [connector]))
-
-        blocked = f'Isolated fixture included in production: {root}'
-        direct = owner('isolated-mcp', [], path='./' + root, suspend=True)
-        self.assertIn(blocked, graph.validate_isolation(rendered, [connector, direct]))
-        for policy in policies:
+        connector = owner('cloudflared-mcp', shared, path=connector_path, suspend=False)
+        rendered = {}
+        baseline = graph.validate_isolation(rendered, [])
+        self.assertNotIn(f'Missing isolated render: {root}', baseline)
+        self.assertEqual(graph.validate_isolation(rendered, [connector]), baseline)
+        blocked = f'Retired MCP fixture present: {root}'
+        self.assertIn(blocked, graph.validate_isolation({root: isolated_mcp_policies()}, [connector]))
+        self.assertIn(blocked, graph.validate_isolation(rendered, [connector, owner('isolated-mcp', [], path='./' + root)]))
+        for policy in isolated_mcp_policies():
             with self.subTest(policy=policy['metadata']['name']):
                 copied = {**policy, 'spec': {'egress': []}}
-                for entry in (owner('other', [copied]), owner('cloudflared-mcp', shared + [copied],
-                                                           path=connector_path, suspend=True)):
-                    self.assertIn(blocked, graph.validate_isolation(rendered, [entry]))
-
-        for entry in (owner('other', shared, path=connector_path, suspend=True),
-                      owner('cloudflared-mcp', shared, suspend=True),
-                      owner('cloudflared-mcp', shared, path=connector_path, suspend=False),
-                      owner('other', [pilot_namespace])):
-            with self.subTest(owner=entry[0]):
-                self.assertIn(blocked, graph.validate_isolation(rendered, [entry]))
+                self.assertIn(blocked, graph.validate_isolation(rendered, [connector, owner('other', [copied])]))
 
     def test_valid_cross_owner_reference(self):
         entries = [owner('consumer', [consumer()]), owner('secrets', [resource(name='credentials')])]
