@@ -113,8 +113,8 @@ def validate_cilium_policy_order(entries):
     return errors
 
 
-def validate_portal_preparation(rendered, entries, scopes):
-    """Permit the reviewed portal owner only, and keep the origin scaled to zero."""
+def validate_portal_single_writer(rendered, entries, scopes):
+    """Permit the reviewed portal owner and at most one OAuth state writer."""
     docs = rendered.get(MCP_PORTAL_ROOT, [])
     expected = {normalized_resource({'spec': {}}, doc, scopes)[0] for doc in docs}
     errors = []
@@ -133,8 +133,8 @@ def validate_portal_preparation(rendered, entries, scopes):
             for doc in owned_docs:
                 if normalized_resource(ks, doc, scopes)[0] == MCP_PORTAL_DEPLOYMENT:
                     replicas = doc.get('spec', {}).get('replicas')
-                    if type(replicas) is not int or replicas != 0:
-                        errors.append('MCP portal preparation requires zero replicas')
+                    if type(replicas) is not int or replicas not in (0, 1):
+                        errors.append('MCP portal requires zero or one replica')
         elif owner == MCP_PORTAL_OWNER or path == MCP_PORTAL_ROOT or actual & expected:
             errors.append('MCP portal resources outside reviewed Flux owner')
     if count != 1:
@@ -143,11 +143,11 @@ def validate_portal_preparation(rendered, entries, scopes):
 
 
 def validate_isolation(rendered, entries):
-    """Review fixtures stay excluded; the portal has a dedicated zero-replica contract."""
+    """Review fixtures stay excluded; the portal has a dedicated single-writer contract."""
     errors = []
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
                         [doc for root in ISOLATED_ROOTS | {MCP_PORTAL_ROOT} for doc in rendered.get(root, [])])
-    errors.extend(validate_portal_preparation(rendered, entries, scopes))
+    errors.extend(validate_portal_single_writer(rendered, entries, scopes))
     production = set()
     owners = set()
     for ks, docs in entries:
