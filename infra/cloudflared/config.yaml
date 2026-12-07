@@ -2,6 +2,121 @@ tunnel: 19dd24d6-5e63-4ba3-a23c-fbebc7312e3f
 credentials-file: /etc/cloudflared/credentials.json
 metrics: 0.0.0.0:2000
 ingress:
+  # Portal pilot: public OAuth only; private MCP paths explicitly denied.
+  - hostname: git.cooked.beer
+    path: '^(/\.well-known/oauth-authorization-server/kubernetes-portal|/kubernetes-portal/(authorize|token|consent|auth/callback))
+  - hostname: git.cooked.beer
+    path: ^/kubernetes(/.*)?$
+    service: http://kubernetes-mcp.diagnostics.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    path: ^/\.well-known/(oauth-protected-resource/kubernetes/mcp|oauth-authorization-server/kubernetes|openid-configuration/kubernetes)$
+    service: http://kubernetes-mcp.diagnostics.svc.cluster.local:8080
+  # MCP and its OAuth resource discovery share Gitea's existing HTTPS hostname.
+  # Keep these exact paths before the catch-all Gitea application route.
+  - hostname: git.cooked.beer
+    path: ^/mcp$
+    service: http://gitea-mcp.gitea.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    path: ^/\.well-known/oauth-protected-resource(/mcp)?$
+    service: http://gitea-mcp.gitea.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    service: http://gitea-http.gitea.svc.cluster.local:3000
+  - hostname: birds.cooked.beer
+    service: http://birdnet-go.birdnet-go.svc.cluster.local:8080
+  - hostname: stirling.cooked.beer
+    service: http://stirling-pdf.stirling-pdf.svc.cluster.local:80
+  - hostname: vault.cooked.beer
+    service: http://vaultwarden.security.svc.cluster.local:80
+  - hostname: prowlarr.cooked.beer
+    service: http://prowlarr.media.svc.cluster.local:9696
+  - hostname: radarr.cooked.beer
+    service: http://radarr.media.svc.cluster.local:7878
+  - hostname: sonarr.cooked.beer
+    service: http://sonarr.media.svc.cluster.local:8989
+  - hostname: sabnzbd.cooked.beer
+    service: http://sabnzbd.media.svc.cluster.local:8080
+  - hostname: jellyseerr.cooked.beer
+    service: http://jellyseerr.media.svc.cluster.local:5055
+  - hostname: homepage.cooked.beer
+    path: /assets/*
+    service: http://homepage-assets.homepage.svc.cluster.local:80
+  - hostname: homepage.cooked.beer
+    service: http://homepage.homepage.svc.cluster.local:3000
+  - hostname: grimguzzler.cooked.beer
+    service: http://grimguzzler-registration.wotlk.svc.cluster.local:80
+  - hostname: invoice.cooked.beer
+    service: http://invoiceninja.invoiceninja.svc.cluster.local:80
+  - hostname: memos.cooked.beer
+    service: http://memos-web.memos.svc.cluster.local:80
+  - hostname: wger.cooked.beer
+    service: http://wger.wger.svc.cluster.local:80
+  - hostname: home.cooked.beer
+    service: http://home-assistant.home-assistant.svc.cluster.local:8123
+  - hostname: koito.cooked.beer
+    service: http://koito-web.koito.svc.cluster.local:80
+    
+  - service: http_status:404
+
+    service: https://kubernetes-mcp-portal-oauth.diagnostics-pilot.svc.cluster.local:443
+    originRequest:
+      originServerName: kubernetes-mcp-pilot.internal.cooked.beer
+      httpHostHeader: git.cooked.beer
+      noTLSVerify: false
+  - hostname: git.cooked.beer
+    path: '^(/kubernetes-portal(/.*)?|/\.well-known/oauth-protected-resource/kubernetes-portal(/.*)?)
+  - hostname: git.cooked.beer
+    path: ^/kubernetes(/.*)?$
+    service: http://kubernetes-mcp.diagnostics.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    path: ^/\.well-known/(oauth-protected-resource/kubernetes/mcp|oauth-authorization-server/kubernetes|openid-configuration/kubernetes)$
+    service: http://kubernetes-mcp.diagnostics.svc.cluster.local:8080
+  # MCP and its OAuth resource discovery share Gitea's existing HTTPS hostname.
+  # Keep these exact paths before the catch-all Gitea application route.
+  - hostname: git.cooked.beer
+    path: ^/mcp$
+    service: http://gitea-mcp.gitea.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    path: ^/\.well-known/oauth-protected-resource(/mcp)?$
+    service: http://gitea-mcp.gitea.svc.cluster.local:8080
+  - hostname: git.cooked.beer
+    service: http://gitea-http.gitea.svc.cluster.local:3000
+  - hostname: birds.cooked.beer
+    service: http://birdnet-go.birdnet-go.svc.cluster.local:8080
+  - hostname: stirling.cooked.beer
+    service: http://stirling-pdf.stirling-pdf.svc.cluster.local:80
+  - hostname: vault.cooked.beer
+    service: http://vaultwarden.security.svc.cluster.local:80
+  - hostname: prowlarr.cooked.beer
+    service: http://prowlarr.media.svc.cluster.local:9696
+  - hostname: radarr.cooked.beer
+    service: http://radarr.media.svc.cluster.local:7878
+  - hostname: sonarr.cooked.beer
+    service: http://sonarr.media.svc.cluster.local:8989
+  - hostname: sabnzbd.cooked.beer
+    service: http://sabnzbd.media.svc.cluster.local:8080
+  - hostname: jellyseerr.cooked.beer
+    service: http://jellyseerr.media.svc.cluster.local:5055
+  - hostname: homepage.cooked.beer
+    path: /assets/*
+    service: http://homepage-assets.homepage.svc.cluster.local:80
+  - hostname: homepage.cooked.beer
+    service: http://homepage.homepage.svc.cluster.local:3000
+  - hostname: grimguzzler.cooked.beer
+    service: http://grimguzzler-registration.wotlk.svc.cluster.local:80
+  - hostname: invoice.cooked.beer
+    service: http://invoiceninja.invoiceninja.svc.cluster.local:80
+  - hostname: memos.cooked.beer
+    service: http://memos-web.memos.svc.cluster.local:80
+  - hostname: wger.cooked.beer
+    service: http://wger.wger.svc.cluster.local:80
+  - hostname: home.cooked.beer
+    service: http://home-assistant.home-assistant.svc.cluster.local:8123
+  - hostname: koito.cooked.beer
+    service: http://koito-web.koito.svc.cluster.local:80
+    
+  - service: http_status:404
+
+    service: http_status:404
   # Independent Kubernetes MCP issuer/resource; never send these to Gitea.
   - hostname: git.cooked.beer
     path: ^/kubernetes(/.*)?$
