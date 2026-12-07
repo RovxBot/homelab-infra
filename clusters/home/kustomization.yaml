@@ -31,6 +31,7 @@ resources:
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml
   - infrastructure/cloudflared-mcp-kustomization.yaml
+  - infrastructure/kubernetes-mcp-portal-kustomization.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.

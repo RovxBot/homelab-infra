@@ -61,7 +61,6 @@ ISOLATED_ROOTS = {
     'infra/cert-manager/connectivity/staging',
     'infra/coredns/connectivity',
     'infra/kubernetes-mcp/pilot',
-    'infra/kubernetes-mcp/portal',
     'infra/kyverno/connectivity',
     'infra/longhorn/connectivity',
     'infra/observability/policies',
@@ -71,6 +70,9 @@ ISOLATED_ROOTS = {
     'ops/network-policy/storage-qualification',
 }
 CILIUM = ('flux-system', 'cilium')
+MCP_PORTAL_ROOT = 'infra/kubernetes-mcp/portal'
+MCP_PORTAL_OWNER = ('flux-system', 'kubernetes-mcp-portal')
+MCP_PORTAL_DEPLOYMENT = ('apps', 'Deployment', 'diagnostics-pilot', 'kubernetes-mcp-portal')
 
 
 def flux_prerequisites(owner, dependencies):
@@ -111,11 +113,41 @@ def validate_cilium_policy_order(entries):
     return errors
 
 
+def validate_portal_preparation(rendered, entries, scopes):
+    """Permit the reviewed portal owner only, and keep the origin scaled to zero."""
+    docs = rendered.get(MCP_PORTAL_ROOT, [])
+    expected = {normalized_resource({'spec': {}}, doc, scopes)[0] for doc in docs}
+    errors = []
+    if MCP_PORTAL_DEPLOYMENT not in expected:
+        errors.append('Missing MCP portal preparation render')
+    count = 0
+    for ks, owned_docs in entries:
+        meta = ks['metadata']
+        owner = (meta.get('namespace', 'default'), meta['name'])
+        path = Path(ks['spec']['path']).as_posix()
+        actual = {normalized_resource(ks, doc, scopes)[0] for doc in owned_docs}
+        if owner == MCP_PORTAL_OWNER and path == MCP_PORTAL_ROOT:
+            count += 1
+            if actual != expected or ks['spec'].get('suspend') is not False:
+                errors.append('MCP portal preparation requires exact active Flux owner and rendered identities')
+            for doc in owned_docs:
+                if normalized_resource(ks, doc, scopes)[0] == MCP_PORTAL_DEPLOYMENT:
+                    replicas = doc.get('spec', {}).get('replicas')
+                    if type(replicas) is not int or replicas != 0:
+                        errors.append('MCP portal preparation requires zero replicas')
+        elif owner == MCP_PORTAL_OWNER or path == MCP_PORTAL_ROOT or actual & expected:
+            errors.append('MCP portal resources outside reviewed Flux owner')
+    if count != 1:
+        errors.append('MCP portal preparation requires exactly one reviewed Flux owner')
+    return errors
+
+
 def validate_isolation(rendered, entries):
-    """Review fixtures must be rendered but never owned by production Flux."""
+    """Review fixtures stay excluded; the portal has a dedicated zero-replica contract."""
     errors = []
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
-                        [doc for root in ISOLATED_ROOTS for doc in rendered.get(root, [])])
+                        [doc for root in ISOLATED_ROOTS | {MCP_PORTAL_ROOT} for doc in rendered.get(root, [])])
+    errors.extend(validate_portal_preparation(rendered, entries, scopes))
     production = set()
     owners = set()
     for ks, docs in entries:

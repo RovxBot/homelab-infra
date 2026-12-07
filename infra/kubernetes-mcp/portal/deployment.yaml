@@ -4,7 +4,7 @@ metadata:
   name: kubernetes-mcp-portal
   namespace: diagnostics-pilot
 spec:
-  # Supply the encrypted portal OAuth Secret in the reviewed promotion.
+  # Scale only in a separately reviewed activation after credential and isolation readback.
   replicas: 0
   revisionHistoryLimit: 2
   strategy:
