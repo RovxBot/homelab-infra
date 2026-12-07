@@ -208,7 +208,7 @@ class CombinedGraphTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, wotlk() + [portal_owner, entry]))
 
-    def test_portal_preparation_requires_reviewed_owner_and_zero_replicas(self):
+    def test_portal_requires_reviewed_owner_and_at_most_one_replica(self):
         root = graph.MCP_PORTAL_ROOT
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         credential = resource('Secret', 'kubernetes-mcp-portal-oauth', 'diagnostics-pilot')
@@ -216,7 +216,7 @@ class CombinedGraphTests(unittest.TestCase):
         rendered = {root: docs}
         scopes = graph.scopes_for(docs)
         def check(entries):
-            return graph.validate_portal_preparation(rendered, entries, scopes)
+            return graph.validate_portal_single_writer(rendered, entries, scopes)
         def reviewed(resources=docs, **kwargs):
             return owner('kubernetes-mcp-portal', resources, **({'path': './' + root, 'suspend': False} | kwargs))
         good = reviewed()
@@ -226,10 +226,12 @@ class CombinedGraphTests(unittest.TestCase):
                       [good, owner('other', [credential])], [owner('other', docs, path='./' + root)]):
             with self.subTest(entry=entry):
                 self.assertTrue(check(entry))
-        for value in (1, None, False, '0'):
+        active = {**portal, 'spec': {'replicas': 1}}
+        self.assertEqual(check([reviewed([active, credential])]), [])
+        for value in (2, -1, None, False, True, '0', '1'):
             with self.subTest(replicas=value):
                 changed = {**portal, 'spec': {'replicas': value}}
-                self.assertIn('MCP portal preparation requires zero replicas', check([reviewed([changed, credential])]))
+                self.assertIn('MCP portal requires zero or one replica', check([reviewed([changed, credential])]))
         self.assertTrue(check([reviewed([{**portal, 'spec': {}}, credential])]))
 
     def test_retired_mcp_fixture_cannot_return_and_connector_can_activate(self):

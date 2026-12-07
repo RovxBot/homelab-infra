@@ -4,8 +4,8 @@ metadata:
   name: kubernetes-mcp-portal
   namespace: diagnostics-pilot
 spec:
-  # Scale only in a separately reviewed activation after credential and isolation readback.
-  replicas: 0
+  # Single-writer OAuth state; scale to zero for a reviewed containment rollback.
+  replicas: 1
   revisionHistoryLimit: 2
   strategy:
     type: Recreate

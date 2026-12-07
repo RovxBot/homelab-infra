@@ -1,4 +1,4 @@
-# Reconcile credentials, identity, policy and storage; origin remains at zero replicas.
+# Reconcile single-writer origin, credentials, identity, policy and storage.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
