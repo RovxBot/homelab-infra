@@ -1,0 +1,33 @@
+name: Private Zabbix MCP
+
+on:
+  pull_request:
+    paths:
+      - infra/zabbix-mcp/**
+      - infra/zabbix-access/**
+      - infra/zabbix/namespace/**
+      - infra/cloudflared-mcp/**
+      - clusters/home/infrastructure/zabbix*-kustomization*.yaml
+      - clusters/home/kustomization.yaml
+      - secrets/kubernetes-mcp-pilot-cloudflare-dns01.enc.yaml
+      - .github/workflows/zabbix-mcp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          curl -fsSL 'https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.5.0/kustomize_v5.5.0_linux_amd64.tar.gz' -o /tmp/zabbix-mcp-kustomize.tgz
+          tar -xzf /tmp/zabbix-mcp-kustomize.tgz -C /tmp
+          sudo install /tmp/kustomize /usr/local/bin/kustomize
+          python3 -m pip install PyYAML==6.0.3
+      - name: Test private routes and pinned MCP runtime
+        run: python3 -m unittest discover -s infra/zabbix-mcp/tests -v

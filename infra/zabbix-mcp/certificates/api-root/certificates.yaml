@@ -1,0 +1,25 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zabbix-mcp-api-bootstrap
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zabbix-mcp-api-root
+spec:
+  isCA: true
+  commonName: Zabbix MCP API root
+  secretName: zabbix-mcp-api-root
+  duration: 43800h
+  renewBefore: 4320h
+  issuerRef:
+    name: zabbix-mcp-api-bootstrap
+  privateKey:
+    # Keep the trust anchor key stable across scheduled root certificate renewals.
+    # A root key change needs a reviewed trust rollover.
+    rotationPolicy: Never
+    algorithm: ECDSA
+    size: 256

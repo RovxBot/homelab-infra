@@ -1,0 +1,25 @@
+# Review with the exact private hostname route. These examples are outside Flux.
+# Confirm effective precedence, including Do Not Inspect, before linking the upstream.
+- name: Block direct Zabbix MCP origin TLS
+  enabled: false
+  filters: [l4]
+  action: block
+  traffic: >-
+    net.sni.host == "zabbix-mcp.internal.cooked.beer" and
+    net.onramp.type != "mcp_portal"
+- name: Allow Zabbix MCP Portal requests
+  enabled: false
+  filters: [http]
+  action: allow
+  traffic: >-
+    http.request.host == "zabbix-mcp.internal.cooked.beer" and
+    net.onramp.type == "mcp_portal" and
+    http.request.uri.path == "/mcp"
+  rule_settings:
+    untrusted_cert:
+      action: block
+- name: Block other Zabbix MCP origin requests
+  enabled: false
+  filters: [http]
+  action: block
+  traffic: http.request.host == "zabbix-mcp.internal.cooked.beer"

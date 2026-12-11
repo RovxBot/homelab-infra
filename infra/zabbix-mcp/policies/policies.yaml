@@ -1,0 +1,65 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-mcp-zabbix-egress
+  namespace: cloudflared-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared-mcp
+      io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+            k8s:io.cilium.k8s.policy.serviceaccount: coredns
+      toPorts:
+        - ports: [{port: '53', protocol: ANY}]
+          rules:
+            dns:
+              - matchName: zabbix-mcp.zabbix.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: zabbix
+            k8s:app: zabbix-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: zabbix-mcp
+      toPorts:
+        - ports: [{port: '8443', protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zabbix-mcp
+  namespace: zabbix
+spec:
+  endpointSelector:
+    matchLabels:
+      app: zabbix-mcp
+      io.cilium.k8s.policy.serviceaccount: zabbix-mcp
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cloudflared-mcp
+            k8s:app: cloudflared-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+      toPorts:
+        - ports: [{port: '8443', protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+            k8s:io.cilium.k8s.policy.serviceaccount: coredns
+      toPorts:
+        - ports: [{port: '53', protocol: ANY}]
+          rules:
+            dns:
+              - matchName: zabbix-mcp-api.zabbix.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: zabbix
+            k8s:app: zabbix-frontend
+            k8s:io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports: [{port: '8444', protocol: TCP}]

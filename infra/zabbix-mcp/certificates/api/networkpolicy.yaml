@@ -1,0 +1,22 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: zabbix-frontend-mcp-api
+  namespace: zabbix
+spec:
+  endpointSelector:
+    matchLabels:
+      app: zabbix-frontend
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: zabbix
+            k8s:app: zabbix-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: zabbix-mcp
+      toPorts:
+        - ports: [{port: '8444', protocol: TCP}]
+    # Preserve node probes for the existing Zabbix SSO tunnel sidecar.
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: '2001', protocol: TCP}]

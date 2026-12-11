@@ -7,7 +7,6 @@ labels:
     pairs:
       homelab.cooked.beer/owner: sam
 resources:
-  - namespace.yaml
   - storage.yaml
   - postgres.yaml
   - server.yaml

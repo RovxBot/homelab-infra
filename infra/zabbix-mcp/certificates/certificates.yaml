@@ -1,0 +1,30 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zabbix-mcp-acme
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: zabbix-mcp-acme-account
+    solvers:
+      - selector:
+          dnsNames: [zabbix-mcp.internal.cooked.beer]
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: zabbix-mcp-dns01
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zabbix-mcp-origin
+spec:
+  secretName: zabbix-mcp-origin-tls
+  dnsNames: [zabbix-mcp.internal.cooked.beer]
+  issuerRef:
+    name: zabbix-mcp-acme
+  privateKey:
+    rotationPolicy: Always

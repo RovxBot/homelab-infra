@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zabbix-frontend
+spec:
+  template:
+    spec:
+      containers:
+        - name: frontend
+          ports:
+            - name: mcp-api
+              containerPort: 8444
+          volumeMounts:
+            - name: mcp-api-tls
+              mountPath: /etc/zabbix-mcp-api-tls
+              readOnly: true
+      volumes:
+        - name: mcp-api-tls
+          secret:
+            secretName: zabbix-mcp-api-tls

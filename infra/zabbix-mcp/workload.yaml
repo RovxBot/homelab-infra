@@ -1,0 +1,120 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: zabbix-mcp
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zabbix-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: zabbix-mcp
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zabbix-mcp
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: zabbix-mcp
+  template:
+    metadata:
+      labels:
+        app: zabbix-mcp
+    spec:
+      serviceAccountName: zabbix-mcp
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 1995
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: zabbix/zabbix-mcp-server:alpine-8.0.0@sha256:fd523e7d4fcc1021d5610df1edcb92adfb3ca6e427d99f8c68d1b070cc5ed762
+          # Run the vendor binary directly. The reviewed config owns the allowlist.
+          command: [/usr/sbin/zabbix_mcp_server]
+          args: [-c, /etc/zabbix-mcp/zabbix_mcp_server.conf]
+          env:
+            - name: SSL_CERT_FILE
+              value: /etc/zabbix-mcp-api-ca/ca.crt
+          readinessProbe:
+            exec:
+              command: [sh, -ec, 'wget -S -O /dev/null http://127.0.0.1:8080/mcp 2>&1 | grep -q "401 Unauthorized"']
+            timeoutSeconds: 2
+          securityContext:
+            runAsUser: 1997
+            runAsGroup: 1995
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/zabbix-mcp, readOnly: true}
+            - {name: api-ca, mountPath: /etc/zabbix-mcp-api-ca, readOnly: true}
+            - {name: mcp-tmp, mountPath: /tmp}
+        - name: tls
+          image: nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+          command: [/usr/sbin/nginx]
+          args: [-c, /etc/zabbix-mcp/nginx.conf, -g, 'daemon off;']
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -ec
+                - >-
+                  test "$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}'
+                  --resolve zabbix-mcp.internal.cooked.beer:8443:127.0.0.1
+                  https://zabbix-mcp.internal.cooked.beer:8443/mcp)" = 401
+            timeoutSeconds: 3
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 24Mi}
+            limits: {cpu: 150m, memory: 64Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/zabbix-mcp, readOnly: true}
+            - {name: origin-tls, mountPath: /etc/zabbix-mcp-origin-tls, readOnly: true}
+            - {name: tls-tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: zabbix-mcp
+        - name: api-ca
+          secret:
+            secretName: zabbix-mcp-api-root
+            items:
+              - {key: tls.crt, path: ca.crt}
+        - name: origin-tls
+          secret:
+            secretName: zabbix-mcp-origin-tls
+            defaultMode: 0440
+        - name: mcp-tmp
+          emptyDir: {sizeLimit: 4Mi}
+        - name: tls-tmp
+          emptyDir: {sizeLimit: 8Mi}
