@@ -1,0 +1,127 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-namespace
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/zabbix/namespace
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: kyverno-policies
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-mcp-api-root
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/zabbix-mcp/certificates/api-root
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cert-manager
+    - name: zabbix-namespace
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-mcp-api-certificate
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/zabbix-mcp/certificates/api
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cilium
+    - name: zabbix-mcp-api-root
+  healthCheckExprs:
+    - apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      current: status.conditions.exists(c, c.type == 'Valid' && c.status == 'True')
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-mcp-certificates
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 10m
+  wait: true
+  path: ./infra/zabbix-mcp/certificates
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cert-manager
+    - name: zabbix
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  healthCheckExprs:
+    - apiVersion: cert-manager.io/v1
+      kind: Issuer
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)
+    - apiVersion: cert-manager.io/v1
+      kind: Certificate
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-mcp-policies
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/zabbix-mcp/policies
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cilium
+    - name: cloudflared-mcp
+    - name: zabbix
+  healthCheckExprs:
+    - apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      current: status.conditions.exists(c, c.type == 'Valid' && c.status == 'True')
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: zabbix-mcp
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  wait: true
+  path: ./infra/zabbix-mcp
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: zabbix-mcp-certificates
+    - name: zabbix-mcp-api-root
+    - name: zabbix-mcp-policies

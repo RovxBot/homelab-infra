@@ -102,6 +102,9 @@ class CloudflaredPolicyTests(unittest.TestCase):
             ['stop', 'name', 'exact',
              'gitea-mcp-readonly.internal.cooked.beer.',
              'gitea-mcp-private-readonly.gitea-mcp-private.svc.cluster.local.'],
+            ['stop', 'name', 'exact',
+             'zabbix-mcp.internal.cooked.beer.',
+             'zabbix-mcp.zabbix.svc.cluster.local.'],
         ])
 
 

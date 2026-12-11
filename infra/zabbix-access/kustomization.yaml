@@ -7,6 +7,7 @@ namespace: zabbix
 resources:
   - ../zabbix
   - ../../secrets/zabbix-access.enc.yaml
+  - mcp-api.yaml
 configMapGenerator:
   - name: zabbix-frontend-nginx
     behavior: merge
@@ -15,3 +16,4 @@ configMapGenerator:
       - fastcgi_params
 patches:
   - path: frontend.yaml
+  - path: mcp-api-patch.yaml

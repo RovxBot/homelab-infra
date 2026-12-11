@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zabbix-mcp-api
+spec:
+  type: ClusterIP
+  selector:
+    app: zabbix-frontend
+  ports:
+    - name: https
+      port: 443
+      targetPort: mcp-api

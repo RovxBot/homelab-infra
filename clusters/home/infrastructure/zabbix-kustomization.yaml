@@ -15,6 +15,7 @@ spec:
     name: flux-system
   dependsOn:
     - name: infrastructure
+    - name: zabbix-mcp-api-certificate
     - name: kyverno-policies
     - name: longhorn-node-disks
   decryption:

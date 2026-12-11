@@ -1,0 +1,24 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: zabbix-mcp-api-ca
+spec:
+  ca:
+    secretName: zabbix-mcp-api-root
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: zabbix-mcp-api
+spec:
+  secretName: zabbix-mcp-api-tls
+  dnsNames: [zabbix-mcp-api.zabbix.svc.cluster.local]
+  usages: [server auth]
+  duration: 2160h
+  renewBefore: 720h
+  issuerRef:
+    name: zabbix-mcp-api-ca
+  privateKey:
+    rotationPolicy: Always
+    algorithm: ECDSA
+    size: 256

@@ -27,6 +27,7 @@ resources:
   - infrastructure/kubernetes-mcp-staging-kustomizations.yaml
   - infrastructure/kubernetes-mcp-production-kustomizations.yaml
   - infrastructure/zabbix-kustomization.yaml
+  - infrastructure/zabbix-mcp-kustomizations.yaml
   - apps/birdnet-go-kustomization.yaml
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml

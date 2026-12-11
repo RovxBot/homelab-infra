@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 import urllib.parse
@@ -229,12 +230,12 @@ class AccessContract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 access.build(self.owner, cert, self.inventory)
 
-    def test_activation_uses_encrypted_bundle_and_keeps_frontend_on_loopback(self):
+    def test_activation_keeps_sso_and_recovery_on_loopback(self):
         flux = yaml.safe_load((ROOT / 'clusters/home/infrastructure/zabbix-kustomization.yaml').read_text())
         self.assertEqual(flux['spec']['path'], './infra/zabbix-access')
         self.assertEqual(flux['spec']['decryption'], {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
         overlay = yaml.safe_load((ROOT / 'infra/zabbix-access/kustomization.yaml').read_text())
-        self.assertEqual(overlay['resources'], ['../zabbix', '../../secrets/zabbix-access.enc.yaml'])
+        self.assertEqual(overlay['resources'], ['../zabbix', '../../secrets/zabbix-access.enc.yaml', 'mcp-api.yaml'])
         self.assertNotIn('zabbix-access', (ROOT / 'infra/cloudflared/config.yaml').read_text())
         config = (ROOT / 'infra/zabbix-access/nginx.conf').read_text()
         self.assertIn('listen 127.0.0.1:8080;', config)
@@ -380,6 +381,63 @@ class NativeAccessContract(unittest.TestCase):
         if 'result' not in result:
             raise NativeFixtureAPIError('Native fixture API response failed')
         return result['result']
+
+    def test_native_mcp_role_with_expiring_api_token(self):
+        self.url, username, password = native_fixture_config(os.environ)
+        admin = self.call('user.login', {'username': username, 'password': password})
+        prefix = 'Disposable-MCP-' + uuid.uuid4().hex
+        methods = {'hostgroup.get', 'host.get', 'problem.get'}
+        cleanup = []
+        try:
+            role = self.call('role.create', {'name': prefix, 'type': 1, 'rules': {
+                'ui.default_access': 0, 'modules.default_access': 0, 'actions.default_access': 0,
+                'actions': [{'name': 'manage_api_tokens', 'status': 0}],
+                'api.access': 1, 'api.mode': 1, 'api': sorted(methods),
+            }}, admin)['roleids'][0]
+            cleanup.append(('role.delete', [role]))
+            group_ids = self.call('hostgroup.create', [
+                {'name': prefix}, {'name': prefix + '-other'},
+            ], admin)['groupids']
+            cleanup.append(('hostgroup.delete', group_ids))
+            host_ids = self.call('host.create', [
+                {'host': f'{prefix}-{i}', 'groups': [{'groupid': gid}]}
+                for i, gid in enumerate(group_ids)
+            ], admin)['hostids']
+            cleanup.append(('host.delete', host_ids))
+            group = self.call('usergroup.create', {'name': prefix, 'gui_access': 1,
+                'hostgroup_rights': [{'id': group_ids[0], 'permission': 2}]}, admin)['usrgrpids'][0]
+            cleanup.append(('usergroup.delete', [group]))
+            user = self.call('user.create', {'username': prefix, 'passwd': secrets.token_urlsafe(32),
+                'roleid': role, 'usrgrps': [{'usrgrpid': group}]}, admin)['userids'][0]
+            cleanup.append(('user.delete', [user]))
+            expires_at = int(time.time()) + 600
+            token_id = self.call('token.create', {'name': prefix, 'userid': user,
+                'expires_at': expires_at}, admin)['tokenids'][0]
+            cleanup.append(('token.delete', [token_id]))
+            token = self.call('token.generate', [token_id], admin)[0]['token']
+            visible_groups = self.call('hostgroup.get', {
+                'groupids': group_ids, 'output': ['groupid'], 'with_hosts': True,
+            }, token)
+            self.assertEqual(visible_groups, [{'groupid': group_ids[0]}])
+            self.assertEqual(self.call('host.get', {'hostids': host_ids, 'output': ['hostid']}, token),
+                             [{'hostid': host_ids[0]}])
+            self.assertEqual(self.call('host.get', {'hostids': host_ids, 'editable': True}, token), [])
+            self.assertEqual(self.call('problem.get', {'hostids': host_ids}, token), [])
+            for method, params in [('host.update', {'hostid': host_ids[0], 'status': 1}),
+                                   ('event.acknowledge', {'eventids': ['1'], 'action': 2}),
+                                   ('user.get', {'output': ['userid']}),
+                                   ('token.get', {'output': ['tokenid']})]:
+                with self.subTest(method=method):
+                    with self.assertRaisesRegex(NativeFixtureAPIError, 'permission denied'):
+                        self.call(method, params, token)
+
+            self.call('token.update', {'tokenid': token_id, 'expires_at': int(time.time()) - 1}, admin)
+            with self.assertRaises(NativeFixtureAPIError):
+                self.call('host.get', {'hostids': host_ids}, token)
+        finally:
+            for method, ids in reversed(cleanup):
+                self.call(method, ids, admin)
+            self.call('user.logout', [], admin)
 
     def test_native_effective_roles_modules_and_host_scope(self):
         self.url, username, password = native_fixture_config(os.environ)
