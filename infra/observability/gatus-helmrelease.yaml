@@ -76,17 +76,6 @@ spec:
             success-threshold: 2
             send-on-resolved: true
       endpoints:
-        # Only static transport reachability; no runtime event data or tokens.
-        # TCP checks cannot prove SQLite readiness or native alert delivery.
-        # Gatus may open a generic outage issue if the receiver becomes unreachable.
-        - name: security-receiver-transport
-          group: cluster
-          url: tcp://security-receiver.kubescape.svc.cluster.local:8443
-          interval: 1m
-          conditions:
-            - "[CONNECTED] == true"
-          alerts:
-            - type: github
         - name: gitea
           group: internal
           url: http://gitea-http.gitea.svc.cluster.local:3000/api/healthz
@@ -215,43 +204,15 @@ spec:
               failure-threshold: 3
               success-threshold: 20
               send-on-resolved: true
-        - name: kubescape-assessments
-          group: cluster
-          url: http://pod-report.homepage.svc.cluster.local:80/kubescape-health.json
-          interval: 1m
-          conditions:
-            - "[STATUS] == 200"
-            - "[BODY].status == healthy"
-            - "[BODY].vulnerability.evidenceAgeSeconds <= 259200"
-            - "[BODY].posture.evidenceAgeSeconds <= 93600"
-            # pod-report readiness removes endpoints after five minutes without a report.
-          alerts:
-            - type: github
-        - name: security-reporting
+        # Independent Kyverno reporting health; do not mark retired scanner checks recovered.
+        - name: security-policy-reporting
           group: cluster
           url: http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json
           interval: 1m
           conditions:
             - "[STATUS] == 200"
-            - "[BODY].status == healthy"
-          alerts:
-            - type: github
-        - name: security-cve-reporting
-          group: cluster
-          url: http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json
-          interval: 1m
-          conditions:
-            - "[STATUS] == 200"
-            - "[BODY].cvePublisher == healthy"
-          alerts:
-            - type: github
-        - name: security-receiver-capacity
-          group: cluster
-          url: http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json
-          interval: 1m
-          conditions:
-            - "[STATUS] == 200"
-            - "[BODY].receiverCapacity == healthy"
+            - "[BODY].kyvernoPublisher == healthy"
+            - "[BODY].kyvernoControllers == healthy"
           alerts:
             - type: github
         - name: kyverno-policy-assurance

@@ -1,0 +1,52 @@
+"""Retirement candidate guard: retain storage, remove active scanners, preserve independent policy reporting."""
+from pathlib import Path
+import unittest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+
+def read(path):
+    return yaml.safe_load((ROOT / path).read_text())
+
+class KubescapeRetirementTest(unittest.TestCase):
+    def test_retirement_composition(self):
+        root = read("clusters/home/kustomization.yaml")
+        self.assertIn("infrastructure/kubescape-kustomization.yaml", root["resources"])
+        self.assertNotIn("infrastructure/kubescape-runtime-bindings-kustomization.yaml", root["resources"])
+        child = read("clusters/home/infrastructure/kubescape-kustomization.yaml")
+        self.assertEqual(child["spec"]["path"], "./infra/kubescape")
+        self.assertTrue(child["spec"]["prune"])
+        retained = read("infra/kubescape/kustomization.yaml")
+        self.assertEqual(set(retained["resources"]), {
+            "namespace.yaml", "receiver/acceptance-namespace.yaml", "retained-receiver-state.yaml"})
+        self.assertNotIn("configMapGenerator", retained)
+        for path in ("namespace.yaml", "receiver/acceptance-namespace.yaml"):
+            namespace = read("infra/kubescape/" + path)
+            self.assertEqual(namespace["kind"], "Namespace")
+            self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+
+    def test_state_and_policy_reporters(self):
+        for path, name, size in (
+            ("infra/kubescape/retained-receiver-state.yaml", "security-receiver-state", "256Mi"),
+            ("infra/observability/security-incident-publisher/workload.yaml", "security-incident-publisher-state", "128Mi"),
+        ):
+            claim = read(path)
+            self.assertEqual(claim["kind"], "PersistentVolumeClaim")
+            self.assertEqual(claim["metadata"]["name"], name)
+            self.assertEqual(claim["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+            self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], size)
+            self.assertEqual(claim["spec"]["storageClassName"], "longhorn")
+        shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
+        self.assertIn("policy-workload.yaml", shared["resources"])
+        self.assertIn("admission-workload.yaml", shared["resources"])
+
+    def test_monitoring_retirement(self):
+        release = read("infra/observability/gatus-helmrelease.yaml")
+        endpoints = release["spec"]["values"]["config"]["endpoints"]
+        by_name = {ep["name"]: ep for ep in endpoints if ep.get("group") == "cluster"}
+        for name in ("security-receiver-transport", "kubescape-assessments", "security-reporting",
+                     "security-cve-reporting", "security-receiver-capacity"):
+            self.assertNotIn(name, by_name)
+        self.assertIn("kyverno-policy-assurance", by_name)
+        self.assertEqual(by_name["security-policy-reporting"]["conditions"], [
+            "[STATUS] == 200", "[BODY].kyvernoPublisher == healthy", "[BODY].kyvernoControllers == healthy"])
