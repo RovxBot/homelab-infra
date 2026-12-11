@@ -228,7 +228,19 @@ class ManifestTests(unittest.TestCase):
             labels = namespace["metadata"]["labels"]
             self.assertEqual(labels[f"pod-security.kubernetes.io/{mode}"], "restricted")
             self.assertEqual(labels[f"pod-security.kubernetes.io/{mode}-version"], "latest")
-        self.assertEqual(render(CERTIFICATES / "credentials"), [{
-            "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-            "metadata": {"name": "gitea-mcp-private-dns01", "namespace": NAMESPACE},
-        }])
+
+    def test_existing_dns01_ciphertext_projects_to_a_separate_secret(self):
+        source_path = ROOT / "secrets/kubernetes-mcp-pilot-cloudflare-dns01.enc.yaml"
+        source = yaml.safe_load(source_path.read_text())
+        credential, = render(CERTIFICATES / "credentials")
+        self.assertEqual((credential["apiVersion"], credential["kind"], credential["type"]),
+                         ("v1", "Secret", "Opaque"))
+        self.assertEqual(credential["metadata"],
+                         {"name": "gitea-mcp-private-dns01", "namespace": NAMESPACE})
+        self.assertEqual(source["metadata"]["namespace"], "diagnostics-pilot")
+        self.assertTrue(credential.get("sops", {}).get("age"), "Missing SOPS age envelope")
+        self.assertTrue(credential["sops"] == source.get("sops"), "SOPS envelope changed during render")
+        field, = (key for key in ("data", "stringData") if key in credential)
+        self.assertEqual(set(credential[field]), {"api-token"})
+        self.assertTrue(credential[field]["api-token"].startswith("ENC["), "Expected ciphertext")
+        self.assertTrue(credential[field] == source.get(field), "Encrypted token changed during render")

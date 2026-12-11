@@ -5,6 +5,7 @@ on:
     paths:
       - infra/gitea-mcp/**
       - clusters/home/infrastructure/gitea-mcp-certificate-kustomizations.yaml
+      - secrets/kubernetes-mcp-pilot-cloudflare-dns01.enc.yaml
       - infra/mcp-platform/deployment-security.yaml
       - apps/gitea/mcp.yaml
       - apps/gitea/helmrelease.yaml
