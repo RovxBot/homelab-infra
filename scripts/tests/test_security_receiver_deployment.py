@@ -22,7 +22,8 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertNotIn("collector",infra["resources"])
         self.assertNotIn("collector-retained-state.yaml",infra["resources"])
         self.assertNotIn("receiver",infra["resources"])
-        self.assertIn("retained-receiver-state.yaml", infra["resources"])
+        self.assertNotIn("retained-receiver-state.yaml", infra["resources"])
+        # Historical fixture remains available for regression tests only.
         retained, = documents(ROOT/"infra/kubescape/retained-receiver-state.yaml")
         original = next(x for x in documents(RECEIVER/"workload.yaml") if x["kind"] == "PersistentVolumeClaim")
         self.assertEqual(retained, original)

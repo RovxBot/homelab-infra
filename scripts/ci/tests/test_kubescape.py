@@ -181,7 +181,7 @@ class StagedReleaseTests(unittest.TestCase):
         infrastructure = yaml.safe_load((ROOT / "clusters/home/infrastructure/kustomization.yaml").read_text())
         self.assertNotIn("../../../infra/kubescape", infrastructure["resources"])
         source = yaml.safe_load((ROOT / "infra/kubescape/kustomization.yaml").read_text())
-        baseline = {"namespace.yaml", "receiver/acceptance-namespace.yaml", "retained-receiver-state.yaml"}
+        baseline = {"namespace.yaml", "receiver/acceptance-namespace.yaml"}
         # Historical encrypted receiver material must not become plaintext or re-enter Flux.
         secret_kustomization = yaml.safe_load((ROOT / "secrets/kustomization.yaml").read_text())
         self.assertEqual(set(secret_kustomization["resources"]),
