@@ -6,6 +6,7 @@
     prometheus :9153
 
     rewrite stop name exact kubernetes-mcp-pilot.internal.cooked.beer. kubernetes-mcp-portal.diagnostics-pilot.svc.cluster.local.
+    rewrite stop name exact gitea-mcp-readonly.internal.cooked.beer. gitea-mcp-private-readonly.gitea-mcp-private.svc.cluster.local.
 
     forward . 10.96.0.10
     loop

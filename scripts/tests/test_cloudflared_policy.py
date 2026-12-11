@@ -1,4 +1,4 @@
-"""Keep the shared connector policy in step with its configured origins."""
+"""Check cloudflared connector policy and internal origin DNS rewrites."""
 from pathlib import Path
 import unittest
 from urllib.parse import urlsplit
@@ -86,6 +86,23 @@ class CloudflaredPolicyTests(unittest.TestCase):
         self.assertEqual(len(expected), 40)
         self.assertEqual({(port, protocol) for _, port, protocol in expected}, {(7844, 'TCP'), (7844, 'UDP')})
         self.assertEqual(edge_destinations(self.policy), expected)
+
+    def test_dedicated_tunnel_rewrites_exact_origin_names(self):
+        corefile = (ROOT / 'infra/cloudflared-mcp/Corefile').read_text()
+        rewrites = []
+        for line in corefile.splitlines():
+            tokens = line.partition('#')[0].split()
+            if tokens[:1] == ['rewrite']:
+                rewrites.append(tokens[1:])
+
+        self.assertCountEqual(rewrites, [
+            ['stop', 'name', 'exact',
+             'kubernetes-mcp-pilot.internal.cooked.beer.',
+             'kubernetes-mcp-portal.diagnostics-pilot.svc.cluster.local.'],
+            ['stop', 'name', 'exact',
+             'gitea-mcp-readonly.internal.cooked.beer.',
+             'gitea-mcp-private-readonly.gitea-mcp-private.svc.cluster.local.'],
+        ])
 
 
 if __name__ == '__main__':
