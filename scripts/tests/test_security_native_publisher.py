@@ -1168,23 +1168,18 @@ class PrivateDestinationTests(unittest.TestCase):
     def test_old_public_databases_not_reused_and_credential_isolated(self):
         import yaml
         manifest=list(yaml.safe_load_all((SOURCE.parent/"workload.yaml").read_text()))
-        job=next(d for d in manifest if d["kind"]=="CronJob")
-        env=job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]
-        credential=next(e for e in env if e["name"]=="GITEA_TOKEN")
-        self.assertEqual(credential["valueFrom"]["secretKeyRef"]["name"],"homelab-security-gitea")
-        self.assertFalse(any(e["name"]=="GITHUB_TOKEN" for e in env))
+        claim, = manifest
+        self.assertEqual(claim["kind"], "PersistentVolumeClaim")
+        self.assertEqual(claim["metadata"]["name"], "security-incident-publisher-state")
+        self.assertEqual(claim["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+        self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], "128Mi")
         source=SOURCE.read_text()
         self.assertIn("/state/gitea-native-publisher.sqlite",source)
         self.assertIn("/state/gitea-cve-publisher.sqlite",source)
         self.assertNotIn('"/state/publisher.sqlite"',source)
         self.assertNotIn('"/state/cve-publisher.sqlite"',source)
-        # GitHub is now an explicitly scoped read-only candidate source, not
-        # an issue destination. Keep the original private writer boundary.
-        reader=next(e for e in env if e["name"]=="REMEDIATION_GITHUB_READ_TOKEN")
-        self.assertEqual(reader["valueFrom"]["secretKeyRef"],
-                         {"name":"security-remediation-github-read","key":"token","optional":True})
-        self.assertNotEqual(reader["valueFrom"]["secretKeyRef"]["name"],
-                            credential["valueFrom"]["secretKeyRef"]["name"])
+        # Retired publisher has no scheduled credential consumer; retained code
+        # must still refuse public issue writes when used in historical fixtures.
         self.assertEqual(pub.REMEDIATION_API, "https://api.github.com/repos/RovxBot/homelab-infra")
         self.assertEqual(source.count("api.github.com"),1)
         client=pub.PrivateGitea("test-token",requester=self.request)

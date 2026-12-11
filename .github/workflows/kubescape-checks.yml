@@ -29,6 +29,12 @@ on:
       - migration/kyverno/** # Retain deletion/rename coverage for the old paths.
       - scripts/ci/check_kubescape.py
       - scripts/ci/tests/test_kubescape.py
+      - scripts/ci/tests/test_kubescape_retirement.py
+      - scripts/ci/check_kubescape_retirement.py
+      - infra/observability/security-incident-publisher/**
+      - infra/observability/gatus-github-issue-sync.py
+      - infra/observability/gatus-github-issue-sync-rbac.yaml
+      - scripts/tests/test_gatus*.py
       - scripts/grype*.py
       - scripts/kubescape_db.py
       - scripts/kubescape_recurring_bundle.py
@@ -38,6 +44,8 @@ on:
       - scripts/tests/test_kubescape_recurring.py
       - scripts/tests/test_kubescape_posture_recovery.py
       - scripts/tests/test_grype*.py
+      - scripts/tests/fixtures/kubescape-retired-health.sh
+      - .github/workflows/security-remediation-candidates.yml
       - .github/workflows/grype-database-refresh.yml
       - .github/workflows/kubescape-checks.yml
   workflow_dispatch:
@@ -76,128 +84,26 @@ jobs:
           tar -xzf "$tools_dir/kubeconform.tgz" -C "$tools_dir" kubeconform
           echo "$tools_dir" >> "$GITHUB_PATH"
 
-      - name: Test suspended and active preflight guards
+      - name: Verify retirement and historical safety contracts
         run: |
-          python3 -m unittest discover -s scripts/ci/tests -p test_kubescape.py -v
+          python3 -m unittest discover -s scripts/ci/tests -p 'test_kubescape*.py' -v
           python3 -m unittest discover -s scripts/tests -p test_security_receiver_deployment.py -v
           python3 -m unittest discover -s scripts/tests -p 'test_grype*.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_kubescape_recurring.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_kubescape_posture_recovery.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_kubescape_health.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_cluster_health.py' -v
-          python3 scripts/ci/check_kubescape_recurring.py
+          python3 -m unittest discover -s scripts/tests -p 'test_gatus_alert_config.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_gatus_issue_sync.py' -v
 
-      - name: Independently reverify a changed database pin
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.sha }}
+      - name: Render retained resources and verify production graph
         shell: bash
         run: |
           set -euo pipefail
-          if ! git diff --quiet "$BASE_REF" -- infra/kubescape/grype-database.json; then
-            digest=$(python3 -c 'import json; print(json.load(open("infra/kubescape/grype-database.json"))["indexDigest"])')
-            python3 scripts/grype_db.py --reference "$digest" --output .work/grype-db/ci-verification.json
-            python3 - <<'PY'
-          import json
-          actual = json.load(open('.work/grype-db/ci-verification.json'))
-          locked = json.load(open('infra/kubescape/grype-database.json'))
-          for field in ('image', 'indexDigest', 'manifestDigest', 'configDigest',
-                        'layers', 'metadata', 'database', 'storage'):
-              assert actual[field] == locked[field], f'Locked database evidence differs: {field}'
-          assert actual['publisher']['document'] == locked['publisher']['document']
-          PY
-          fi
-
-      - name: Preserve independent database verification
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: grype-ci-verification
-          path: .work/grype-db/ci-verification.json
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Qualify the declared release mode against the released chart
-        # Active mode additionally requires Flux health waiting. Both modes
-        # retain zero admission failures and a suspended recurring scheduler.
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mode=$(python3 -c 'import yaml; r=yaml.safe_load(open("infra/kubescape/helmrelease.yaml")); print("--staged-review" if r["spec"].get("suspend") is True else "--active-review")')
-          python3 scripts/ci/check_kubescape.py "$mode" --base-ref "$BASE_REF" --expected-kyverno-version "$KYVERNO_EXPECTED_VERSION"
-
-      - name: Validate rendered workloads and Flux integration
-        shell: bash
-        run: |
-          set -euo pipefail
-          kustomize build infra/kubescape > .work/kubescape-preflight/source.yaml
-          kyverno apply infra/kyverno-policies/policies/workloads.yaml infra/kyverno-policies/policies/namespace.yaml \
-            --resource .work/kubescape-preflight/source.yaml --policy-report > .work/kubescape-preflight/recurring-kyverno.yaml
-          python3 - <<'PY'
-          import yaml
-          text = open('.work/kubescape-preflight/recurring-kyverno.yaml').read()
-          report = yaml.safe_load(text[text.index('apiVersion:'):])
-          # Retain the restricted acceptance namespace for receiver inventory
-          # RBAC even when the disposable Deployment is absent: one namespace
-          # check is unconditional, seven workload checks are opt-in.
-          source = yaml.safe_load(open('infra/kubescape/kustomization.yaml'))
-          trigger = '../../ops/security-collector/acceptance/trigger'
-          count = source['resources'].count(trigger)
-          assert count in (0, 1), 'unexpected duplicate R1000 fixture'
-          assert source['resources'].count('receiver') == 1, 'receiver activation missing/duplicated'
-          receiver = yaml.safe_load(open('infra/kubescape/receiver/kustomization.yaml'))
-          assert receiver['resources'].count('acceptance-namespace.yaml') == 1 - count
-          docs = [d for d in yaml.safe_load_all(open('.work/kubescape-preflight/source.yaml')) if isinstance(d, dict)]
-          namespaces = [d for d in docs if d['kind'] == 'Namespace' and d['metadata']['name'] == 'kubescape-runtime-test']
-          assert len(namespaces) == 1, 'missing or duplicate restricted acceptance namespace'
-          assert namespaces[0]['metadata']['labels']['pod-security.kubernetes.io/enforce'] == 'restricted'
-          fixtures = [d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'runtime-acceptance' and d['metadata'].get('namespace') == 'kubescape-runtime-test']
-          assert len(fixtures) == count, 'unexpected rendered acceptance workload'
-          assert count == 0, 'legacy fixture is retired'
-          assert 'collector' not in source['resources']
-          assert 'collector-retained-state.yaml' not in source['resources']
-          legacy = [d for d in docs if d['metadata']['name'].startswith('security-collector')]
-          assert not legacy, 'legacy resources remain in desired state'
-          native = [d for d in docs if d['kind'] == 'PersistentVolumeClaim' and d['metadata']['name'] == 'security-receiver-state']
-          assert len(native) == 1
-          assert native[0]['metadata']['annotations']['kustomize.toolkit.fluxcd.io/prune'] == 'disabled'
-          expected = 13 + 1 + 7 + 6  # base without collector Deployment, namespace, receiver, refresh
-          assert report['summary'] == {'pass': expected, 'fail': 0, 'error': 0, 'skip': 0, 'warn': 0}, report['summary']
-          PY
-          kustomize build --load-restrictor LoadRestrictionsNone clusters/home/infrastructure > .work/kubescape-preflight/infrastructure.yaml
-          kustomize build --load-restrictor LoadRestrictionsNone clusters/home > .work/kubescape-preflight/entrypoint.yaml
-          # Flux SOPS decrypts before Kubernetes admission. kubeconform
-          # cannot validate encrypted Secret metadata/ciphertext directly.
-          # Check exact encrypted objects first, then use a schema-only copy
-          # with placeholder base64 values. No key or decryption in CI.
-          python3 - <<'PY'
-          from pathlib import Path
-          import yaml
-          src=Path('.work/kubescape-preflight/source.yaml')
-          docs=list(yaml.safe_load_all(src.read_text()))
-          allowed={'security-receiver-ca': {'receiver-ca.crt'},
-                   'security-receiver-tls': {'tls.crt','tls.key'}}
-          found=set()
-          for doc in docs:
-              if not isinstance(doc,dict) or doc.get('kind')!='Secret':
-                  continue
-              name=doc.get('metadata',{}).get('name')
-              assert name in allowed or 'sops' not in doc, 'unexpected SOPS source Secret'
-              if name not in allowed:
-                  continue
-              assert name not in found, 'duplicate receiver Secret'
-              found.add(name)
-              assert doc['metadata']['namespace']=='kubescape'
-              assert set(doc.get('data',{}))==allowed[name]
-              assert doc['sops']['encrypted_regex']==('^(data|stringData)' + chr(36))
-              assert all(v.startswith('ENC[AES256_GCM,')
-                         for v in doc['data'].values()), 'unexpected plaintext in encrypted Secret'
-              doc.pop('sops')
-              doc['data']={key:'Y2ktc2NoZW1hLW9ubHk=' for key in allowed[name]}
-          assert found==set(allowed), 'missing receiver TLS/CA Secret'
-          Path('.work/kubescape-preflight/source-schema.yaml').write_text(
-              yaml.safe_dump_all(docs,sort_keys=False))
-          PY
-          kubeconform -strict -ignore-missing-schemas -kubernetes-version 1.34.0 -summary \
-            .work/kubescape-preflight/rendered.yaml .work/kubescape-preflight/source-schema.yaml ops/kubescape/runtime-canary-test.yaml
+          mkdir -p .work/kubescape-retirement
+          kustomize build infra/kubescape > .work/kubescape-retirement/retained.yaml
+          kustomize build --load-restrictor LoadRestrictionsNone clusters/home > .work/kubescape-retirement/root.yaml
+          kustomize build --load-restrictor LoadRestrictionsNone clusters/home/infrastructure > .work/kubescape-retirement/infra.yaml
+          python3 scripts/ci/check_production_graph.py > .work/kubescape-retirement/graph.json
+          python3 scripts/ci/check_kubescape_retirement.py .work/kubescape-retirement
+          kubeconform -strict -kubernetes-version 1.34.0 -summary .work/kubescape-retirement/retained.yaml

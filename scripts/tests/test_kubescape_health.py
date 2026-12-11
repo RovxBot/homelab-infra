@@ -1,4 +1,4 @@
-"""Run pod-report's actual assessment health function with bounded API fixtures."""
+"""Historical Kubescape parser and active Kyverno reporting regression tests."""
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -19,11 +19,8 @@ def stamp(hours):
 
 class AssessmentHealthTests(unittest.TestCase):
     def health(self, values=None, error=False):
-        source = yaml.safe_load((ROOT / 'infra/pod-report/deployment.yaml').read_text())
-        source = source['spec']['template']['spec']['containers'][0]['args'][0]
-        source = source.split('while true; do', 1)[0]
-        # Load the deployed functions; no cluster health or inventory calls run.
-        source = source[source.index('assessment_health() {'):]
+        # Historical assessment parser retained as a test-only fixture.
+        source = (ROOT / 'scripts/tests/fixtures/kubescape-retired-health.sh').read_text()
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
             kubectl = root / 'kubectl'
@@ -132,9 +129,12 @@ except Exception:
             self.assertNotIn('raw-vulnerability-secret', json.dumps(result))
             self.assertNotIn('unsafe', json.dumps(result))
 
-    def reporting(self, native, policy, controllers, error=False, pods=None):
-        source = yaml.safe_load((ROOT / 'infra/pod-report/deployment.yaml').read_text())
-        source = source['spec']['template']['spec']['containers'][0]['args'][0]
+    def reporting(self, native, policy, controllers, error=False, pods=None, retired=False):
+        if retired:
+            source = yaml.safe_load((ROOT / 'infra/pod-report/deployment.yaml').read_text())
+            source = source['spec']['template']['spec']['containers'][0]['args'][0]
+        else:
+            source = (ROOT / 'scripts/tests/fixtures/kubescape-retired-health.sh').read_text()
         source = source[source.index('reporter_health() {'):].split('while true; do', 1)[0]
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
@@ -142,8 +142,8 @@ except Exception:
             kubectl.write_text("""#!/bin/sh
 case "$*" in
   *"get jobs -n monitoring"*status.completionTime*) printf '%s\\n' "$POLICY" ;;
-  *"get jobs -n monitoring"*) printf '%s\\n' "$NATIVE" ;;
-  *"get pods -n monitoring"*) printf '%s\\n' "$PUBLISHER_PODS" ;;
+  *"get jobs -n monitoring"*) [ "$RETIRED" = 0 ] || { touch "$UNEXPECTED"; exit 1; }; printf '%s\\n' "$NATIVE" ;;
+  *"get pods -n monitoring"*) [ "$RETIRED" = 0 ] || { touch "$UNEXPECTED"; exit 1; }; printf '%s\\n' "$PUBLISHER_PODS" ;;
   *"get jobs -n kyverno"*) printf '%s\\n' "$POLICY" ;;
   *"get deployments -n kyverno"*) printf '%s\\n' "$CONTROLLERS" ;;
   *) exit 1 ;;
@@ -163,9 +163,11 @@ print(int(value.timestamp()) if args[-1] == '+%s' else value.strftime('%Y-%m-%dT
             result = subprocess.run(['sh','-c','set -eu\n'+source.replace('/work/',str(root)+'/')+'\nsecurity_reporting_health\n'],
                                     env=dict(os.environ, PATH=str(root)+':'+os.environ['PATH'],
                                              NATIVE=native, POLICY=policy, CONTROLLERS=controllers, API_ERROR=str(int(error)),
+                                             RETIRED=str(int(retired)), UNEXPECTED=str(root/'unexpected'),
                                              PUBLISHER_PODS=pods if pods is not None else 'Job/security-incident-publisher-1|uid-1|0|security-v1|healthy|healthy'),
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode,0,result.stderr)
+            self.assertFalse((root/'unexpected').exists(), 'retired scanner queried')
             return json.loads((root/'security-reporting-health.json').read_text())
 
     def test_security_reporting_latest_attempt_and_freshness(self):
@@ -212,6 +214,26 @@ print(int(value.timestamp()) if args[-1] == '+%s' else value.strftime('%Y-%m-%dT
         self.assertEqual(self.reporting(native,policy,controllers.replace('admission-controller|3|3|2|2','admission-controller|3|3|2|1'))['kyvernoControllers'],'failed')
         self.assertEqual(self.reporting(native,policy,controllers,True)['status'],'unhealthy')
         self.assertEqual(self.reporting(native,policy,'')['kyvernoControllers'],'unknown')
+
+    def test_retired_reporting_uses_only_independent_kyverno_health(self):
+        policy = '2026-11-22T07:15:00Z|CronJob/security-policy-publisher|True||2026-11-22T07:15:30Z'
+        assurance = policy.replace('security-policy-publisher', 'kyverno-policy-assurance')
+        controllers = '\n'.join('kyverno-'+name+'-controller|3|3|'+str(count)+'|'+str(count)
+                                for name,count in [('admission',2),('reports',1),('background',1),('cleanup',1)])
+        result = self.reporting('', policy+'\n'+assurance, controllers, retired=True)
+        self.assertEqual(result['status'], 'healthy')
+        self.assertEqual(result['scope'], 'kyverno')
+        for field in ('nativePublisher', 'cvePublisher', 'receiverCapacity'):
+            self.assertEqual(result[field], 'retired')
+        for field in ('kyvernoPublisher', 'kyvernoControllers', 'kyvernoAssurance'):
+            self.assertEqual(result[field], 'healthy')
+        self.assertEqual(self.reporting('', '', controllers, retired=True)['status'], 'unhealthy')
+        self.assertEqual(self.reporting('', policy, '', retired=True)['status'], 'unhealthy')
+        self.assertEqual(self.reporting('', policy, controllers, error=True, retired=True)['status'], 'unhealthy')
+        deployment = (ROOT / 'infra/pod-report/deployment.yaml').read_text()
+        self.assertNotIn('assessment_health()', deployment)
+        self.assertNotIn('publisher_stages_health()', deployment)
+        self.assertNotIn('kubescape-assessment-status', deployment)
 
     def test_reader_can_get_only_the_named_status_configmap(self):
         resources = list(yaml.safe_load_all((ROOT / 'infra/kubescape/recurring/rbac.yaml').read_text()))

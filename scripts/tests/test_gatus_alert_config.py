@@ -61,9 +61,9 @@ class GatusAlertConfigTests(unittest.TestCase):
         endpoints = {f"alert(gatus): {item['group']}/{item['name']}": item
                      for item in release['spec']['values']['config']['endpoints']}
         self.assertEqual(set(targets), {'alert(gatus): internal/gitea', 'alert(gatus): internal/homepage',
-                                       'alert(gatus): internal/koito', 'alert(gatus): cluster/kubescape-assessments',
+                                       'alert(gatus): internal/koito', 'alert(gatus): cluster/security-policy-reporting',
                                        'alert(gatus): internal/gitea-backup',
-                                       'alert(gatus): cluster/security-cve-reporting', 'alert(gatus): cluster/kyverno-policy-assurance'})
+                                       'alert(gatus): cluster/kyverno-policy-assurance'})
         sources = [('apps/homepage/deployment.yaml', 'homepage'), ('apps/koito/deployment.yaml', 'koito'),
                    ('apps/gitea/database.yaml', 'gitea'), ('infra/pod-report/deployment.yaml', 'homepage'),
                    ('apps/gitea/mirroring.yaml', 'gitea')]
@@ -74,15 +74,14 @@ class GatusAlertConfigTests(unittest.TestCase):
                     workloads[(namespace, 'deployments', obj['metadata']['name'])] = obj
         flux_sources = ['clusters/home/apps/gitea-kustomization.yaml', 'clusters/home/apps/homepage-kustomization.yaml',
                         'clusters/home/apps/koito-kustomization.yaml',
-                        'clusters/home/infrastructure/infrastructure-kustomization.yaml',
-                        'clusters/home/infrastructure/kubescape-kustomization.yaml',
-                        'apps/gitea/helmrelease.yaml', 'infra/kubescape/helmrelease.yaml']
+                        'apps/gitea/helmrelease.yaml']
         flux = set()
         for path in flux_sources:
             obj = yaml.safe_load((ROOT / path).read_text())
             namespace = obj['metadata'].get('namespace', 'gitea')
             flux.add((namespace, {'Kustomization': 'kustomizations', 'HelmRelease': 'helmreleases'}[obj['kind']], obj['metadata']['name']))
         for title, target in targets.items():
+            self.assertNotIn(title, self.sync_helper()["RETIRED_TITLES"])
             self.assertIn(title, endpoints)
             for namespace, resource, name, selector in target['workloads']:
                 key = (namespace, resource, name)
@@ -92,25 +91,24 @@ class GatusAlertConfigTests(unittest.TestCase):
                 else:
                     # These names/selectors are also checked against the pinned
                     # chart renders during focused validation, without live API reads.
-                    self.assertIn(key, {('gitea', 'deployments', 'gitea')} |
-                                  {('kubescape', 'deployments', n) for n in ('kubescape', 'kubevuln', 'operator', 'storage', 'grype-offline-db')})
+                    self.assertIn(key, {('gitea', 'deployments', 'gitea')})
             for obj in target['flux']:
                 self.assertIn(obj, flux)
         self.assertIn('gitea-http.gitea.svc', endpoints['alert(gatus): internal/gitea']['url'])
         self.assertIn('homepage.homepage.svc', endpoints['alert(gatus): internal/homepage']['url'])
         self.assertIn('koito-web.koito.svc', endpoints['alert(gatus): internal/koito']['url'])
-        self.assertIn('pod-report.homepage.svc', endpoints['alert(gatus): cluster/kubescape-assessments']['url'])
-        for title, field in (('alert(gatus): cluster/security-cve-reporting', 'cvePublisher'),
-                             ('alert(gatus): cluster/kyverno-policy-assurance', 'kyvernoAssurance')):
-            self.assertEqual(targets[title]['security_field'], field)
+        self.assertIn('pod-report.homepage.svc', endpoints['alert(gatus): cluster/security-policy-reporting']['url'])
+        for title, fields in (('alert(gatus): cluster/kyverno-policy-assurance', ('kyvernoAssurance',)),
+                              ('alert(gatus): cluster/security-policy-reporting', ('kyvernoPublisher', 'kyvernoControllers'))):
+            self.assertEqual(targets[title]['security_fields'], fields)
             self.assertEqual(targets[title]['workloads'], ())
             self.assertEqual(targets[title]['flux'], ())
             self.assertTrue(endpoints[title]['url'].endswith('/security-reporting-health.json'))
-            self.assertIn('[BODY].' + field + ' == healthy', endpoints[title]['conditions'])
+            for field in fields:
+                self.assertIn('[BODY].' + field + ' == healthy', endpoints[title]['conditions'])
         for title, path in [('alert(gatus): internal/homepage', 'apps/homepage/service.yaml'),
                             ('alert(gatus): internal/koito', 'apps/koito/service.yaml'),
-                            ('alert(gatus): internal/gitea-backup', 'apps/gitea/mirroring.yaml'),
-                            ('alert(gatus): cluster/kubescape-assessments', 'infra/pod-report/service.yaml')]:
+                            ('alert(gatus): internal/gitea-backup', 'apps/gitea/mirroring.yaml')]:
             ns, resource, name, _ = targets[title]['workloads'][0]
             services = list(yaml.safe_load_all((ROOT / path).read_text()))
             service = next(obj for obj in services if obj['kind'] == 'Service'
@@ -134,7 +132,7 @@ class GatusAlertConfigTests(unittest.TestCase):
         for namespace, role in roles.items():
             for rule in role['rules']:
                 if rule['resources'] == ['pods', 'events']:
-                    self.assertIn(namespace, {'gitea', 'homepage', 'koito', 'kubescape'})
+                    self.assertIn(namespace, {'gitea', 'homepage', 'koito'})
                     self.assertEqual(rule['verbs'], ['list'])
                     self.assertEqual(rule['apiGroups'], [''])
                 else:
@@ -142,6 +140,7 @@ class GatusAlertConfigTests(unittest.TestCase):
                     self.assertEqual(len(rule['resources']), 1)
                     actual[(namespace, rule['resources'][0])] = set(rule['resourceNames'])
         self.assertEqual(actual, expected)
+        self.assertNotIn('kubescape', roles)
         for binding in (doc for doc in docs if doc['kind'] == 'RoleBinding'):
             self.assertEqual(binding['subjects'], [{'kind': 'ServiceAccount', 'name': 'gatus-github-issue-sync', 'namespace': 'monitoring'}])
             self.assertEqual(binding['roleRef']['kind'], 'Role')
@@ -175,28 +174,13 @@ class GatusAlertConfigTests(unittest.TestCase):
                     self.assertEqual(endpoint['alerts'], [{'type': 'github'}])
         self.assertEqual(config['storage'], {'type': 'sqlite', 'path': '/data/data.db'})
 
-    def test_security_reporting_endpoint(self):
+    def test_security_policy_reporting_endpoint(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'security-reporting']
-        self.assertEqual(endpoint, {'name':'security-reporting','group':'cluster',
+        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'security-policy-reporting']
+        self.assertEqual(endpoint, {'name':'security-policy-reporting','group':'cluster',
             'url':'http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json',
-            'interval':'1m','conditions':['[STATUS] == 200','[BODY].status == healthy'],
-            'alerts':[{'type':'github'}]})
-
-    def test_cve_reporting_has_independent_health_condition(self):
-        release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'security-cve-reporting']
-        self.assertEqual(endpoint, {'name':'security-cve-reporting','group':'cluster',
-            'url':'http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json',
-            'interval':'1m','conditions':['[STATUS] == 200','[BODY].cvePublisher == healthy'],
-            'alerts':[{'type':'github'}]})
-
-    def test_receiver_capacity_has_independent_health_condition(self):
-        release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'security-receiver-capacity']
-        self.assertEqual(endpoint, {'name':'security-receiver-capacity','group':'cluster',
-            'url':'http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json',
-            'interval':'1m','conditions':['[STATUS] == 200','[BODY].receiverCapacity == healthy'],
+            'interval':'1m','conditions':['[STATUS] == 200','[BODY].kyvernoPublisher == healthy',
+                                          '[BODY].kyvernoControllers == healthy'],
             'alerts':[{'type':'github'}]})
 
     def test_kyverno_assurance_has_independent_health_condition(self):
@@ -207,20 +191,14 @@ class GatusAlertConfigTests(unittest.TestCase):
             'interval':'1m','conditions':['[STATUS] == 200','[BODY].kyvernoAssurance == healthy'],
             'alerts':[]})
 
-    def test_security_receiver_transport_is_static_and_payload_free(self):
+    def test_retired_endpoints_absent(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoints = release['spec']['values']['config']['endpoints']
-        receiver, = (ep for ep in endpoints if ep['name'] == 'security-receiver-transport')
-        self.assertEqual(receiver, {
-            'name': 'security-receiver-transport',
-            'group': 'cluster',
-            'url': 'tcp://security-receiver.kubescape.svc.cluster.local:8443',
-            'interval': '1m',
-            'conditions': ['[CONNECTED] == true'],
-            'alerts': [{'type': 'github'}],
-        })
-        self.assertNotIn('Authorization', str(receiver))
-        self.assertNotIn('runtimealerts', str(receiver))
+        endpoints = {f"alert(gatus): {ep['group']}/{ep['name']}" for ep in release['spec']['values']['config']['endpoints']}
+        retired = self.sync_helper()['RETIRED_TITLES']
+        self.assertEqual(retired, {'alert(gatus): cluster/' + name for name in (
+            'security-receiver-transport', 'kubescape-assessments', 'security-reporting',
+            'security-cve-reporting', 'security-receiver-capacity')})
+        self.assertFalse(retired & endpoints)
 
     def test_cronjob_policy_matches_native_recovery_and_available_history(self):
         cronjob = yaml.safe_load((ROOT / 'infra/observability/gatus-github-issue-sync-cronjob.yaml').read_text())
