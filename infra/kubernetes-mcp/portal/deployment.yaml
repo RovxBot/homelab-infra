@@ -45,7 +45,7 @@ spec:
       containers:
         - name: mcp
           command: ['python', '-B', '/app/portal.py']
-          image: ghcr.io/rovxbot/kubernetes-mcp@sha256:9734129b24ab0fd298c467e310cb1d0c69c138c91b1b33d6b263c30362bd7583
+          image: ghcr.io/rovxbot/kubernetes-mcp@sha256:7e549a063267d910bd8fa7732d2c24f1a203ebb21a36946c3df9b6cc34cc0cf3
           env:
             - name: FASTMCP_HOME
               value: /state/fastmcp
