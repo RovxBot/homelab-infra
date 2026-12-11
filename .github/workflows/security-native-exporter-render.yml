@@ -3,8 +3,7 @@ name: Security Native Kubescape Exporter Render Proof
 on:
   pull_request:
     paths:
-      - scripts/ci/security_native_exporter_preflight.py
-      - scripts/tests/test_security_native_exporter_preflight.py
+      - scripts/ci/tests/test_kubescape_retirement.py
       - infra/kubescape/helmrelease.yaml
       - .github/workflows/security-native-exporter-render.yml
   workflow_dispatch:
@@ -21,5 +20,4 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install PyYAML==6.0.3
-      - run: python3 -m unittest discover -s scripts/tests -p test_security_native_exporter_preflight.py -v
       - run: python3 -m unittest discover -s scripts/ci/tests -p test_kubescape_retirement.py -v

@@ -17,18 +17,14 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertNotIn("infrastructure/kubescape-runtime-bindings-kustomization.yaml", root["resources"])
         self.assertFalse((ROOT / "clusters/home/infrastructure/kubescape-kustomization.yaml").exists())
         self.assertFalse((ROOT / "clusters/home/infrastructure/kubescape-runtime-bindings-kustomization.yaml").exists())
-        child = read("scripts/ci/tests/fixtures/retired-kubescape/kubescape-kustomization.yaml")
-        self.assertEqual(child["spec"]["path"], "./infra/kubescape")
-        self.assertTrue(child["spec"]["prune"])
-        retained = read("infra/kubescape/kustomization.yaml")
-        self.assertEqual(set(retained["resources"]), {
-            "namespace.yaml", "acceptance-namespace.yaml"})
-        self.assertNotIn("configMapGenerator", retained)
-        for path in ("namespace.yaml", "acceptance-namespace.yaml"):
-            namespace = read("infra/kubescape/" + path)
-            self.assertEqual(namespace["kind"], "Namespace")
-            self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
-            self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+        for path in ("infra/kubescape", "ops/kubescape",
+                     "scripts/ci/tests/fixtures/retired-kubescape"):
+            self.assertFalse((ROOT / path).exists(), path)
+        for path in ("scripts/ci/check_kubescape.py", "scripts/ci/check_kubescape_recurring.py",
+                     "scripts/ci/kubescape_runtime.py", "scripts/ci/scanner_build_evidence.py",
+                     "scripts/ci/security_native_exporter_preflight.py", "scripts/grype_db.py",
+                     "scripts/grype_propose.py", "scripts/kubescape_db.py", "scripts/kubescape_recurring_bundle.py"):
+            self.assertFalse((ROOT / path).exists(), path)
 
     def test_retired_credentials_absent(self):
         for path in ("secrets/kustomization.yaml", "secrets/security-receiver-ca.enc.yaml",

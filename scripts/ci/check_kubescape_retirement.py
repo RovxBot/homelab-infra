@@ -16,15 +16,6 @@ def require(condition, message):
         raise SystemExit(message)
 
 def main(directory):
-    retained = docs(directory / "retained.yaml")
-    expected = {("Namespace", "", "kubescape"), ("Namespace", "", "kubescape-runtime-test")}
-    require(len(retained) == len(expected) and set(map(ident, retained)) == expected,
-            "Unexpected scanner or missing retained resource")
-    for d in retained:
-        require(d["metadata"]["labels"].get("pod-security.kubernetes.io/enforce") == "restricted",
-                "Retired namespace must enforce restricted PSA")
-        require(d["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
-                "Retained resource lacks prune protection")
     root = docs(directory / "root.yaml")
     for name in ("kubescape", "kubescape-runtime-bindings"):
         require(("Kustomization", "flux-system", name) not in set(map(ident, root)),
@@ -50,7 +41,11 @@ def main(directory):
                 for entry in receipt["duplicateIdentities"]), "Unexpected duplicate production ownership")
     require(not any(x["name"] in {"kubescape", "kubescape-runtime-bindings"} for x in receipt["owners"]),
             "Retired runtime owner reachable in production graph")
-    print("Verified retired owners and boundary absent; historical restricted namespaces and independent reporter claims preserved.")
+    require(not any(path == "infra/kubescape" or path.startswith("infra/kubescape/")
+                    for path in receipt["roots"]), "Retired scanner render root present")
+    require(not any(x["path"].startswith("./infra/kubescape") for x in receipt["owners"]),
+            "Retired scanner source path reachable")
+    print("Verified retired owners, source roots and boundary absent; independent reporter claims preserved.")
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))

@@ -352,7 +352,8 @@ test('unrelated application database and OS release lines are independently revi
 });
 
 test('23 November production scenarios generate one clean maintenance batch and independent reviews', async () => {
-  const { cases } = JSON.parse(readFileSync(join(__dirname, 'fixtures/renovate-2026-11-23.json')));
+  const historical = JSON.parse(readFileSync(join(__dirname, 'fixtures/renovate-2026-11-23.json')));
+  const cases = historical.cases.filter(c => !c.packageFile.startsWith('infra/kubescape/'));
   const result = await branches(cases.map(c => update(c.depName, c.packageFile, c.updateType, c)));
   const expectedNames = [...new Set(cases.map(c => c.expectedBranch).filter(Boolean))].sort();
   assert.deepEqual(result.map(b => b.branchName).sort(), expectedNames);
@@ -365,75 +366,18 @@ test('23 November production scenarios generate one clean maintenance batch and 
   assert.equal(maintenance.prTitle, 'Update weekly maintenance');
   assert.equal(maintenance.dependencyDashboardApproval, false);
   assert.ok(maintenance.upgrades.every(u => !u.packageFile.startsWith('infra/kubescape/')));
-  assert.equal(result.find(b => b.branchName === 'renovate/kubescape-release').dependencyDashboardApproval, true);
+  assert.equal(result.some(b => b.branchName === 'renovate/kubescape-release'), false);
   assert.equal(result.find(b => b.branchName === 'renovate/prowlarr-release').dependencyDashboardApproval, true);
   assert.ok(result.every(b => b.automerge === false && b.rebaseWhen === 'conflicted'));
 });
 
-test('actual scanner extraction preserves input inventory but no direct edit can generate a branch', async () => {
-  const file = 'infra/kubescape/recurring/scanner/Dockerfile';
-  const extracted = extractDockerfile(readFileSync(join(root, file), 'utf8'), file, {});
-  assert.deepEqual(extracted.deps.map(d => d.depName), ['golang', 'quay.io/kubescape/kubevuln']);
-  for (const dep of extracted.deps) {
-    for (const type of ['patch', 'minor', 'major', 'digest', 'pin', 'pinDigest']) {
-      const fixture = update(dep.depName, file, type, { manager: 'dockerfile' });
-      assert.equal((await effective(fixture)).enabled, false);
-      assert.deepEqual(await branches([fixture]), []);
-    }
+test('retired Kubescape paths never generate maintenance branches', async () => {
+  const historical = JSON.parse(readFileSync(join(__dirname, 'fixtures/renovate-2026-11-23.json')));
+  for (const c of historical.cases.filter(c => c.packageFile.startsWith('infra/kubescape/'))) {
+    const fixture = update(c.depName, c.packageFile, c.updateType, c);
+    assert.equal((await effective(fixture)).enabled, false);
+    assert.deepEqual(await branches([fixture]), []);
   }
-});
-
-test('an explicit local lookup can discover scanner updates without changing the normal edit policy', async () => {
-  const scanner = update('golang', 'infra/kubescape/recurring/scanner/Dockerfile', 'minor', { manager: 'dockerfile' });
-  assert.equal((await effective(scanner)).enabled, false);
-  const normal = config;
-  try {
-    config = merge(config, { platform: 'local', dryRun: 'lookup',
-      includePaths: [scanner.packageFile], force: { enabled: true, dependencyDashboardApproval: true } });
-    assert.equal(config.dryRun, 'lookup');
-    assert.equal((await effective(scanner)).enabled, true);
-    assert.equal((await effective(scanner)).dependencyDashboardApproval, true);
-  } finally { config = normal; }
-  assert.equal((await effective(scanner)).enabled, false);
-});
-
-test('the real Kubescape HelmRelease extracts both owned artifacts and reviewable component releases', async () => {
-  const file = 'infra/kubescape/helmrelease.yaml';
-  const extracted = extractFlux(readFileSync(join(root, file), 'utf8'), file, {});
-  const names = extracted.deps.map(d => d.depName);
-  for (const name of ['kubescape-operator', 'ghcr.io/rovxbot/kubevuln', 'quay.io/kubescape/operator', 'quay.io/kubescape/storage']) {
-    assert.ok(names.includes(name), name);
-  }
-  for (const dep of extracted.deps) {
-    const fixture = { manager: 'flux', packageFile: file, dep: { ...dep, updates: [{ updateType: 'digest', newValue: dep.currentValue }] } };
-    const policy = await effective(fixture);
-    if (dep.depName === 'ghcr.io/rovxbot/kubevuln') assert.equal(policy.enabled, false);
-    else {
-      assert.equal(policy.groupSlug, 'kubescape-release', dep.depName);
-      assert.equal(policy.dependencyDashboardApproval, true, dep.depName);
-    }
-  }
-  // The database startup gate is embedded YAML extracted by Kubernetes, not
-  // Flux. Both managers must be covered by the same ownership policy.
-  const startup = extractKubernetes(readFileSync(join(root, file), 'utf8'), file, {});
-  const database = startup.deps.find(d => d.depName === 'quay.io/kubescape/grype-offline-db');
-  assert.ok(database);
-  assert.equal((await effective({ manager: 'kubernetes', packageFile: file, dep: { ...database, updates: [{ updateType: 'digest' }] } })).enabled, false);
-});
-
-test('Kubescape chart, scanner, storage, operator and node-agent changes share one gated review', async () => {
-  const fixtures = [
-    update('kubescape-operator', 'infra/kubescape/helmrelease.yaml', 'minor', { manager: 'flux', datasource: 'helm' }),
-    ...['kubescape', 'operator', 'storage', 'kubevuln', 'node-agent'].map(name =>
-      update('quay.io/kubescape/' + name, 'infra/kubescape/helmrelease.yaml', 'patch', { manager: 'flux' })),
-    update('python', 'infra/kubescape/recurring/vulnerability-cronjob.yaml', 'minor'),
-  ];
-  const [branch] = await branches(fixtures);
-  assert.equal(branch.upgrades.length, fixtures.length);
-  assert.equal(branch.branchName, 'renovate/kubescape-release');
-  assert.equal(branch.prTitle, 'Update Kubescape release');
-  assert.equal(branch.dependencyDashboardApproval, true);
-  assert.equal(branch.automerge, false);
 });
 
 test('security force config cannot enable owned artifacts or relax build qualification', async () => {

@@ -547,23 +547,12 @@
       "enabled": false
     },
     {
-      "description": "Kubescape chart and component releases share one approval-required compatibility review, including runtime node-agent changes. Qualified artifacts remain workflow-owned below.",
+      "description": "Prevent updates to permanently retired Kubescape paths.",
       "matchFileNames": [
-        "infra/kubescape/**"
+        "infra/kubescape/**",
+        "ops/kubescape/**"
       ],
-      "groupName": "Kubescape release",
-      "groupSlug": "kubescape-release",
-      "separateMajorMinor": false,
-      "dependencyDashboardApproval": true,
-      "prPriority": 0,
-      "commitMessageAction": "Update",
-      "commitMessageTopic": "{{groupName}}",
-      "commitMessageExtra": "",
-      "group": {
-        "commitMessageTopic": "{{groupName}}",
-        "commitMessageExtra": "",
-        "branchTopic": "{{{groupSlug}}}"
-      }
+      "enabled": false
     },
     {
       "description": "Immutable pipeline outputs are promoted by their owning workflows, including references embedded in admission policies. Ordinary upstream Dockerfile bases remain tracked; scanner inputs are protected separately.",
@@ -661,13 +650,6 @@
       "automerge": false,
       "dependencyDashboardApproval": true,
       "separateMajorMinor": false
-    },
-    {
-      "description": "Scanner build inputs require an explicitly reviewed candidate build and fresh evidence; Renovate may extract these dependencies but never edit this Dockerfile.",
-      "matchFileNames": [
-        "infra/kubescape/recurring/scanner/**"
-      ],
-      "enabled": false
     },
     {
       "description": "The collector chart uses image.sha, which Flux extraction cannot update atomically with its tag. The scoped regex manager owns this image pair.",

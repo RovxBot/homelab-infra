@@ -167,7 +167,7 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'infra/cloudflared-mcp/Corefile', 'infra/cloudflared-mcp/networkpolicy.yaml',
          'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
             ['test_cloudflared_policy.py'],
-        ('infra/kubescape/',): ['test_grype*.py', 'test_kubescape*.py', 'test_gatus_alert_config.py'],
+        ('infra/kubescape/', 'ops/kubescape/'): ['test_kubescape*.py', 'test_gatus_alert_config.py'],
         ('infra/longhorn/', 'infra/longhorn-node-disks/', 'ops/longhorn/'):
             ['test_longhorn*.py'],
         KYVERNO_PATHS:
