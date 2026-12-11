@@ -47,7 +47,7 @@ metadata:
 rules:
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [homepage, pod-report]
+    resourceNames: [homepage]
     verbs: [get]
   - apiGroups: ['']
     resources: [pods, events]
