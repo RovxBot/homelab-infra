@@ -15,7 +15,9 @@ class KubescapeRetirementTest(unittest.TestCase):
         policies = read("infra/kyverno-policies/kustomization.yaml")
         self.assertNotIn("../kubescape/runtime/admission.yaml", policies["resources"])
         self.assertNotIn("infrastructure/kubescape-runtime-bindings-kustomization.yaml", root["resources"])
-        child = read("clusters/home/infrastructure/kubescape-kustomization.yaml")
+        self.assertFalse((ROOT / "clusters/home/infrastructure/kubescape-kustomization.yaml").exists())
+        self.assertFalse((ROOT / "clusters/home/infrastructure/kubescape-runtime-bindings-kustomization.yaml").exists())
+        child = read("scripts/ci/tests/fixtures/retired-kubescape/kubescape-kustomization.yaml")
         self.assertEqual(child["spec"]["path"], "./infra/kubescape")
         self.assertTrue(child["spec"]["prune"])
         retained = read("infra/kubescape/kustomization.yaml")
@@ -27,6 +29,11 @@ class KubescapeRetirementTest(unittest.TestCase):
             self.assertEqual(namespace["kind"], "Namespace")
             self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
             self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+
+    def test_retired_credentials_absent(self):
+        for path in ("secrets/kustomization.yaml", "secrets/security-receiver-ca.enc.yaml",
+                     "secrets/security-receiver-tls.enc.yaml"):
+            self.assertFalse((ROOT / path).exists())
 
     def test_retired_runtime_hardening_exemption_absent(self):
         policies = list(yaml.safe_load_all((ROOT / "infra/kyverno-policies/policies/workloads.yaml").read_text()))

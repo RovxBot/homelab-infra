@@ -38,13 +38,12 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertTrue((fixture/"trigger/kustomization.yaml").is_file())
         self.assertTrue((fixture/"base/workload.yaml").is_file())
         self.assertNotIn("../../secrets",infra["resources"])
-        secret_kustom=yaml.safe_load((ROOT/"secrets/kustomization.yaml").read_text())
-        self.assertEqual(set(secret_kustom["resources"]),
-                         {"security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"})
+        for filename in ("kustomization.yaml","security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"):
+            self.assertFalse((ROOT/"secrets"/filename).exists())
         # Former owner remains a historical fixture, not a production root.
         root=yaml.safe_load((ROOT/"clusters/home/kustomization.yaml").read_text())
         self.assertNotIn("infrastructure/kubescape-kustomization.yaml",root["resources"])
-        flux=yaml.safe_load((ROOT/"clusters/home/infrastructure/kubescape-kustomization.yaml").read_text())
+        flux=yaml.safe_load((ROOT/"scripts/ci/tests/fixtures/retired-kubescape/kubescape-kustomization.yaml").read_text())
         self.assertEqual(flux["spec"]["decryption"],
                          {"provider":"sops","secretRef":{"name":"sops-age"}})
         parent=yaml.safe_load((ROOT/"clusters/home/infrastructure/kustomization.yaml").read_text())
