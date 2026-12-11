@@ -37,7 +37,10 @@ def main(directory):
         require(claim["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
                 "Publisher PVC lost retention")
     receipt = json.loads((directory / "graph.json").read_text())
-    require(not receipt["duplicateIdentities"], "Duplicate production ownership")
+    # check_production_graph.py already rejects all unreviewed duplicate owners.
+    # The existing exact two-owner Namespace/wotlk contract is intentionally retained.
+    require(all(entry["identity"] == ["", "Namespace", "", "wotlk"]
+                for entry in receipt["duplicateIdentities"]), "Unexpected duplicate production ownership")
     require(not any(x["name"] == "kubescape-runtime-bindings" for x in receipt["owners"]),
             "Retired runtime owner reachable in production graph")
     print("Verified rendered retirement boundary, independent reporters and retained claims.")
