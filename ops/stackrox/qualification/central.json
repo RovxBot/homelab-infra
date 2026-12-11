@@ -1,0 +1,133 @@
+{
+  "apiVersion": "platform.stackrox.io/v1alpha1",
+  "kind": "Central",
+  "metadata": {
+    "name": "stackrox-central-services",
+    "namespace": "stackrox"
+  },
+  "spec": {
+    "central": {
+      "resources": {
+        "requests": {
+          "cpu": "1000m",
+          "memory": "3Gi"
+        },
+        "limits": {
+          "cpu": "2000m",
+          "memory": "6Gi"
+        }
+      },
+      "db": {
+        "resources": {
+          "requests": {
+            "cpu": "1500m",
+            "memory": "4Gi"
+          },
+          "limits": {
+            "cpu": "3000m",
+            "memory": "8Gi"
+          }
+        },
+        "persistence": {
+          "persistentVolumeClaim": {
+            "size": "100Gi",
+            "storageClassName": "longhorn"
+          }
+        }
+      },
+      "exposure": {
+        "loadBalancer": {
+          "enabled": false
+        },
+        "nodePort": {
+          "enabled": false
+        },
+        "route": {
+          "enabled": false
+        }
+      },
+      "telemetry": {
+        "enabled": false
+      }
+    },
+    "centralWorker": {
+      "enabled": true,
+      "resources": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "1Gi"
+        },
+        "limits": {
+          "cpu": "1000m",
+          "memory": "2Gi"
+        }
+      }
+    },
+    "configAsCode": {
+      "configAsCodeComponent": "Enabled",
+      "resources": {
+        "requests": {
+          "cpu": "50m",
+          "memory": "128Mi"
+        },
+        "limits": {
+          "cpu": "250m",
+          "memory": "256Mi"
+        }
+      }
+    },
+    "scannerV4": {
+      "scannerComponent": "Enabled",
+      "indexer": {
+        "scaling": {
+          "autoScaling": "Disabled",
+          "replicas": 1
+        },
+        "resources": {
+          "requests": {
+            "cpu": "750m",
+            "memory": "1Gi"
+          },
+          "limits": {
+            "cpu": "2000m",
+            "memory": "3Gi"
+          }
+        }
+      },
+      "matcher": {
+        "scaling": {
+          "autoScaling": "Disabled",
+          "replicas": 1
+        },
+        "resources": {
+          "requests": {
+            "cpu": "500m",
+            "memory": "1536Mi"
+          },
+          "limits": {
+            "cpu": "1000m",
+            "memory": "3Gi"
+          }
+        }
+      },
+      "db": {
+        "resources": {
+          "requests": {
+            "cpu": "500m",
+            "memory": "2Gi"
+          },
+          "limits": {
+            "cpu": "1500m",
+            "memory": "4Gi"
+          }
+        },
+        "persistence": {
+          "persistentVolumeClaim": {
+            "size": "50Gi",
+            "storageClassName": "longhorn"
+          }
+        }
+      }
+    }
+  }
+}

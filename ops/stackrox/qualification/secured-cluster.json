@@ -1,0 +1,84 @@
+{
+  "apiVersion": "platform.stackrox.io/v1alpha1",
+  "kind": "SecuredCluster",
+  "metadata": {
+    "name": "stackrox-secured-cluster-services",
+    "namespace": "stackrox"
+  },
+  "spec": {
+    "clusterName": "qualification-fixture",
+    "sensor": {
+      "resources": {
+        "requests": {
+          "cpu": "750m",
+          "memory": "2Gi"
+        },
+        "limits": {
+          "cpu": "2000m",
+          "memory": "4Gi"
+        }
+      }
+    },
+    "admissionControl": {
+      "enforcement": "Disabled",
+      "failurePolicy": "Ignore",
+      "replicas": 1,
+      "resources": {
+        "requests": {
+          "cpu": "50m",
+          "memory": "128Mi"
+        },
+        "limits": {
+          "cpu": "250m",
+          "memory": "512Mi"
+        }
+      }
+    },
+    "perNode": {
+      "collector": {
+        "collection": "CORE_BPF",
+        "resources": {
+          "requests": {
+            "cpu": "50m",
+            "memory": "320Mi"
+          },
+          "limits": {
+            "cpu": "750m",
+            "memory": "1Gi"
+          }
+        }
+      },
+      "compliance": {
+        "resources": {
+          "requests": {
+            "cpu": "10m",
+            "memory": "64Mi"
+          },
+          "limits": {
+            "cpu": "500m",
+            "memory": "512Mi"
+          }
+        }
+      },
+      "nodeInventory": {
+        "resources": {
+          "requests": {
+            "cpu": "10m",
+            "memory": "64Mi"
+          },
+          "limits": {
+            "cpu": "500m",
+            "memory": "512Mi"
+          }
+        }
+      },
+      "fileActivityMonitoring": {
+        "mode": "Disabled"
+      },
+      "taintToleration": "TolerateTaints"
+    },
+    "scannerV4": {
+      "scannerComponent": "AutoSense"
+    }
+  }
+}
