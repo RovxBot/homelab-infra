@@ -3,6 +3,7 @@ kind: Kustomization
 nameSuffix: -development
 resources:
   - ../base
+  - certificate.yaml
 labels:
   - includeSelectors: true
     pairs:

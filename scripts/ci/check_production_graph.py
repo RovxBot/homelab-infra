@@ -77,6 +77,14 @@ CILIUM = ('flux-system', 'cilium')
 MCP_PORTAL_ROOT = 'infra/kubernetes-mcp/portal'
 MCP_PORTAL_OWNER = ('flux-system', 'kubernetes-mcp-portal')
 MCP_PORTAL_DEPLOYMENT = ('apps', 'Deployment', 'diagnostics-pilot', 'kubernetes-mcp-portal')
+GITEA_MCP_NAMESPACE = 'gitea-mcp-private'
+GITEA_MCP_CERT_ROOT = 'infra/gitea-mcp/certificates'
+GITEA_MCP_PREPARATION = {
+    'namespace': ('', 'Namespace', '', GITEA_MCP_NAMESPACE),
+    'credentials': ('', 'Secret', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-dns01'),
+    'issuer': ('cert-manager.io', 'Issuer', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-acme'),
+    'certificate': ('cert-manager.io', 'Certificate', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-tls-readonly'),
+}
 
 
 def flux_prerequisites(owner, dependencies):
@@ -146,12 +154,40 @@ def validate_portal_single_writer(rendered, entries, scopes):
     return errors
 
 
+def validate_gitea_mcp_preparation(entries, scopes):
+    """Allow only the four reviewed certificate preparation owners and identities."""
+    errors = []
+    counts = defaultdict(int)
+    expected = set(GITEA_MCP_PREPARATION.values())
+    for ks, docs in entries:
+        meta, spec = ks['metadata'], ks['spec']
+        path = Path(spec['path'])
+        identities = [normalized_resource(ks, doc, scopes)[0] for doc in docs]
+        phase = path.name
+        if (path.parent == Path(GITEA_MCP_CERT_ROOT) and phase in GITEA_MCP_PREPARATION
+                and meta['name'] == f'gitea-mcp-private-{phase}' and meta.get('namespace') == 'flux-system'):
+            counts[phase] += 1
+            if identities != [GITEA_MCP_PREPARATION[phase]]:
+                errors.append(f'Gitea MCP {phase} phase must own exactly its reviewed resource')
+            if phase != 'namespace' and spec.get('suspend') is not True:
+                errors.append(f'Gitea MCP {phase} phase must stay suspended during preparation')
+        elif (path.is_relative_to(GITEA_MCP_CERT_ROOT)
+              or meta['name'].startswith('gitea-mcp-private-')
+              or any(identity in expected or identity[2] == GITEA_MCP_NAMESPACE for identity in identities)):
+            errors.append(f'Gitea MCP resources outside reviewed certificate preparation: {meta["name"]}')
+    for phase in GITEA_MCP_PREPARATION:
+        if counts[phase] != 1:
+            errors.append(f'Gitea MCP preparation requires exactly one reviewed {phase} owner')
+    return errors
+
+
 def validate_isolation(rendered, entries):
-    """Review fixtures stay excluded; the portal has a dedicated single-writer contract."""
+    """Keep review fixtures isolated and enforce the approved MCP ownership."""
     errors = []
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
                         [doc for root in ISOLATED_ROOTS | {MCP_PORTAL_ROOT} for doc in rendered.get(root, [])])
     errors.extend(validate_portal_single_writer(rendered, entries, scopes))
+    errors.extend(validate_gitea_mcp_preparation(entries, scopes))
     production = set()
     owners = set()
     for ks, docs in entries:

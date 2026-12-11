@@ -12,16 +12,18 @@ configMapGenerator:
     namespace: gitea-mcp-private
     behavior: merge
     literals:
-      - MCP_HOST=gitea-mcp-readonly.example.invalid
-replacements:
-  - source: {kind: ConfigMap, name: gitea-mcp-profile, fieldPath: data.MCP_HOST}
-    targets:
-      - select: {kind: Certificate}
-        fieldPaths: [spec.dnsNames.0]
-  - source: {kind: Certificate, fieldPath: metadata.name}
-    targets:
-      - select: {kind: Certificate}
-        fieldPaths: [spec.secretName]
-      - select: {kind: Deployment}
-        fieldPaths:
-          - spec.template.spec.volumes.[name=tls].secret.secretName
+      - MCP_HOST=gitea-mcp-readonly.internal.cooked.beer
+patches:
+  - target: {group: apps, kind: Deployment, name: gitea-mcp-private}
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: gitea-mcp-private
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: tls
+                secret:
+                  secretName: gitea-mcp-private-tls-readonly

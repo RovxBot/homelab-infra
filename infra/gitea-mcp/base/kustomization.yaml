@@ -3,7 +3,6 @@ kind: Kustomization
 namespace: gitea-mcp-private
 resources:
   - workload.yaml
-  - certificate.yaml
 configMapGenerator:
   - name: gitea-mcp-proxy
     files:

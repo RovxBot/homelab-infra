@@ -8,6 +8,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 MCP = ROOT / "infra/gitea-mcp"
 PROFILES = ("readonly", "development")
+CERTIFICATES = MCP / "certificates"
+NAMESPACE = "gitea-mcp-private"
+READONLY_HOST = "gitea-mcp-readonly.internal.cooked.beer"
 READ_TOOLS = {
     "get_me", "repo_read", "branch_read", "commit_read", "get_repository_tree",
     "get_file_contents", "get_dir_contents", "list_issues", "list_pull_requests",
@@ -67,9 +70,10 @@ class ManifestTests(unittest.TestCase):
     def test_dormant_hardened_and_distinct(self):
         for profile, docs in self.profiles.items():
             with self.subTest(profile=profile):
-                self.assertCountEqual([doc["kind"] for doc in docs], [
-                    "Certificate", "ConfigMap", "ConfigMap", "Deployment", "Service", "ServiceAccount",
-                ])
+                kinds = ["ConfigMap", "ConfigMap", "Deployment", "Service", "ServiceAccount"]
+                if profile == "development":
+                    kinds.append("Certificate")
+                self.assertCountEqual([doc["kind"] for doc in docs], kinds)
                 deployment = resource(docs, "Deployment")["spec"]
                 self.assertEqual(deployment["replicas"], 0)
                 selector = {"app": "gitea-mcp-private", "mcp-profile": profile}
@@ -142,24 +146,101 @@ class ManifestTests(unittest.TestCase):
             "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         })
 
-    def test_certificate_projects_single_host_and_rotating_key(self):
-        issuer = resource(self.foundation, "Issuer")
-        solver, = issuer["spec"]["acme"]["solvers"]
-        self.assertEqual(solver["dns01"], {
-            "cnameStrategy": "Follow",
-            "cloudflare": {"apiTokenSecretRef": {"name": "gitea-mcp-private-dns01", "key": "api-token"}},
-        })
-        hosts = []
+    def test_certificates_match_profile_host_and_tls_volume(self):
         for profile, docs in self.profiles.items():
-            host = profile_config(docs)["MCP_HOST"]
-            self.assertTrue(host.endswith(".example.invalid"))
-            hosts.append(host)
-            certificate = resource(docs, "Certificate")["spec"]
-            self.assertEqual(certificate["dnsNames"], [host])
-            self.assertEqual(certificate["issuerRef"]["name"], issuer["metadata"]["name"])
-            self.assertEqual(certificate["privateKey"], {"rotationPolicy": "Always"})
-            pod = resource(docs, "Deployment")["spec"]["template"]["spec"]
-            tls, = (vol["secret"] for vol in pod["volumes"] if vol["name"] == "tls")
-            self.assertEqual(tls["secretName"], certificate["secretName"])
-            self.assertTrue(tls["secretName"].endswith(f"-{profile}"))
-        self.assertCountEqual(solver["selector"]["dnsNames"], hosts)
+            with self.subTest(profile=profile):
+                if profile == "readonly":
+                    issuer_docs = render(CERTIFICATES / "issuer")
+                    certificate_docs = render(CERTIFICATES / "certificate")
+                    host = READONLY_HOST
+                    issuer_name = "gitea-mcp-private-acme"
+                    credential = "gitea-mcp-private-dns01"
+                else:
+                    issuer_docs = self.foundation
+                    certificate_docs = docs
+                    host = "gitea-mcp-development.example.invalid"
+                    issuer_name = "gitea-mcp-private-development-acme"
+                    credential = "gitea-mcp-private-development-dns01"
+                tls_name = f"gitea-mcp-private-tls-{profile}"
+                self.assertEqual(profile_config(docs)["MCP_HOST"], host)
+                issuer = resource(issuer_docs, "Issuer")
+                self.assertEqual(issuer["metadata"]["name"], issuer_name)
+                self.assertEqual(issuer["metadata"]["namespace"], NAMESPACE)
+                self.assertEqual(issuer["spec"]["acme"], {
+                    "server": "https://acme-v02.api.letsencrypt.org/directory",
+                    "privateKeySecretRef": {"name": f"{issuer_name}-account"},
+                    "solvers": [{
+                        "selector": {"dnsNames": [host]},
+                        "dns01": {"cnameStrategy": "Follow", "cloudflare": {
+                            "apiTokenSecretRef": {"name": credential, "key": "api-token"},
+                        }},
+                    }],
+                })
+                certificate = resource(certificate_docs, "Certificate")
+                self.assertEqual(certificate["metadata"]["name"], tls_name)
+                self.assertEqual(certificate["metadata"]["namespace"], NAMESPACE)
+                self.assertEqual(certificate["spec"], {
+                    "secretName": tls_name,
+                    "dnsNames": [host],
+                    "issuerRef": {"name": issuer_name, "kind": "Issuer", "group": "cert-manager.io"},
+                    "privateKey": {"rotationPolicy": "Always"},
+                })
+                pod = resource(docs, "Deployment")["spec"]["template"]["spec"]
+                tls, = (vol["secret"] for vol in pod["volumes"] if vol["name"] == "tls")
+                self.assertEqual(tls["secretName"], tls_name)
+
+    def test_flux_certificate_preparation_requires_separate_activation(self):
+        flux = render(ROOT / "clusters/home")
+        dependencies = {
+            "namespace": ["kyverno-policies"],
+            "credentials": ["gitea-mcp-private-namespace"],
+            "issuer": ["cert-manager", "gitea-mcp-private-credentials"],
+            "certificate": ["gitea-mcp-private-issuer"],
+        }
+        for phase, prerequisites in dependencies.items():
+            with self.subTest(phase=phase):
+                owner = resource(flux, "Kustomization", f"gitea-mcp-private-{phase}")
+                self.assertEqual(owner["metadata"]["namespace"], "flux-system")
+                spec = owner["spec"]
+                self.assertEqual(spec["path"], f"./infra/gitea-mcp/certificates/{phase}")
+                self.assertCountEqual(spec["dependsOn"], [{"name": name} for name in prerequisites])
+                self.assertIs(spec["wait"], True)
+                self.assertIs(spec["prune"], True)
+                self.assertIs(spec.get("suspend", False), phase != "namespace")
+                if phase in ("issuer", "certificate"):
+                    self.assertEqual(spec["healthCheckExprs"], [{
+                        "apiVersion": "cert-manager.io/v1",
+                        "kind": phase.title(),
+                        "current": "status.conditions.exists(c, c.type == 'Ready' && "
+                                   "c.status == 'True' && c.observedGeneration == metadata.generation)",
+                    }])
+                elif phase == "credentials":
+                    self.assertEqual(spec["decryption"], {
+                        "provider": "sops", "secretRef": {"name": "sops-age"},
+                    })
+                else:
+                    self.assertEqual(spec["deletionPolicy"], "Orphan")
+
+        namespace, = render(CERTIFICATES / "namespace")
+        self.assertEqual(namespace["kind"], "Namespace")
+        self.assertEqual(namespace["metadata"]["name"], NAMESPACE)
+        for mode in ("enforce", "audit", "warn"):
+            labels = namespace["metadata"]["labels"]
+            self.assertEqual(labels[f"pod-security.kubernetes.io/{mode}"], "restricted")
+            self.assertEqual(labels[f"pod-security.kubernetes.io/{mode}-version"], "latest")
+
+    def test_existing_dns01_ciphertext_projects_to_a_separate_secret(self):
+        source_path = ROOT / "secrets/kubernetes-mcp-pilot-cloudflare-dns01.enc.yaml"
+        source = yaml.safe_load(source_path.read_text())
+        credential, = render(CERTIFICATES / "credentials")
+        self.assertEqual((credential["apiVersion"], credential["kind"], credential["type"]),
+                         ("v1", "Secret", "Opaque"))
+        self.assertEqual(credential["metadata"],
+                         {"name": "gitea-mcp-private-dns01", "namespace": NAMESPACE})
+        self.assertEqual(source["metadata"]["namespace"], "diagnostics-pilot")
+        self.assertTrue(credential.get("sops", {}).get("age"), "Missing SOPS age envelope")
+        self.assertTrue(credential["sops"] == source.get("sops"), "SOPS envelope changed during render")
+        field, = (key for key in ("data", "stringData") if key in credential)
+        self.assertEqual(set(credential[field]), {"api-token"})
+        self.assertTrue(credential[field]["api-token"].startswith("ENC["), "Expected ciphertext")
+        self.assertTrue(credential[field] == source.get(field), "Encrypted token changed during render")
