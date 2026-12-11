@@ -504,8 +504,15 @@ class CVEPublisherTests(unittest.TestCase):
         self.assertEqual(pub.CVE_ALLOWED,{t["identity"].rsplit("/",1)[0] for t in config["targets"]})
         self.assertEqual(len(pub.CVE_ALLOWED),10)
         self.assertEqual(len(pub.ALLOWED),11)
-        from security_receiver.store import PRIVATE_WORKLOADS
-        self.assertEqual(pub.ALLOWED, set(PRIVATE_WORKLOADS.values()))
+        # Frozen former receiver projection; no dependency on retired service code.
+        self.assertEqual(pub.ALLOWED, {
+            "homepage/Deployment/homepage", "homepage/Deployment/homepage-assets",
+            "memos/Deployment/memos", "koito/Deployment/koito",
+            "monitoring/Deployment/gatus", "stirling-pdf/Deployment/stirling-pdf",
+            "cloudflared/Deployment/cloudflared", "mqtt/Deployment/mosquitto",
+            "security/Deployment/vaultwarden", "wotlk/StatefulSet/wotlk-mariadb",
+            "kube-system/DaemonSet/kube-proxy",
+        })
         self.assertNotIn("kubescape-public-cve",SOURCE.read_text())
 
     def fixture(self):

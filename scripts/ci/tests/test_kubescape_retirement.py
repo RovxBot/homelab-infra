@@ -22,9 +22,9 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertTrue(child["spec"]["prune"])
         retained = read("infra/kubescape/kustomization.yaml")
         self.assertEqual(set(retained["resources"]), {
-            "namespace.yaml", "receiver/acceptance-namespace.yaml"})
+            "namespace.yaml", "acceptance-namespace.yaml"})
         self.assertNotIn("configMapGenerator", retained)
-        for path in ("namespace.yaml", "receiver/acceptance-namespace.yaml"):
+        for path in ("namespace.yaml", "acceptance-namespace.yaml"):
             namespace = read("infra/kubescape/" + path)
             self.assertEqual(namespace["kind"], "Namespace")
             self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
@@ -46,7 +46,6 @@ class KubescapeRetirementTest(unittest.TestCase):
 
     def test_historical_claims_are_not_recreated_and_policy_reporters_retained(self):
         for path, name, size in (
-            ("infra/kubescape/retained-receiver-state.yaml", "security-receiver-state", "256Mi"),
             ("infra/observability/security-incident-publisher/workload.yaml", "security-incident-publisher-state", "128Mi"),
         ):
             claim = read(path)
@@ -57,7 +56,7 @@ class KubescapeRetirementTest(unittest.TestCase):
             self.assertEqual(claim["spec"]["storageClassName"], "longhorn")
         shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
         self.assertNotIn("workload.yaml", shared["resources"])
-        self.assertNotIn("retained-receiver-state.yaml", read("infra/kubescape/kustomization.yaml")["resources"])
+        self.assertFalse((ROOT / "infra/kubescape/retained-receiver-state.yaml").exists())
         self.assertIn("policy-workload.yaml", shared["resources"])
         self.assertIn("admission-workload.yaml", shared["resources"])
 
@@ -110,3 +109,9 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertFalse(list((ROOT / "scripts/tests").glob("test_security_collector*.py")))
         self.assertFalse((ROOT / ".github/workflows/security-collector-image.yml").exists())
         self.assertNotIn("ops/security-collector/acceptance", (ROOT / "scripts/ci/kustomize_inputs.py").read_text())
+
+    def test_retired_receiver_source_and_manifests_absent(self):
+        for path in ("infra/kubescape/receiver", "ops/security-receiver",
+                     "scripts/security_receiver", "infra/kubescape/retained-receiver-state.yaml"):
+            self.assertFalse((ROOT / path).exists(), path)
+        self.assertFalse(list((ROOT / "scripts/tests").glob("test_security_receiver_*.py")))
