@@ -43,6 +43,8 @@ on:
       - scripts/tests/test_kubescape_recurring.py
       - scripts/tests/test_kubescape_posture_recovery.py
       - scripts/tests/test_grype*.py
+      - scripts/tests/fixtures/kubescape-retired-health.sh
+      - .github/workflows/security-remediation-candidates.yml
       - .github/workflows/grype-database-refresh.yml
       - .github/workflows/kubescape-checks.yml
   workflow_dispatch:

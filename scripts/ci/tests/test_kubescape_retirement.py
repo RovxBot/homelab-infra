@@ -50,3 +50,16 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertIn("kyverno-policy-assurance", by_name)
         self.assertEqual(by_name["security-policy-reporting"]["conditions"], [
             "[STATUS] == 200", "[BODY].kyvernoPublisher == healthy", "[BODY].kyvernoControllers == healthy"])
+
+    def test_retired_schedulers_cannot_refresh_or_publish(self):
+        for path in (".github/workflows/grype-database-refresh.yml",
+                     ".github/workflows/security-remediation-candidates.yml"):
+            workflow = read(path)
+            # PyYAML 1.1 interprets the unquoted YAML 'on' key as True.
+            triggers = workflow.get("on", workflow.get(True))
+            self.assertEqual(set(triggers), {"workflow_dispatch"})
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            source = (ROOT / path).read_text()
+            for command in ("--prepare", "grype_propose.py", "--live", "WORKFLOW_PR_TOKEN",
+                            "upload-artifact"):
+                self.assertNotIn(command, source)
