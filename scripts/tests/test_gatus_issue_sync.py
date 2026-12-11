@@ -496,29 +496,34 @@ class GatusIssueTests(unittest.TestCase):
                 self.assertEqual(self.reads, [])
 
     def test_security_health_diagnostics_are_field_allowlisted_and_shared(self):
-        names = ('security-cve-reporting', 'kyverno-policy-assurance')
+        names = ('security-cve-reporting', 'kyverno-policy-assurance', 'security-policy-reporting')
         issues = [dict(self.issue, title='alert(gatus): cluster/'+name, url='github/issues/'+name)
                   for name in names]
         endpoints = [{'name':name, 'group':'cluster', 'results':[]} for name in names]
-        health = {'observedAt':self.now.isoformat(), 'cvePublisher':'failed',
-                  'kyvernoAssurance':'failed', 'private':'SECRET', 'nativePublisher':'healthy'}
+        health = {'observedAt':self.now.isoformat(), 'cvePublisher':'retired',
+                  'kyvernoAssurance':'failed', 'kyvernoPublisher':'healthy',
+                  'kyvernoControllers':'failed', 'private':'SECRET', 'nativePublisher':'retired'}
         self.invoke(issues=issues,endpoints=endpoints,security_health=health)
         self.assertEqual(self.reads, ['security-health'])
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][0], issues[1]['url'])
-        body = self.calls[0][2]['body']
-        self.assertIn('kyvernoAssurance: failed', body)
-        for value in ('SECRET', 'nativePublisher', 'cvePublisher'):
-            self.assertNotIn(value, body)
+        self.assertEqual(len(self.calls), 2)
+        bodies = {call[0]: call[2]['body'] for call in self.calls}
+        self.assertNotIn(issues[0]['url'], bodies)
+        self.assertIn('kyvernoAssurance: failed', bodies[issues[1]['url']])
+        self.assertIn('kyvernoPublisher: healthy', bodies[issues[2]['url']])
+        self.assertIn('kyvernoControllers: failed', bodies[issues[2]['url']])
+        for body in bodies.values():
+            for value in ('SECRET', 'nativePublisher', 'cvePublisher'):
+                self.assertNotIn(value, body)
         self.assert_no_closure()
         for invalid in (None, OSError('SECRET'), dict(health, observedAt='2000-01-01T00:00:00Z'),
-                        dict(health, kyvernoAssurance={'private':'SECRET'})):
+                        dict(health, kyvernoAssurance={'private':'SECRET'}, kyvernoControllers={'private':'SECRET'})):
             self.calls.clear()
             self.invoke(issues=issues,endpoints=endpoints,security_health=invalid)
             self.assert_no_closure()
-            self.assertEqual(len(self.calls), 1)
-            self.assertIn('unknown', self.calls[0][2]['body'])
-            self.assertNotIn('SECRET', self.calls[0][2]['body'])
+            self.assertEqual(len(self.calls), 2)
+            for call in self.calls:
+                self.assertIn('unknown', call[2]['body'])
+                self.assertNotIn('SECRET', call[2]['body'])
 
     def test_backup_and_koito_diagnostics_have_exact_workload_scope(self):
         for name, namespace, workload in (('gitea-backup','gitea','gitea-protection'),

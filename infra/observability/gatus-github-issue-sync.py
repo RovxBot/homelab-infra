@@ -200,10 +200,6 @@ def workload(namespace, name, selector=None):
     return (namespace, "deployments", name, selector or f"app={name}")
 
 
-KUBESCAPE_WORKLOADS = tuple(workload("kubescape", name,
-    "app.kubernetes.io/name=kubescape-operator,app.kubernetes.io/instance=kubescape,"
-    f"app.kubernetes.io/component={name}")
-    for name in ("kubescape", "kubevuln", "operator", "storage", "grype-offline-db"))
 TARGETS = {
     "alert(gatus): internal/gitea": {
         "workloads": (workload("gitea", "gitea", "app.kubernetes.io/name=gitea,app.kubernetes.io/instance=gitea"),
@@ -231,30 +227,21 @@ TARGETS = {
                     "An available protection Deployment alone does not prove a successful backup.",
         "recovery": "Gitea protection /backupz returns HTTP 200 for two fresh successful Gatus samples.",
     },
-    "alert(gatus): cluster/security-cve-reporting": {
+    "alert(gatus): cluster/security-policy-reporting": {
         "workloads": (), "flux": (),
-        "security_field": "cvePublisher",
-        "guidance": "Inspect the latest security incident publisher Job and assessment coverage locally. "
-                    "Resolve failed or missing assessments, stale projections and transport errors. "
-                    "Review findings exclusively in private security tracking.",
-        "recovery": "security-reporting-health.json returns HTTP 200 and cvePublisher=healthy for two fresh successful Gatus samples.",
+        "security_fields": ("kyvernoPublisher", "kyvernoControllers"),
+        "guidance": "Inspect the independent policy publisher Job and Kyverno controller availability locally. "
+                    "Do not weaken admission or treat retired scanner findings as recovered.",
+        "recovery": "security-reporting-health.json reports kyvernoPublisher and kyvernoControllers healthy "
+                    "for two fresh successful Gatus samples.",
     },
     "alert(gatus): cluster/kyverno-policy-assurance": {
         "workloads": (), "flux": (),
-        "security_field": "kyvernoAssurance",
+        "security_fields": ("kyvernoAssurance",),
         "guidance": "Inspect the policy assurance Job and private policy review locally. "
                     "Resolve the reviewed control or exception through an approved GitOps change; do not weaken admission. "
                     "The public alert creation route remains retired.",
         "recovery": "security-reporting-health.json returns HTTP 200 and kyvernoAssurance=healthy for two fresh successful Gatus samples.",
-    },
-    "alert(gatus): cluster/kubescape-assessments": {
-        "workloads": (workload("homepage", "pod-report"),) + KUBESCAPE_WORKLOADS,
-        "flux": (("flux-system", "kustomizations", "infrastructure"),
-                 ("flux-system", "kustomizations", "kubescape"), ("kubescape", "helmreleases", "kubescape")),
-        "guidance": "Inspect pod-report readiness and kubescape-assessment-vulnerability/posture CronJobs. "
-                    "Check retained assessment timestamps and database freshness before considering a bounded rerun.",
-        "recovery": "kubescape-health.json returns HTTP 200 and status=healthy, vulnerability evidence <=259200s "
-                    "and posture evidence <=93600s, for two fresh successful Gatus samples.",
     },
 }
 REASONS = {"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError",
@@ -446,50 +433,21 @@ def incident_block(endpoint, target, reader, security_health=None):
         except Exception:
             lines.append(f"- Flux `{item[0]}/{item[1]}/{item[2]}`: unavailable.")
             flags.add("unknown")
-    if "security_field" in target:
-        # Only a single allowlisted operational state from the existing
-        # public-safe health report. Never read private ConfigMaps,
-        # policy objects, issue bodies, Job logs or arbitrary fields.
-        field = target["security_field"]
+    if "security_fields" in target:
+        # Read only allowlisted operational states; no private findings.
         if not isinstance(security_health, dict) or not is_recent(security_health.get("observedAt"), 300):
             lines.append("- Security reporting health: stale/unavailable; state unknown.")
             flags.add("unknown")
         else:
-            value = security_health.get(field)
-            state = value if isinstance(value, str) and value in ("healthy", "failed", "stale", "unknown") else "unknown"
             lines.append("- Security reporting observation at: " + timestamp(security_health.get("observedAt")))
-            lines.append(f"- Security reporting {field}: {state}.")
-            if state in ("failed", "stale"):
-                flags.add("security_reporting")
-            elif state == "unknown":
-                flags.add("unknown")
-    if target is TARGETS["alert(gatus): cluster/kubescape-assessments"]:
-        try:
-            health = api_request(ASSESSMENT_HEALTH_URL)
-            if not isinstance(health, dict) or not is_recent(health.get("observedAt"), 300):
-                raise ValueError("Unavailable assessment telemetry")
-            lines.append("- Assessment report at: " + timestamp(health.get("observedAt")))
-            state = health.get("status")
-            state = state if isinstance(state, str) and state in {"healthy", "stale", "unknown"} else "unknown"
-            lines.append(f"- Assessment report: status={state}; report fresh at collection.")
-            if state == "unknown":
-                flags.add("unknown")
-            for mode, maximum in (("vulnerability", 259200), ("posture", 93600), ("database", 1209600)):
-                sample = health.get(mode, {})
-                age = counter(sample.get("evidenceAgeSeconds"))
-                freshness = "unknown" if age is None else "fresh" if age <= maximum else "stale"
-                attempt = sample.get("lastAttemptState")
-                attempt = attempt if isinstance(attempt, str) and attempt in {"healthy", "stale", "failed", "unknown"} else "unknown"
-                lines.append(f"- Assessment {mode}: evidence={freshness}; last attempt={attempt}.")
-                if freshness == "stale":
-                    flags.add("assessment")
-                elif freshness == "unknown":
+            for field in target["security_fields"]:
+                value = security_health.get(field)
+                state = value if isinstance(value, str) and value in ("healthy", "failed", "stale", "unknown") else "unknown"
+                lines.append(f"- Security reporting {field}: {state}.")
+                if state in ("failed", "stale"):
+                    flags.add("security_reporting")
+                elif state == "unknown":
                     flags.add("unknown")
-                if attempt == "failed":
-                    flags.add("assessment_attempt")
-        except Exception:
-            lines.append("- Assessment report: stale/unavailable; freshness unknown.")
-            flags.add("unknown")
     causes = []
     for signal, hypothesis in (("OOMKilled", "A container may have exceeded its memory limit."),
             ("Unschedulable", "Scheduling constraints or capacity may be preventing placement."),
@@ -499,8 +457,6 @@ def incident_block(endpoint, target, reader, security_health=None):
             ("CrashLoopBackOff", "A repeated container startup failure may affect availability."),
             ("flux", "A failed reconciliation may be preventing the desired rollout."),
             ("availability", "Insufficient available replicas may explain the failed endpoint check."),
-            ("assessment", "Assessment or database evidence may have exceeded its freshness limit."),
-            ("assessment_attempt", "An assessment attempt failed; retained successful evidence can still be fresh."),
             ("security_reporting", "The monitored security reporting stage is failed or stale; inspect its private operational evidence.")):
         if signal in flags and hypothesis not in causes:
             causes.append(hypothesis)
@@ -608,7 +564,7 @@ def main():
     diagnostics, seen = {}, set()
     security_health = None
     if any(issue["title"] not in RETIRED_TITLES and issue["title"] in TARGETS
-           and "security_field" in TARGETS[issue["title"]]
+           and "security_fields" in TARGETS[issue["title"]]
            and issue["title"] not in healthy_titles for issue in issues):
         try:
             security_health = api_request(SECURITY_REPORTING_HEALTH_URL)
@@ -666,7 +622,6 @@ if __name__ == "__main__":
         "http://gatus.monitoring.svc.cluster.local/api/v1/endpoints/statuses",
     )
     CLUSTER_HEALTH_URL = os.getenv("CLUSTER_HEALTH_URL", "http://pod-report.homepage.svc.cluster.local:80/health.json")
-    ASSESSMENT_HEALTH_URL = "http://pod-report.homepage.svc.cluster.local:80/kubescape-health.json"
     SECURITY_REPORTING_HEALTH_URL = "http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json"
     GITHUB_TOKEN = os.environ["GITHUB_TOKEN"]
     GITHUB_API_ROOT = os.getenv("GITHUB_API_ROOT", "https://api.github.com")

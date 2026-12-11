@@ -33,6 +33,7 @@ on:
       - scripts/ci/check_kubescape_retirement.py
       - infra/observability/security-incident-publisher/**
       - infra/observability/gatus-github-issue-sync.py
+      - infra/observability/gatus-github-issue-sync-rbac.yaml
       - scripts/tests/test_gatus*.py
       - scripts/grype*.py
       - scripts/kubescape_db.py
