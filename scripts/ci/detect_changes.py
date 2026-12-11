@@ -192,7 +192,7 @@ def classify_changes(paths: list[str], *, full: bool = False,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
         "manifests": full or any(
-            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/security-collector/acceptance/", "ops/kubelet-serving-trust/canary/"))
+            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS
             or Path(path).name in KUSTOMIZE_FILENAMES

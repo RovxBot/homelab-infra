@@ -28,15 +28,8 @@ class ReceiverStageTests(unittest.TestCase):
         original = next(x for x in documents(RECEIVER/"workload.yaml") if x["kind"] == "PersistentVolumeClaim")
         self.assertEqual(retained, original)
         self.assertNotIn("../../ops/security-collector/acceptance/trigger", infra["resources"])
-        collector=json.loads((ROOT/"infra/kubescape/collector/collector.json").read_text())
-        self.assertFalse(any(w["namespace"]=="kubescape-runtime-test" for w in collector["workloads"]))
-        claim=next(x for x in documents(ROOT/"infra/kubescape/collector/workload.yaml")
-                   if x["kind"]=="PersistentVolumeClaim")
-        self.assertEqual(claim["metadata"]["name"],"security-collector-state")
-        self.assertEqual(claim["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"],"disabled")
-        fixture=ROOT/"ops/security-collector/acceptance"
-        self.assertTrue((fixture/"trigger/kustomization.yaml").is_file())
-        self.assertTrue((fixture/"base/workload.yaml").is_file())
+        for path in ("infra/kubescape/collector", "ops/security-collector", "scripts/security_collector"):
+            self.assertFalse((ROOT/path).exists())
         self.assertNotIn("../../secrets",infra["resources"])
         for filename in ("kustomization.yaml","security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"):
             self.assertFalse((ROOT/"secrets"/filename).exists())

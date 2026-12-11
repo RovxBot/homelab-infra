@@ -102,3 +102,11 @@ class KubescapeRetirementTest(unittest.TestCase):
                               "python3 scripts/ci/scan_image.py", "continue-on-error"):
                 self.assertNotIn(forbidden, source)
             self.assertIn("test_kubescape_retirement.py", source)
+
+    def test_retired_collector_source_and_fixtures_absent(self):
+        for path in ("infra/kubescape/collector", "ops/security-collector",
+                     "scripts/security_collector", "scripts/tests/fixtures/security-collector"):
+            self.assertFalse((ROOT / path).exists(), path)
+        self.assertFalse(list((ROOT / "scripts/tests").glob("test_security_collector*.py")))
+        self.assertFalse((ROOT / ".github/workflows/security-collector-image.yml").exists())
+        self.assertNotIn("ops/security-collector/acceptance", (ROOT / "scripts/ci/kustomize_inputs.py").read_text())
