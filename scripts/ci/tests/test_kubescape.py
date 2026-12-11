@@ -582,9 +582,27 @@ class FailClosedPreflightTests(unittest.TestCase):
             for value in (False, None):
                 with self.subTest(staged_review=mode, suspend=value):
                     release["spec"]["suspend"] = value
-                    with mock.patch.object(CHECK.yaml, "safe_load", return_value=release):
+                    historical_root = {"resources": ["infrastructure/kubescape-kustomization.yaml"]}
+                    with mock.patch.object(CHECK.yaml, "safe_load", side_effect=[historical_root, release]):
                         with self.assertRaisesRegex(AssertionError, "explicit review mode"):
                             CHECK.run(SimpleNamespace(staged_review=mode, active_review=False))
+
+    def test_retired_owner_blocks_all_qualification_modes(self):
+        for active, staged in ((False, False), (False, True), (True, False)):
+            with self.subTest(active=active, staged=staged):
+                with mock.patch.object(CHECK, "check_release") as qualify:
+                    with self.assertRaisesRegex(SystemExit, "permanently retired"):
+                        CHECK.run(SimpleNamespace(active_review=active, staged_review=staged))
+                    qualify.assert_not_called()
+
+    def test_invalid_root_fails_closed_before_release_qualification(self):
+        for root in (None, {}, {"resources": None}, {"resources": "infrastructure/kubescape-kustomization.yaml"}):
+            with self.subTest(root=root):
+                with mock.patch.object(CHECK.yaml, "safe_load", return_value=root), \
+                     mock.patch.object(CHECK, "check_release") as qualify:
+                    with self.assertRaisesRegex(SystemExit, "permanently retired"):
+                        CHECK.run(SimpleNamespace(active_review=True, staged_review=False))
+                    qualify.assert_not_called()
 
     def test_admission_rejects_failures_errors_skips_and_empty_evaluations(self):
         passing = {"apiVersion": "openreports.io/v1alpha1", "summary": {
