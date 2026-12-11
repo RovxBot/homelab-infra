@@ -23,7 +23,17 @@ class KubescapeRetirementTest(unittest.TestCase):
         for path in ("namespace.yaml", "receiver/acceptance-namespace.yaml"):
             namespace = read("infra/kubescape/" + path)
             self.assertEqual(namespace["kind"], "Namespace")
+            self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"], "restricted")
             self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
+
+    def test_retired_runtime_hardening_exemption_absent(self):
+        policies = list(yaml.safe_load_all((ROOT / "infra/kyverno-policies/policies/workloads.yaml").read_text()))
+        policy = next(p for p in policies if p["metadata"]["name"] == "platform-pod-standards-require-runtime-hardening")
+        conditions = {c["name"]: c["expression"] for c in policy["spec"]["matchConditions"]}
+        self.assertNotIn("bounded-kubescape-node-agent", conditions)
+        self.assertFalse(any("kubescape" in expression for expression in conditions.values()))
+        self.assertEqual(policy["spec"]["validationActions"], ["Deny"])
+        self.assertNotIn("bounded-kubescape-node-agent", (ROOT / "scripts/ci/kyverno/build.py").read_text())
 
     def test_historical_claims_are_not_recreated_and_policy_reporters_retained(self):
         for path, name, size in (
