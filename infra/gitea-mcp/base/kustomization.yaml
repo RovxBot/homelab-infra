@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gitea-mcp-private
+resources:
+  - workload.yaml
+  - certificate.yaml
+configMapGenerator:
+  - name: gitea-mcp-proxy
+    files:
+      - nginx.conf.template
+  - name: gitea-mcp-profile
+    literals:
+      - MCP_HOST=unconfigured.invalid
+      - GITEA_READONLY=true
+      - GITEA_TOOLS=get_me,repo_read,branch_read,commit_read,get_repository_tree,get_file_contents,get_dir_contents,list_issues,list_pull_requests,pull_request_read
+labels:
+  - includeTemplates: true
+    pairs:
+      homelab.cooked.beer/owner: sam
+patches:
+  - path: ../../mcp-platform/deployment-security.yaml
+    target:
+      group: apps
+      kind: Deployment
+      name: ^gitea-mcp-private$

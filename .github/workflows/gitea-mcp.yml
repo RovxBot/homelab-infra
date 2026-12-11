@@ -1,0 +1,30 @@
+name: Private Gitea MCP
+
+on:
+  pull_request:
+    paths:
+      - infra/gitea-mcp/**
+      - infra/mcp-platform/deployment-security.yaml
+      - apps/gitea/mcp.yaml
+      - apps/gitea/helmrelease.yaml
+      - .github/workflows/gitea-mcp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          curl -fsSL 'https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.5.0/kustomize_v5.5.0_linux_amd64.tar.gz' -o /tmp/gitea-mcp-kustomize.tgz
+          tar -xzf /tmp/gitea-mcp-kustomize.tgz -C /tmp
+          sudo install /tmp/kustomize /usr/local/bin/kustomize
+          python3 -m pip install PyYAML==6.0.3
+      - name: Check rendered profiles and pinned runtime contracts
+        run: python3 -m unittest discover -s infra/gitea-mcp/tests -v

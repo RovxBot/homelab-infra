@@ -1,0 +1,29 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+nameSuffix: -development
+resources:
+  - ../base
+labels:
+  - includeSelectors: true
+    pairs:
+      mcp-profile: development
+configMapGenerator:
+  - name: gitea-mcp-profile
+    namespace: gitea-mcp-private
+    behavior: merge
+    literals:
+      - MCP_HOST=gitea-mcp-development.example.invalid
+      - GITEA_READONLY=false
+      - GITEA_TOOLS=get_me,repo_read,branch_read,commit_read,get_repository_tree,get_file_contents,get_dir_contents,list_issues,list_pull_requests,pull_request_read,issue_write
+replacements:
+  - source: {kind: ConfigMap, name: gitea-mcp-profile, fieldPath: data.MCP_HOST}
+    targets:
+      - select: {kind: Certificate}
+        fieldPaths: [spec.dnsNames.0]
+  - source: {kind: Certificate, fieldPath: metadata.name}
+    targets:
+      - select: {kind: Certificate}
+        fieldPaths: [spec.secretName]
+      - select: {kind: Deployment}
+        fieldPaths:
+          - spec.template.spec.volumes.[name=tls].secret.secretName
