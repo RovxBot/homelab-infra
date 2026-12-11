@@ -61,36 +61,27 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertEqual(by_name["security-policy-reporting"]["conditions"], [
             "[STATUS] == 200", "[BODY].kyvernoPublisher == healthy", "[BODY].kyvernoControllers == healthy"])
 
-    def test_retired_schedulers_cannot_refresh_or_publish(self):
-        for path in (".github/workflows/grype-database-refresh.yml",
-                     ".github/workflows/security-remediation-candidates.yml"):
-            workflow = read(path)
-            # PyYAML 1.1 interprets the unquoted YAML 'on' key as True.
-            triggers = workflow.get("on", workflow.get(True))
-            self.assertEqual(set(triggers), {"workflow_dispatch"})
-            self.assertEqual(workflow["permissions"], {"contents": "read"})
-            source = (ROOT / path).read_text()
-            for command in ("--prepare", "grype_propose.py", "--live", "WORKFLOW_PR_TOKEN",
-                            "upload-artifact"):
-                self.assertNotIn(command, source)
-
-    def test_retired_image_workflows_cannot_publish_or_generate_candidates(self):
-        for filename in ("kubescape-scanner-image.yml", "security-receiver-image.yml",
-                         "security-native-exporter-render.yml"):
-            path = ".github/workflows/" + filename
-            workflow = read(path)
-            self.assertEqual(workflow["permissions"], {"contents": "read"})
-            triggers = workflow.get("on", workflow.get(True))
-            self.assertIsNone(triggers["workflow_dispatch"])
-            for job in workflow["jobs"].values():
-                self.assertEqual(job.get("permissions", {"contents": "read"}), {"contents": "read"})
-            source = (ROOT / path).read_text()
-            for forbidden in ("docker build", "docker push", "crane push", "GHCR_TOKEN",
-                              "packages: write", "upload-artifact", "build_candidate",
-                              "build-image.py --output", "security_native_exporter_preflight.py --output",
-                              "python3 scripts/ci/scan_image.py", "continue-on-error"):
-                self.assertNotIn(forbidden, source)
-            self.assertIn("test_kubescape_retirement.py", source)
+    def test_retired_workflows_are_absent_and_required_gate_retains_guards(self):
+        for filename in ("grype-database-refresh.yml",
+                         "kubescape-checks.yml",
+                         "kubescape-scanner-image.yml",
+                         "security-native-exporter-render.yml",
+                         "security-native-exporter.yml",
+                         "security-receiver-image.yml",
+                         "security-remediation-candidates.yml"):
+            self.assertFalse((ROOT / ".github/workflows" / filename).exists(), filename)
+        workflow = read(".github/workflows/ci.yml")
+        jobs = workflow["jobs"]
+        self.assertTrue({"repo-checks", "actionlint", "gitleaks", "validate", "yamllint"} <= jobs.keys())
+        self.assertIn("manifest-validation", jobs["repo-checks"]["needs"])
+        job = jobs["manifest-validation"]
+        step = next(s for s in job["steps"]
+                    if s.get("name") == "Verify Kubescape retirement and independent reporting")
+        self.assertNotIn("if", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn("python3 scripts/ci/check_kubescape_retirement.py", step["run"])
+        self.assertIn("test_kubescape_retirement.py", step["run"])
+        self.assertIn("test_security_policy_publisher.py", step["run"])
 
     def test_retired_collector_source_and_fixtures_absent(self):
         for path in ("infra/kubescape/collector", "ops/security-collector",

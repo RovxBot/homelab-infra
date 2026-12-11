@@ -146,7 +146,22 @@ jobs:
         run: python3 -m pip install PyYAML==6.0.3
 
       - name: Render all retained roots and validate combined production references and ownership
-        run: python3 scripts/ci/check_production_graph.py
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .work/kubescape-retirement
+          python3 scripts/ci/check_production_graph.py | tee .work/kubescape-retirement/graph.json
+
+      - name: Verify Kubescape retirement and independent reporting
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .work/rendered.yaml .work/kubescape-retirement/root.yaml
+          kustomize build --load-restrictor LoadRestrictionsNone clusters/home/infrastructure > .work/kubescape-retirement/infra.yaml
+          kustomize build --load-restrictor LoadRestrictionsNone infra/kyverno-policies > .work/kubescape-retirement/policies.yaml
+          python3 scripts/ci/check_kubescape_retirement.py .work/kubescape-retirement
+          python3 -m unittest discover -s scripts/ci/tests -p test_kubescape_retirement.py -v
+          python3 -m unittest discover -s scripts/tests -p test_security_policy_publisher.py -v
 
       - name: Validate complete namespace bundles and workload dependencies
         run: python3 scripts/ci/check_namespace_defaults.py
