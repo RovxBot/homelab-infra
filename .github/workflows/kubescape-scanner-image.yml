@@ -4,8 +4,7 @@ on:
     paths:
       - infra/kubescape/recurring/scanner/**
       - .github/workflows/kubescape-scanner-image.yml
-      - scripts/ci/scanner_build_evidence.py
-      - scripts/ci/tests/test_scanner_build_evidence.py
+      - scripts/ci/tests/test_kubescape_retirement.py
       - scripts/ci/scan_image.py
       - scripts/tests/test_security_ci_scan.py
   workflow_dispatch:
@@ -25,7 +24,6 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install PyYAML==6.0.3
-      - run: python3 -m unittest discover -s scripts/ci/tests -p test_scanner_build_evidence.py -v
       - run: python3 -m unittest discover -s scripts/ci/tests -p test_kubescape_retirement.py -v
 
   scan:

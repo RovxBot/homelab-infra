@@ -21,8 +21,8 @@ jobs:
           persist-credentials: false
 
       - name: Install verification dependencies
-        run: python3 -m pip install PyYAML==6.0.3 zstandard==0.25.0
+        run: python3 -m pip install PyYAML==6.0.3
 
-      # Historical parser checks only; no refresh, PR writer or cluster mutation.
-      - name: Test verification and freshness failure gates
-        run: python3 -m unittest discover -s scripts/tests -p 'test_grype*.py' -v
+      # Retired scanner database workflow; historical check name retained.
+      - name: Verify retired scanner source remains absent
+        run: python3 -m unittest discover -s scripts/ci/tests -p test_kubescape_retirement.py -v

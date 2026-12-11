@@ -500,7 +500,7 @@ class CVEPublisherTests(unittest.TestCase):
 
     def test_private_projection_scope_matches_reviewed_scan_config(self):
         import json
-        config=json.loads((ROOT/"infra/kubescape/recurring/config.json").read_text())
+        config=json.loads((ROOT/"scripts/tests/fixtures/retired-kubescape-targets.json").read_text())
         self.assertEqual(pub.CVE_ALLOWED,{t["identity"].rsplit("/",1)[0] for t in config["targets"]})
         self.assertEqual(len(pub.CVE_ALLOWED),10)
         self.assertEqual(len(pub.ALLOWED),11)
@@ -538,7 +538,7 @@ class CVEPublisherTests(unittest.TestCase):
 
     def test_reviewed_source_map_and_actionable_legacy_template(self):
         import json
-        config=json.loads((ROOT/"infra/kubescape/recurring/config.json").read_text())
+        config=json.loads((ROOT/"scripts/tests/fixtures/retired-kubescape-targets.json").read_text())
         expected={}
         for target in config["targets"]:
             workload, container = target["identity"].rsplit("/",1)

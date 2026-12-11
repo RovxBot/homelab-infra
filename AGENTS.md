@@ -5,7 +5,7 @@ This is a **short route map**, not a checklist of files to read. The repository 
 ## Find the relevant code without rereading the repository
 
 - Start with `git status --short` and `git diff --stat` to avoid overwriting work. Identify the requested paths from the task/issue first.
-- Narrow searches: `rg --files infra/kubescape`, `rg -n 'symbol' scripts/ci infra/kubescape`. Read specific files or line ranges, not every manifest, README or historical report.
+- Narrow searches: `rg --files infra/kyverno`, `rg -n 'symbol' scripts/ci infra/kyverno`. Read specific files or line ranges, not every manifest, README or historical report.
 - Do not run a full repository tree dump, recursive `cat`, blanket `find` over all content, or a complete source/history audit unless the task requires it.
 - The GitHub Wiki owns current architecture/operations documentation; in-repository evidence records specific versions and acceptance snapshots. Check changed configuration or live state only when relevant. Never rediscover a validated design decision without a concrete inconsistency.
 - Keep research bounded: a short hypothesis and the smallest confirming test beat repeated speculative explorations.
@@ -27,8 +27,7 @@ This is a **short route map**, not a checklist of files to read. The repository 
 | GitOps composition/reconciliation | `clusters/home/`, `README.md#gitops-topology` |
 | Applications | `apps/<app>/`, associated `kustomization.yaml` |
 | Infrastructure | `infra/<component>/` |
-| Kubescape security scanning | Matching Wiki page for operations; implementation: `infra/kubescape/`, recurring: `infra/kubescape/recurring/`, DB refresh: `infra/kubescape/database-maintenance.md` |
-| Kubescape tests and validation | `scripts/ci/check_kubescape.py`, `scripts/ci/check_kubescape_recurring.py`, `.github/workflows/kubescape-checks.yml` |
+| Retired Kubescape | #2347 and historical Git revisions; no live implementation. Regression guard: `scripts/ci/tests/test_kubescape_retirement.py` |
 | Kyverno/PSA | `infra/kyverno-policies/`, `infra/kyverno/`, `scripts/ci/kyverno/`, `docs/kyverno/` |
 | Cilium | Matching Wiki page; source: `infra/cilium/` |
 | Longhorn / recovery | Matching Wiki page; source: `infra/longhorn/`, `infra/longhorn-node-disks/` |
@@ -75,11 +74,7 @@ This is a **short route map**, not a checklist of files to read. The repository 
 
 1. Scope the edit to the specified issue and smallest owning component. Prefer one coherent PR; do not opportunistically refactor other systems.
 2. For a small change, make the change directly; no mandatory broad plan, exhaustive dependency audit, extra documentation or speculative compatibility matrix.
-3. First run syntax, a focused unit test and the affected component's render/validator **when appropriate**. Examples for Kubescape changes:
-   - `python3 -m unittest discover -s scripts/tests -p 'test_kubescape_recurring.py'`
-   - `python3 -m unittest discover -s scripts/ci/tests -p 'test_kubescape.py'`
-   - `python3 scripts/ci/check_kubescape_recurring.py`
-   - `kustomize build infra/kubescape >/dev/null`
+3. First run syntax, a focused unit test and the affected component's render/validator **when appropriate**. For retirement changes, run `python3 -m unittest discover -s scripts/ci/tests -p 'test_kubescape_retirement.py'` and the affected production graph checks.
 4. Run only the checks affected by the change. The PR's `Repo Checks` already performs change-based selection and a weekly full audit. Do not rerun full-repo renders, every unit test, exhaustive Longhorn checks or unrelated build pipelines locally by default.
 5. Run expensive image builds, live acceptance, destructive tests or multi-hour integration suites only when the task explicitly needs them. Reuse CI artifacts and previously verified immutable pins.
 6. If a test fails, inspect the **first relevant failure** and its exact inputs; avoid repeatedly running the same unchanged failing job.
