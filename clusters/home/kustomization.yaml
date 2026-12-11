@@ -33,6 +33,7 @@ resources:
   - infrastructure/cloudflared-mcp-kustomization.yaml
   - infrastructure/kubernetes-mcp-portal-kustomization.yaml
   - infrastructure/gitea-mcp-certificate-kustomizations.yaml
+  - infrastructure/gitea-mcp-readonly-kustomizations.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.

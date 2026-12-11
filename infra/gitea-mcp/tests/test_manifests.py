@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
@@ -40,6 +41,7 @@ class ManifestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.profiles = {name: render(MCP / name) for name in PROFILES}
+        cls.policies = render(MCP / "readonly-policies")
         cls.foundation = render(MCP / "foundation")
 
     def test_reuses_public_pin_with_exact_profile_allowlists(self):
@@ -50,7 +52,7 @@ class ManifestTests(unittest.TestCase):
                 config = profile_config(docs)
                 self.assertEqual(config["GITEA_READONLY"], str(profile == "readonly").lower())
                 expected = READ_TOOLS | ({"issue_write"} if profile == "development" else set())
-                self.assertEqual(set(config["GITEA_TOOLS"].split(",")), expected)
+                self.assertCountEqual(config["GITEA_TOOLS"].split(","), expected)
                 self.assertEqual(set(config), {"GITEA_READONLY", "GITEA_TOOLS", "MCP_HOST"})
                 mcp, tls = resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"]
                 self.assertEqual(mcp["image"], public_image)
@@ -62,12 +64,14 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual({var["name"] for var in mcp["env"]}, {
                     "GITEA_HOST", "GITEA_MCP_HEALTHCHECK_FILE",
                 })
+                self.assertIn({"name": "GITEA_HOST", "value": "https://git.cooked.beer"}, mcp["env"])
                 self.assertNotIn("volumeMounts", mcp)
                 self.assertEqual(mcp["envFrom"], [{
                     "configMapRef": {"name": resource(docs, "ConfigMap", "gitea-mcp-profile-")["metadata"]["name"]},
                 }])
 
-    def test_dormant_hardened_and_distinct(self):
+    def test_profiles_are_hardened_and_distinct(self):
+        self.assertEqual([doc["kind"] for doc in self.foundation], ["Issuer"])
         for profile, docs in self.profiles.items():
             with self.subTest(profile=profile):
                 kinds = ["ConfigMap", "ConfigMap", "Deployment", "Service", "ServiceAccount"]
@@ -75,7 +79,7 @@ class ManifestTests(unittest.TestCase):
                     kinds.append("Certificate")
                 self.assertCountEqual([doc["kind"] for doc in docs], kinds)
                 deployment = resource(docs, "Deployment")["spec"]
-                self.assertEqual(deployment["replicas"], 0)
+                self.assertEqual(deployment["replicas"], 1 if profile == "readonly" else 0)
                 selector = {"app": "gitea-mcp-private", "mcp-profile": profile}
                 self.assertEqual(deployment["selector"]["matchLabels"], selector)
                 service = resource(docs, "Service")["spec"]
@@ -99,9 +103,34 @@ class ManifestTests(unittest.TestCase):
                     })
                 self.assertEqual({vol["name"] for vol in pod["volumes"]}, {"tmp", "proxy-config", "tls"})
 
+    def test_tls_sidecar_probes_use_the_existing_loopback_listener(self):
+        for profile, docs in self.profiles.items():
+            with self.subTest(profile=profile):
+                pod = resource(docs, "Deployment")["spec"]["template"]["spec"]
+                tls = next(container for container in pod["containers"] if container["name"] == "tls")
+                shell, flags, script = tls["readinessProbe"]["exec"]["command"]
+                self.assertEqual((shell, flags), ("/bin/sh", "-ec"))
+                self.assertEqual(script.splitlines(), [
+                    "test -s /etc/mcp-tls/tls.crt && test -r /etc/mcp-tls/tls.key",
+                    "wget -q -O /dev/null http://127.0.0.1:8081/healthz",
+                ])
+                self.assertEqual(tls["livenessProbe"]["exec"]["command"], [
+                    "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/livez",
+                ])
+                config = resource(docs, "ConfigMap", "gitea-mcp-proxy-")["data"]["nginx.conf.template"]
+                self.assertCountEqual(re.findall(r"(?m)^\s*listen ([^;]+);", config), [
+                    "8443 ssl default_server", "8443 ssl", "127.0.0.1:8081",
+                ])
+                self.assertRegex(config, (
+                    r'listen 127\.0\.0\.1:8081;\s+'
+                    r'location = /livez \{\s+return 200 "ok\\n";\s+\}\s+'
+                    r'location = /healthz \{\s+proxy_pass http://127\.0\.0\.1:8080;\s+\}'
+                ))
+
     def test_exact_names_and_policy_paths(self):
-        origin = resource(self.foundation, "CiliumNetworkPolicy", "gitea-")["spec"]
-        connector = resource(self.foundation, "CiliumNetworkPolicy", "cloudflared-")["spec"]
+        self.assertCountEqual([doc["kind"] for doc in self.policies], ["CiliumNetworkPolicy"] * 2)
+        origin = resource(self.policies, "CiliumNetworkPolicy", "gitea-")["spec"]
+        connector = resource(self.policies, "CiliumNetworkPolicy", "cloudflared-")["spec"]
         connector_identity = {
             "app": "cloudflared-mcp", "io.cilium.k8s.policy.serviceaccount": "cloudflared-mcp",
         }
@@ -114,6 +143,7 @@ class ManifestTests(unittest.TestCase):
             "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         }])
         self.assertEqual(set(connector), {"endpointSelector", "egress"})
+        self.assertEqual(set(origin), {"endpointSelector", "ingress", "egress"})
         self.assertEqual(len(connector["egress"]), 2)
         self.assertEqual(len(origin["egress"]), 2)
         backend = resource(self.profiles["readonly"], "Deployment")["spec"]["template"]["spec"]["containers"][0]
@@ -124,7 +154,7 @@ class ManifestTests(unittest.TestCase):
         })
         for dns_rule, fqdn_list in [(origin["egress"][0], [gitea]), (
             connector["egress"][0], [
-                f"gitea-mcp-private-{profile}.gitea-mcp-private.svc.cluster.local" for profile in PROFILES
+                "gitea-mcp-private-readonly.gitea-mcp-private.svc.cluster.local",
             ],
         )]:
             self.assertEqual(dns_rule, {
@@ -134,15 +164,16 @@ class ManifestTests(unittest.TestCase):
                 "toPorts": [{"ports": [{"port": "53", "protocol": "ANY"}],
                              "rules": {"dns": [{"matchName": host} for host in fqdn_list]}}],
             })
-        accounts = [f"gitea-mcp-private-{profile}" for profile in PROFILES]
-        account_selector = {"key": "io.cilium.k8s.policy.serviceaccount", "operator": "In", "values": accounts}
-        self.assertEqual(origin["endpointSelector"], {
-            "matchLabels": {"app": "gitea-mcp-private"}, "matchExpressions": [account_selector],
-        })
+        readonly_identity = {
+            "app": "gitea-mcp-private", "mcp-profile": "readonly",
+            "io.cilium.k8s.policy.serviceaccount": "gitea-mcp-private-readonly",
+        }
+        self.assertEqual(origin["endpointSelector"], {"matchLabels": readonly_identity})
         self.assertEqual(connector["egress"][1], {
             "toEndpoints": [{"matchLabels": {
-                "k8s:io.kubernetes.pod.namespace": "gitea-mcp-private", "k8s:app": "gitea-mcp-private",
-            }, "matchExpressions": [dict(account_selector, key="k8s:io.cilium.k8s.policy.serviceaccount")]}],
+                "k8s:io.kubernetes.pod.namespace": "gitea-mcp-private",
+                **{f"k8s:{key}": value for key, value in readonly_identity.items()},
+            }}],
             "toPorts": [{"ports": [{"port": "8443", "protocol": "TCP"}]}],
         })
 
@@ -187,7 +218,9 @@ class ManifestTests(unittest.TestCase):
                 })
                 pod = resource(docs, "Deployment")["spec"]["template"]["spec"]
                 tls, = (vol["secret"] for vol in pod["volumes"] if vol["name"] == "tls")
-                self.assertEqual(tls["secretName"], tls_name)
+                self.assertEqual(tls, {"secretName": tls_name, "defaultMode": 0o440})
+                proxy = next(container for container in pod["containers"] if container["name"] == "tls")
+                self.assertIn({"name": "tls", "mountPath": "/etc/mcp-tls", "readOnly": True}, proxy["volumeMounts"])
 
     def test_flux_certificate_issuance_phases_are_active_and_ordered(self):
         flux = render(ROOT / "clusters/home")

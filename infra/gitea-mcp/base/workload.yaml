@@ -93,6 +93,10 @@ spec:
                   test -s /etc/mcp-tls/tls.crt && test -r /etc/mcp-tls/tls.key
                   wget -q -O /dev/null http://127.0.0.1:8081/healthz
             timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, "http://127.0.0.1:8081/livez"]
+            timeoutSeconds: 3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

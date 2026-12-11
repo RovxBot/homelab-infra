@@ -47,6 +47,23 @@ def gitea_mcp_certificate_owners():
     return entries
 
 
+def gitea_mcp_readonly_owners():
+    entries = []
+    for phase, identities in graph.GITEA_MCP_READONLY_RESOURCES.items():
+        docs = [resource(kind, name.replace('<hash>', 'b2cg84mk65'), namespace,
+                         'cilium.io/v2' if group == 'cilium.io' else f'{group}/v1' if group else 'v1')
+                for group, kind, namespace, name in sorted(identities)]
+        spec = {}
+        if phase == 'readonly':
+            next(doc for doc in docs if doc['kind'] == 'Deployment')['spec'] = {'replicas': 1}
+        else:
+            spec['healthCheckExprs'] = copy.deepcopy(graph.GITEA_MCP_POLICY_HEALTH)
+        entries.append(owner(f'gitea-mcp-private-{phase}', docs, path=f'./{graph.GITEA_MCP_ROOT}/{phase}',
+                             dependsOn=[{'name': name} for name in sorted(graph.GITEA_MCP_READONLY_DEPENDENCIES[phase])],
+                             wait=True, prune=True, **spec))
+    return entries
+
+
 def consumer(name='example', namespace='app'):
     return resource('Deployment', name, namespace, 'apps/v1',
                     spec={'template': {'spec': {'containers': [{'env': [{'valueFrom': {
@@ -171,7 +188,7 @@ class CombinedGraphTests(unittest.TestCase):
         gitea_policy = resource('CiliumNetworkPolicy', 'cloudflared-mcp-gitea-private-egress',
                                 'cloudflared-mcp', 'cilium.io/v2')
         rendered[gitea_root + '/foundation'] = [gitea_policy]
-        for profile in ('base', 'readonly', 'development'):
+        for profile in ('base', 'development'):
             rendered[gitea_root + '/' + profile] = [
                 resource('Deployment', 'gitea-mcp-private-' + profile, 'gitea-mcp-private', 'apps/v1'),
             ]
@@ -179,7 +196,8 @@ class CombinedGraphTests(unittest.TestCase):
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         rendered[portal_root] = [portal]
         portal_owner = owner('kubernetes-mcp-portal', [portal], path='./' + portal_root, suspend=False)
-        approved = wotlk() + gitea_mcp_certificate_owners() + [portal_owner]
+        readonly_owners = gitea_mcp_readonly_owners()
+        approved = wotlk() + gitea_mcp_certificate_owners() + readonly_owners + [portal_owner]
         self.assertEqual(graph.validate_isolation(rendered, approved), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -194,7 +212,7 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('infrastructure', [coredns_policy]),
                       owner('private-gitea-mcp', [], path='./' + gitea_root + '/readonly'),
                       owner('private-gitea-mcp', [], path='./' + gitea_root + '/development'),
-                      owner('infrastructure', rendered[gitea_root + '/readonly']),
+                      owner('infrastructure', readonly_owners[1][1]),
                       owner('infrastructure', rendered[gitea_root + '/development']),
                       owner('cloudflared-mcp', [gitea_policy]),
                       owner('infrastructure', [backup_policy]),
@@ -232,11 +250,12 @@ class CombinedGraphTests(unittest.TestCase):
                 self.assertTrue(graph.validate_isolation(rendered, approved + [entry]))
 
     def test_gitea_certificate_ownership_requires_exact_owners_and_resources(self):
+        readonly = gitea_mcp_readonly_owners()
         reviewed = gitea_mcp_certificate_owners()
-        scopes = graph.scopes_for(doc for _, docs in reviewed for doc in docs)
+        scopes = graph.scopes_for(doc for _, docs in reviewed + readonly for doc in docs)
 
         def errors(entries):
-            return graph.validate_gitea_mcp_certificate_ownership(entries, scopes)
+            return graph.validate_gitea_mcp_ownership(entries + readonly, scopes)
 
         self.assertEqual(errors(reviewed), [])
         for index, (ks, docs) in enumerate(reviewed):
@@ -262,6 +281,71 @@ class CombinedGraphTests(unittest.TestCase):
             with self.subTest(extra_kind=kind):
                 extra = resource(kind, 'renamed-profile', graph.GITEA_MCP_NAMESPACE, api, spec={'replicas': 0})
                 self.assertTrue(errors(reviewed + [owner('unrelated', [extra])]))
+
+    def test_gitea_readonly_requires_separate_owners_and_exact_resources(self):
+        certificates = gitea_mcp_certificate_owners()
+        reviewed = gitea_mcp_readonly_owners()
+        scopes = graph.scopes_for(doc for _, docs in certificates + reviewed for doc in docs)
+
+        def errors(entries):
+            return graph.validate_gitea_mcp_ownership(certificates + entries, scopes)
+
+        self.assertEqual(errors(reviewed), [])
+        for index, (ks, docs) in enumerate(reviewed):
+            with self.subTest(phase=ks['metadata']['name']):
+                others = [reviewed[1 - index]]
+                wrong_owner = {**ks, 'metadata': {**ks['metadata'], 'namespace': 'default'}}
+                for entries in (others, reviewed + [(ks, docs)], others + [(wrong_owner, docs)],
+                                others + [(ks, docs[1:])], others + [(ks, docs + docs)],
+                                reviewed + [owner('unexpected-copy', docs)]):
+                    self.assertTrue(errors(entries))
+
+        policies, (ks, docs) = reviewed
+        service = next(doc for doc in docs if doc['kind'] == 'Service')
+        for extra in (
+            resource('Ingress', 'public', graph.GITEA_MCP_NAMESPACE, 'networking.k8s.io/v1'),
+            resource('Deployment', 'gitea-mcp-private-development', 'other', 'apps/v1'),
+            resource('CiliumNetworkPolicy', 'cloudflared-mcp-gitea-private-egress', 'cloudflared-mcp', 'cilium.io/v2'),
+        ):
+            with self.subTest(extra=extra['metadata']['name']):
+                self.assertTrue(errors([policies, (ks, docs + [extra])]))
+                self.assertTrue(errors(reviewed + [owner('unexpected', [extra])]))
+        self.assertTrue(errors([policies, (ks, [doc for doc in docs if doc is not service]),
+                                owner('other-service-owner', [service])]))
+
+    def test_gitea_readonly_requires_ready_policy_and_certificate_dependencies(self):
+        certificates = gitea_mcp_certificate_owners()
+        reviewed = gitea_mcp_readonly_owners()
+        scopes = graph.scopes_for(doc for _, docs in certificates + reviewed for doc in docs)
+        for index, (ks, docs) in enumerate(reviewed):
+            dependencies = ks['spec']['dependsOn']
+            mutations = [
+                {'wait': False}, {'prune': False}, {'suspend': True}, {'deletionPolicy': 'Orphan'},
+                {'dependsOn': dependencies[1:]},
+                {'dependsOn': dependencies + dependencies[:1]},
+                {'dependsOn': [{**dependencies[0], 'namespace': 'default'}, *dependencies[1:]]},
+                {'dependsOn': [{**dependencies[0], 'readyExpr': 'true'}, *dependencies[1:]]},
+            ]
+            if index == 0:
+                mutations.append({'healthCheckExprs': []})
+            for extra in mutations:
+                with self.subTest(phase=ks['metadata']['name'], mutation=extra):
+                    changed = {**ks, 'spec': ks['spec'] | extra}
+                    self.assertTrue(graph.validate_gitea_mcp_ownership(
+                        certificates + [reviewed[1 - index], (changed, docs)], scopes,
+                    ))
+
+    def test_gitea_readonly_allows_scale_to_zero_and_rejects_extra_replicas(self):
+        policies, (ks, docs) = gitea_mcp_readonly_owners()
+        certificates = gitea_mcp_certificate_owners()
+        scopes = graph.scopes_for(doc for _, owned in certificates + [policies, (ks, docs)] for doc in owned)
+        deployment = next(doc for doc in docs if doc['kind'] == 'Deployment')
+        for replicas in (0, 1, 2, -1, True, None, '1'):
+            with self.subTest(replicas=replicas):
+                deployment['spec']['replicas'] = replicas
+                errors = graph.validate_gitea_mcp_ownership(certificates + [policies, (ks, docs)], scopes)
+                self.assertEqual(errors, [] if type(replicas) is int and replicas in (0, 1)
+                                 else ['Gitea MCP read-only requires zero or one replica'])
 
     def test_portal_requires_reviewed_owner_and_at_most_one_replica(self):
         root = graph.MCP_PORTAL_ROOT
