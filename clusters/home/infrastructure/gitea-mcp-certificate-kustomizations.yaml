@@ -22,7 +22,6 @@ metadata:
   name: gitea-mcp-private-credentials
   namespace: flux-system
 spec:
-  suspend: true
   interval: 10m
   timeout: 5m
   wait: true
@@ -44,7 +43,6 @@ metadata:
   name: gitea-mcp-private-issuer
   namespace: flux-system
 spec:
-  suspend: true
   interval: 10m
   timeout: 5m
   wait: true
@@ -67,7 +65,6 @@ metadata:
   name: gitea-mcp-private-certificate
   namespace: flux-system
 spec:
-  suspend: true
   interval: 10m
   timeout: 10m
   wait: true
