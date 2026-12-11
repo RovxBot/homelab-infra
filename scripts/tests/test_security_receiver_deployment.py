@@ -28,15 +28,8 @@ class ReceiverStageTests(unittest.TestCase):
         original = next(x for x in documents(RECEIVER/"workload.yaml") if x["kind"] == "PersistentVolumeClaim")
         self.assertEqual(retained, original)
         self.assertNotIn("../../ops/security-collector/acceptance/trigger", infra["resources"])
-        collector=json.loads((ROOT/"infra/kubescape/collector/collector.json").read_text())
-        self.assertFalse(any(w["namespace"]=="kubescape-runtime-test" for w in collector["workloads"]))
-        claim=next(x for x in documents(ROOT/"infra/kubescape/collector/workload.yaml")
-                   if x["kind"]=="PersistentVolumeClaim")
-        self.assertEqual(claim["metadata"]["name"],"security-collector-state")
-        self.assertEqual(claim["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"],"disabled")
-        fixture=ROOT/"ops/security-collector/acceptance"
-        self.assertTrue((fixture/"trigger/kustomization.yaml").is_file())
-        self.assertTrue((fixture/"base/workload.yaml").is_file())
+        for path in ("infra/kubescape/collector", "ops/security-collector", "scripts/security_collector"):
+            self.assertFalse((ROOT/path).exists())
         self.assertNotIn("../../secrets",infra["resources"])
         for filename in ("kustomization.yaml","security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"):
             self.assertFalse((ROOT/"secrets"/filename).exists())
@@ -54,9 +47,22 @@ class ReceiverStageTests(unittest.TestCase):
         self.assertEqual(namespace["kind"],"Namespace")
         self.assertEqual(namespace["metadata"]["name"],"kubescape-runtime-test")
         self.assertEqual(namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"],"restricted")
-        historical=next(x for x in documents(fixture/"base/workload.yaml") if x["kind"]=="Namespace")
-        self.assertEqual(namespace["metadata"].pop("annotations"), {"kustomize.toolkit.fluxcd.io/prune": "disabled"})
-        self.assertEqual(namespace,historical)
+        # The collector acceptance fixture was permanently removed. Assert the
+        # receiver namespace's reviewed historical contract directly instead.
+        self.assertEqual(namespace, {
+            "apiVersion": "v1", "kind": "Namespace",
+            "metadata": {
+                "name": "kubescape-runtime-test",
+                "annotations": {"kustomize.toolkit.fluxcd.io/prune": "disabled"},
+                "labels": {
+                    "homelab.cooked.beer/owner": "sam",
+                    **{f"pod-security.kubernetes.io/{mode}": "restricted"
+                       for mode in ("enforce", "audit", "warn")},
+                    **{f"pod-security.kubernetes.io/{mode}-version": "latest"
+                       for mode in ("enforce", "audit", "warn")},
+                },
+            },
+        })
 
     def test_tls_nonroot_dedicated_longhorn_and_no_public_ingress(self):
         items=documents(RECEIVER/"workload.yaml")

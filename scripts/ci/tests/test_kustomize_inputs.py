@@ -142,7 +142,7 @@ class ProductionDiscoveryTests(unittest.TestCase):
     def graph(self):
         return {'clusters/home': [ks('flux-system', 'clusters/home'), ks('parent', 'production')],
                 'production': [ks('child', 'child')], 'child': [MARKER],
-                'ops/security-collector/acceptance': [{'kind': 'DeliberatelyInvalidFixture'}]}
+                'ops/kubelet-serving-trust/canary': [{'kind': 'DeliberatelyInvalidFixture'}]}
 
     def test_bootstrap_and_recursive_owners_retained_acceptance_is_isolated(self):
         graph = self.graph()
@@ -183,16 +183,11 @@ class ProductionDiscoveryTests(unittest.TestCase):
 
 
 class RetainedInputSelectionTests(unittest.TestCase):
-    def test_retained_acceptance_paths_select_manifests_and_kubescape(self):
-        workflow = yaml.safe_load((ROOT/'.github/workflows/kubescape-checks.yml').read_text())
-        paths = workflow['on' if 'on' in workflow else True]['pull_request']['paths']
-        self.assertIn('ops/security-collector/acceptance/**', paths)
-        for path in ['ops/security-collector/acceptance/kustomization.yaml',
-                     'ops/security-collector/acceptance/base/deployment.yaml',
-                     'ops/security-collector/acceptance/trigger/Kustomization']:
-            checks = detect.classify_changes([path])
-            self.assertEqual(checks['manifests'], 'true')
-        self.assertEqual(detect.classify_changes(['ops/security-collector/README.md'])['manifests'], 'false')
+    def test_retained_kubelet_canary_paths_select_manifests(self):
+        for path in ['ops/kubelet-serving-trust/canary/kustomization.yaml',
+                     'ops/kubelet-serving-trust/canary/deployment.yaml']:
+            self.assertEqual(detect.classify_changes([path])['manifests'], 'true')
+        self.assertEqual(detect.classify_changes(['ops/kubelet-serving-trust/README.md'])['manifests'], 'false')
 
     def test_new_helpers_and_tests_force_full_selection_and_wake_kubescape(self):
         workflow = yaml.safe_load((ROOT/'.github/workflows/kubescape-checks.yml').read_text())
@@ -216,7 +211,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
             (root/'README.md').write_text('documentation change\n')
             git('add', '.'); git('commit', '-m', 'docs'); head = git('rev-parse', 'HEAD')
             git('checkout', 'main')
-            fixture = root/'ops/security-collector/acceptance/base/input.yaml'
+            fixture = root/'ops/kubelet-serving-trust/canary/input.yaml'
             fixture.parent.mkdir(parents=True); fixture.write_text('base-only fixture\n')
             git('add', '.'); git('commit', '-m', 'base-only'); base = git('rev-parse', 'HEAD')
             invoke = subprocess.run
@@ -234,7 +229,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
                     return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
 
                 git('init', '-b', 'main'); git('config', 'user.name', 'CI test'); git('config', 'user.email', 'ci@example.invalid')
-                tracked = root/'ops/security-collector/acceptance/base/input.yaml'
+                tracked = root/'ops/kubelet-serving-trust/canary/input.yaml'
                 tracked.parent.mkdir(parents=True); tracked.write_text('fixture\n')
                 git('add', '.'); git('commit', '-m', 'baseline'); git('checkout', '-b', 'change')
                 if operation == 'add':
@@ -251,7 +246,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
                     paths = detect.changed_paths(base, head)
                 self.assertNotIn('renovate.json', paths)
                 if operation in ['delete', 'rename']:
-                    self.assertIn('ops/security-collector/acceptance/base/input.yaml', paths)
+                    self.assertIn('ops/kubelet-serving-trust/canary/input.yaml', paths)
                 self.assertEqual(detect.classify_changes(paths)['manifests'], 'true')
                 self.assertEqual(detect.classify_changes(paths)['renovate'], 'false')
 
