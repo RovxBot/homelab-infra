@@ -197,15 +197,6 @@ def main():
                 ],
             )
         )
-    runtime_hardening = next(d for d in docs if d["metadata"]["name"] ==
-                             "platform-pod-standards-require-runtime-hardening")
-    # The dedicated runtime boundary validates the full agent shape fail-closed.
-    runtime_hardening["spec"]["matchConditions"].insert(0, {
-        "name": "bounded-kubescape-node-agent",
-        "expression": "!(request.namespace == 'kubescape' && object.kind == 'DaemonSet' "
-                      "&& object.metadata.name == 'node-agent' "
-                      "&& object.spec.template.spec.?serviceAccountName.orValue('') == 'node-agent')",
-    })
     emit("policies/workloads.yaml", docs)
     flux = "request.userInfo.username in ['system:serviceaccount:flux-system:helm-controller','system:serviceaccount:flux-system:kustomize-controller']"
     fc = [
@@ -220,18 +211,6 @@ def main():
         dict(
             name="excluded-kinds",
             expression="!((request.operation == 'DELETE' ? oldObject : object).kind in ['Endpoints','EndpointSlice','PolicyReport','ClusterPolicyReport'])",
-        ),
-        # Exactly one runtime-only ConfigMap updater, without disabling the
-        # Flux audit for other users, resource names or operations.
-        dict(
-            name="kubescape-assessment-status-writer",
-            expression=(
-                "!(request.operation == 'UPDATE' && request.resource.group == '' "
-                "&& request.resource.version == 'v1' && request.resource.resource == 'configmaps' "
-                "&& request.?namespace.orValue('') == 'kubescape' "
-                "&& request.name == 'kubescape-assessment-status' "
-                "&& request.userInfo.username == 'system:serviceaccount:kubescape:kubescape-assessment')"
-            ),
         ),
         dict(
             name="longhorn-controller",

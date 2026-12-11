@@ -208,7 +208,7 @@ class StagedReleaseTests(unittest.TestCase):
         namespace = yaml.safe_load((ROOT / "infra/kubescape/namespace.yaml").read_text())
         labels = namespace["metadata"]["labels"]
         self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
-        self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "privileged")
+        self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "restricted")
         self.assertEqual(labels["pod-security.kubernetes.io/audit"], "restricted")
         policy_source = (ROOT / "infra/kyverno-policies/kustomization.yaml").read_text()
         self.assertIn("../kubescape/runtime/admission.yaml", policy_source)

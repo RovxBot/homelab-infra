@@ -21,6 +21,8 @@ def main(directory):
     require(len(retained) == len(expected) and set(map(ident, retained)) == expected,
             "Unexpected scanner or missing retained resource")
     for d in retained:
+        require(d["metadata"]["labels"].get("pod-security.kubernetes.io/enforce") == "restricted",
+                "Retired namespace must enforce restricted PSA")
         require(d["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
                 "Retained resource lacks prune protection")
     root = docs(directory / "root.yaml")
