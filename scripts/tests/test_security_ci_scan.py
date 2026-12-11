@@ -76,20 +76,20 @@ class ScanContractTests(unittest.TestCase):
         self.assertFalse((root/".github/workflows/security-collector-image.yml").exists())
         self.assertNotIn("ghcr.io/rovxbot/security-collector@", S.ALLOWED_IMAGES)
 
-    def test_scanner_image_workflow_is_read_only_and_attributed(self):
+    def test_retired_image_workflows_preserve_scan_contract_without_publication(self):
+        import yaml
         root = Path(__file__).resolve().parents[2]
-        workflow = (root/".github/workflows/kubescape-scanner-image.yml").read_text()
-        scan = workflow.split("\n  scan:\n",1)[1]
-        self.assertIn("needs: test-build",scan)
-        self.assertIn("SCAN_IMAGE_REPOSITORY: ghcr.io/rovxbot/kubevuln@",scan)
-        self.assertIn("needs.test-build.outputs.digest",scan)
-        self.assertIn("needs.test-build.outputs.source",scan)
-        self.assertIn("contents: read",scan)
-        self.assertNotIn("packages: write",scan)
-        self.assertNotIn("GHCR_TOKEN",scan)
-        self.assertIn("path: .work/image-scan/provenance.json",scan)
-        self.assertIn('evidence["image"] == image',workflow)
-        self.assertIn('evidence["sourceCommit"]',workflow)
+        for filename in ("kubescape-scanner-image.yml", "security-receiver-image.yml"):
+            source = (root / ".github/workflows" / filename).read_text()
+            workflow = yaml.safe_load(source)
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            scan = workflow["jobs"]["scan"]
+            self.assertTrue(any("test_security_ci_scan.py" in s.get("run", "") for s in scan["steps"]))
+            for job in workflow["jobs"].values():
+                self.assertEqual(job.get("permissions", {"contents": "read"}), {"contents": "read"})
+            for forbidden in ("packages: write", "GHCR_TOKEN", "docker push", "crane push",
+                              "SCAN_IMAGE_REPOSITORY:", "python3 scripts/ci/scan_image.py"):
+                self.assertNotIn(forbidden, source)
 
     def serious(self, version="1", severity="High", fix="fixed"):
         return {"vulnerability":{"namespace":"PRIVATE-NS","id":"PRIVATE-CVE","severity":severity,

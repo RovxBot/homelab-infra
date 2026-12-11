@@ -80,24 +80,20 @@ class ScannerEvidenceTests(unittest.TestCase):
                 (self.root / 'build-evidence.json').write_text(json.dumps({**self.proof, key: value}))
                 self.verify()
 
-    def test_only_dispatch_can_build_and_evidence_follows_test_publish_and_retrieval(self):
+    def test_retired_scanner_workflow_preserves_checks_without_building(self):
         workflow = yaml.safe_load((ROOT / '.github/workflows/kubescape-scanner-image.yml').read_text())
-        steps = workflow['jobs']['test-build']['steps']
-        select = next(s for s in steps if s.get('id') == 'artifact')
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.build_candidate", select['env']['BUILD_CANDIDATE'])
-        self.assertIn('scanner_build_evidence.py verify', select['run'])
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        triggers = workflow.get('on', workflow.get(True))
+        self.assertIsNone(triggers['workflow_dispatch'])
+        self.assertEqual(set(workflow['jobs']), {'test-build', 'scan'})
+        self.assertEqual(workflow['jobs']['scan']['needs'], 'test-build')
+        commands = [s.get('run', '') for job in workflow['jobs'].values() for s in job['steps']]
+        self.assertTrue(any('test_scanner_build_evidence.py' in cmd for cmd in commands))
+        self.assertTrue(any('test_security_ci_scan.py' in cmd for cmd in commands))
+        self.assertTrue(any('test_kubescape_retirement.py' in cmd for cmd in commands))
         self.assertNotIn('continue-on-error', str(workflow))
-        build = next(i for i,s in enumerate(steps) if 'docker build ' in s.get('run', ''))
-        publish = next(i for i,s in enumerate(steps) if 'docker push ' in s.get('run', ''))
-        retrieve = next(i for i,s in enumerate(steps) if 'docker manifest inspect' in s.get('run', ''))
-        record = next(i for i,s in enumerate(steps) if 'scanner_build_evidence.py record' in s.get('run', ''))
-        self.assertLess(build, publish)
-        self.assertLess(publish, retrieve)
-        self.assertLess(retrieve, record)
-        self.assertEqual(steps[record]['if'], "steps.artifact.outputs.rebuild == 'true'")
-        dockerfile = (ROOT / 'infra/kubescape/recurring/scanner/Dockerfile').read_text()
-        self.assertIn('COPY force_rescan_test.go core/services/homelab_force_rescan_test.go', dockerfile)
-        self.assertRegex(dockerfile, r"RUN go test ./core/services .*TestScanCVEHomelabForceRescan\|TestScanService_ScanCVE_ReportTimestamp.*-count=1")
+        for command in ('docker build', 'docker push', 'scanner_build_evidence.py record', 'packages: write'):
+            self.assertNotIn(command, str(workflow))
 
 
 if __name__ == '__main__':

@@ -84,3 +84,21 @@ class KubescapeRetirementTest(unittest.TestCase):
             for command in ("--prepare", "grype_propose.py", "--live", "WORKFLOW_PR_TOKEN",
                             "upload-artifact"):
                 self.assertNotIn(command, source)
+
+    def test_retired_image_workflows_cannot_publish_or_generate_candidates(self):
+        for filename in ("kubescape-scanner-image.yml", "security-receiver-image.yml",
+                         "security-native-exporter-render.yml"):
+            path = ".github/workflows/" + filename
+            workflow = read(path)
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            triggers = workflow.get("on", workflow.get(True))
+            self.assertIsNone(triggers["workflow_dispatch"])
+            for job in workflow["jobs"].values():
+                self.assertEqual(job.get("permissions", {"contents": "read"}), {"contents": "read"})
+            source = (ROOT / path).read_text()
+            for forbidden in ("docker build", "docker push", "crane push", "GHCR_TOKEN",
+                              "packages: write", "upload-artifact", "build_candidate",
+                              "build-image.py --output", "security_native_exporter_preflight.py --output",
+                              "python3 scripts/ci/scan_image.py", "continue-on-error"):
+                self.assertNotIn(forbidden, source)
+            self.assertIn("test_kubescape_retirement.py", source)
