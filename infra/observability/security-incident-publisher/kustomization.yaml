@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  # Retired native publisher claim is intentionally not in desired state.
+  # Independent Kyverno reporting only.
   - policy-workload.yaml
   - admission-workload.yaml
 configMapGenerator:

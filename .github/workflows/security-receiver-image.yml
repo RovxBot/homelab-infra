@@ -4,7 +4,7 @@ on:
     paths:
       - scripts/security_receiver/**
       - scripts/ci/tests/test_kubescape_retirement.py
-      - scripts/tests/test_security_native_publisher.py
+      - scripts/tests/test_security_shared_publisher.py
       - infra/observability/security-incident-publisher/**
       - scripts/ci/scan_image.py
       - scripts/tests/test_security_ci_scan.py
@@ -36,6 +36,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m pip install PyYAML==6.0.3
+      - run: python3 -m unittest discover -s scripts/tests -p test_security_shared_publisher.py -v
       - run: python3 -m unittest discover -s scripts/tests -p test_security_policy_publisher.py -v
       - run: python3 -m unittest discover -s scripts/tests -p test_security_admission_observer.py -v
 

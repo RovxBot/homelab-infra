@@ -160,7 +160,7 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'clusters/home/apps/media/', 'clusters/home/apps/arr/', 'clusters/home/apps/arr-kustomization.yaml'):
             ['test_application_network_policy.py'],
         ('infra/observability/', 'infra/pod-report/'):
-            ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_native_publisher.py', 'test_security_admission_observer.py'],
+            ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_shared_publisher.py', 'test_security_admission_observer.py'],
         ('apps/gitea/', 'apps/homepage/', 'apps/koito/', 'clusters/home/'):
             ['test_gatus_alert_config.py'],
         ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml', 'infra/cloudflared/policies/',
