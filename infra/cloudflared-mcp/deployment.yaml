@@ -92,7 +92,7 @@ spec:
               cpu: 500m
               memory: 256Mi
         - name: coredns
-          image: registry.k8s.io/coredns/coredns:v1.12.4@sha256:986f04c2e15e147d00bdd51e8c51bcef3644b13ff806be7d2ff1b261d6dfbae1
+          image: registry.k8s.io/coredns/coredns:v1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
           imagePullPolicy: IfNotPresent
           args:
             - -conf
