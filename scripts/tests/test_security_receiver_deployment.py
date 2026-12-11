@@ -41,8 +41,9 @@ class ReceiverStageTests(unittest.TestCase):
         secret_kustom=yaml.safe_load((ROOT/"secrets/kustomization.yaml").read_text())
         self.assertEqual(set(secret_kustom["resources"]),
                          {"security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"})
-        # Kubescape's own source owns Namespace creation and SOPS decryption;
-        # don't depend on the infra parent applying a Secret first.
+        # Former owner remains a historical fixture, not a production root.
+        root=yaml.safe_load((ROOT/"clusters/home/kustomization.yaml").read_text())
+        self.assertNotIn("infrastructure/kubescape-kustomization.yaml",root["resources"])
         flux=yaml.safe_load((ROOT/"clusters/home/infrastructure/kubescape-kustomization.yaml").read_text())
         self.assertEqual(flux["spec"]["decryption"],
                          {"provider":"sops","secretRef":{"name":"sops-age"}})

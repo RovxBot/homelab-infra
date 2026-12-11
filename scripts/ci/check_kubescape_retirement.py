@@ -26,8 +26,12 @@ def main(directory):
         require(d["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
                 "Retained resource lacks prune protection")
     root = docs(directory / "root.yaml")
-    require(("Kustomization", "flux-system", "kubescape-runtime-bindings") not in set(map(ident, root)),
-            "Runtime binding owner remains active")
+    for name in ("kubescape", "kubescape-runtime-bindings"):
+        require(("Kustomization", "flux-system", name) not in set(map(ident, root)),
+                "Retired owner remains active: " + name)
+    policies = docs(directory / "policies.yaml")
+    require(("ValidatingPolicy", "", "kubescape-runtime-boundary") not in set(map(ident, policies)),
+            "Retired runtime boundary still rendered")
     infra = docs(directory / "infra.yaml")
     by_id = {ident(d): d for d in infra}
     require(("CronJob", "monitoring", "security-incident-publisher") not in by_id, "Publisher still active")
@@ -44,9 +48,9 @@ def main(directory):
     # The existing exact two-owner Namespace/wotlk contract is intentionally retained.
     require(all(entry["identity"] == ["", "Namespace", "", "wotlk"]
                 for entry in receipt["duplicateIdentities"]), "Unexpected duplicate production ownership")
-    require(not any(x["name"] == "kubescape-runtime-bindings" for x in receipt["owners"]),
+    require(not any(x["name"] in {"kubescape", "kubescape-runtime-bindings"} for x in receipt["owners"]),
             "Retired runtime owner reachable in production graph")
-    print("Verified namespace-only retirement boundary and independent reporter claims.")
+    print("Verified retired owners and boundary absent; historical restricted namespaces and independent reporter claims preserved.")
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))

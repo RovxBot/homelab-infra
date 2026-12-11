@@ -11,7 +11,9 @@ def read(path):
 class KubescapeRetirementTest(unittest.TestCase):
     def test_retirement_composition(self):
         root = read("clusters/home/kustomization.yaml")
-        self.assertIn("infrastructure/kubescape-kustomization.yaml", root["resources"])
+        self.assertNotIn("infrastructure/kubescape-kustomization.yaml", root["resources"])
+        policies = read("infra/kyverno-policies/kustomization.yaml")
+        self.assertNotIn("../kubescape/runtime/admission.yaml", policies["resources"])
         self.assertNotIn("infrastructure/kubescape-runtime-bindings-kustomization.yaml", root["resources"])
         child = read("clusters/home/infrastructure/kubescape-kustomization.yaml")
         self.assertEqual(child["spec"]["path"], "./infra/kubescape")
