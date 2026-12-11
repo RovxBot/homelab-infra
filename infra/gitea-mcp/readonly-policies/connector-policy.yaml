@@ -1,7 +1,7 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: cloudflared-mcp-gitea-private-egress
+  name: cloudflared-mcp-gitea-private-readonly-egress
   namespace: cloudflared-mcp
 spec:
   endpointSelector:
@@ -19,15 +19,12 @@ spec:
           rules:
             dns:
               - matchName: gitea-mcp-private-readonly.gitea-mcp-private.svc.cluster.local
-              - matchName: gitea-mcp-private-development.gitea-mcp-private.svc.cluster.local
     - toEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: gitea-mcp-private
             k8s:app: gitea-mcp-private
-          matchExpressions:
-            - key: k8s:io.cilium.k8s.policy.serviceaccount
-              operator: In
-              values: [gitea-mcp-private-readonly, gitea-mcp-private-development]
+            k8s:mcp-profile: readonly
+            k8s:io.cilium.k8s.policy.serviceaccount: gitea-mcp-private-readonly
       toPorts:
         - ports:
             - {port: '8443', protocol: TCP}

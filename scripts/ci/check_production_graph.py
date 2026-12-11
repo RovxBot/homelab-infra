@@ -5,6 +5,7 @@ from collections import defaultdict
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -63,7 +64,6 @@ ISOLATED_ROOTS = {
     'infra/gitea-mcp/base',
     'infra/gitea-mcp/development',
     'infra/gitea-mcp/foundation',
-    'infra/gitea-mcp/readonly',
     'infra/kubernetes-mcp/pilot',
     'infra/kyverno/connectivity',
     'infra/longhorn/connectivity',
@@ -78,13 +78,36 @@ MCP_PORTAL_ROOT = 'infra/kubernetes-mcp/portal'
 MCP_PORTAL_OWNER = ('flux-system', 'kubernetes-mcp-portal')
 MCP_PORTAL_DEPLOYMENT = ('apps', 'Deployment', 'diagnostics-pilot', 'kubernetes-mcp-portal')
 GITEA_MCP_NAMESPACE = 'gitea-mcp-private'
-GITEA_MCP_CERT_ROOT = 'infra/gitea-mcp/certificates'
+GITEA_MCP_ROOT = 'infra/gitea-mcp'
+GITEA_MCP_CERT_ROOT = f'{GITEA_MCP_ROOT}/certificates'
+GITEA_MCP_READONLY = f'{GITEA_MCP_NAMESPACE}-readonly'
 GITEA_MCP_CERT_RESOURCES = {
     'namespace': ('', 'Namespace', '', GITEA_MCP_NAMESPACE),
     'credentials': ('', 'Secret', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-dns01'),
     'issuer': ('cert-manager.io', 'Issuer', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-acme'),
     'certificate': ('cert-manager.io', 'Certificate', GITEA_MCP_NAMESPACE, 'gitea-mcp-private-tls-readonly'),
 }
+GITEA_MCP_READONLY_RESOURCES = {
+    'readonly-policies': {
+        ('cilium.io', 'CiliumNetworkPolicy', GITEA_MCP_NAMESPACE, f'{GITEA_MCP_READONLY}-origin'),
+        ('cilium.io', 'CiliumNetworkPolicy', 'cloudflared-mcp', 'cloudflared-mcp-gitea-private-readonly-egress'),
+    },
+    'readonly': {
+        ('apps', 'Deployment', GITEA_MCP_NAMESPACE, GITEA_MCP_READONLY),
+        ('', 'Service', GITEA_MCP_NAMESPACE, GITEA_MCP_READONLY),
+        ('', 'ServiceAccount', GITEA_MCP_NAMESPACE, GITEA_MCP_READONLY),
+        ('', 'ConfigMap', GITEA_MCP_NAMESPACE, 'gitea-mcp-profile-readonly-<hash>'),
+        ('', 'ConfigMap', GITEA_MCP_NAMESPACE, 'gitea-mcp-proxy-readonly-<hash>'),
+    },
+}
+GITEA_MCP_READONLY_DEPENDENCIES = {
+    'readonly-policies': {'cilium', 'cloudflared-mcp', f'{GITEA_MCP_NAMESPACE}-namespace'},
+    'readonly': {f'{GITEA_MCP_NAMESPACE}-certificate', f'{GITEA_MCP_READONLY}-policies'},
+}
+GITEA_MCP_POLICY_HEALTH = [{
+    'apiVersion': 'cilium.io/v2', 'kind': 'CiliumNetworkPolicy',
+    'current': "status.conditions.exists(c, c.type == 'Valid' && c.status == 'True')",
+}]
 
 
 def flux_prerequisites(owner, dependencies):
@@ -154,28 +177,55 @@ def validate_portal_single_writer(rendered, entries, scopes):
     return errors
 
 
-def validate_gitea_mcp_certificate_ownership(entries, scopes):
-    """Allow only the four reviewed certificate owners and resource identities."""
+def validate_gitea_mcp_ownership(entries, scopes):
+    """Allow only the reviewed certificate, read-only policy and workload owners."""
     errors = []
     counts = defaultdict(int)
-    expected = set(GITEA_MCP_CERT_RESOURCES.values())
+    phases = {phase: (f'{GITEA_MCP_CERT_ROOT}/{phase}', {identity})
+              for phase, identity in GITEA_MCP_CERT_RESOURCES.items()}
+    phases.update({phase: (f'{GITEA_MCP_ROOT}/{phase}', identities)
+                   for phase, identities in GITEA_MCP_READONLY_RESOURCES.items()})
     for ks, docs in entries:
         meta, spec = ks['metadata'], ks['spec']
         path = Path(spec['path'])
-        identities = [normalized_resource(ks, doc, scopes)[0] for doc in docs]
+        identities = []
+        for doc in docs:
+            group, kind, namespace, name = normalized_resource(ks, doc, scopes)[0]
+            if (group, kind, namespace) == ('', 'ConfigMap', GITEA_MCP_NAMESPACE):
+                name = re.sub(r'^(gitea-mcp-(?:profile|proxy)-readonly)-[a-z0-9]{10}$', r'\1-<hash>', name)
+            identities.append((group, kind, namespace, name))
         phase = path.name
-        if (path.parent == Path(GITEA_MCP_CERT_ROOT) and phase in GITEA_MCP_CERT_RESOURCES
-                and meta['name'] == f'gitea-mcp-private-{phase}' and meta.get('namespace') == 'flux-system'):
+        if (phase in phases and path == Path(phases[phase][0])
+                and meta['name'] == f'{GITEA_MCP_NAMESPACE}-{phase}' and meta.get('namespace') == 'flux-system'):
             counts[phase] += 1
-            if identities != [GITEA_MCP_CERT_RESOURCES[phase]]:
-                errors.append(f'Gitea MCP {phase} phase must own exactly its reviewed resource')
-        elif (path.is_relative_to(GITEA_MCP_CERT_ROOT)
-              or meta['name'].startswith('gitea-mcp-private-')
-              or any(identity in expected or identity[2] == GITEA_MCP_NAMESPACE for identity in identities)):
-            errors.append(f'Gitea MCP resources outside reviewed certificate ownership: {meta["name"]}')
-    for phase in GITEA_MCP_CERT_RESOURCES:
+            expected = phases[phase][1]
+            if len(identities) != len(expected) or set(identities) != expected:
+                errors.append(f'Gitea MCP {phase} phase must own exactly its reviewed resources')
+            if phase in GITEA_MCP_READONLY_DEPENDENCIES:
+                dependencies = [(dep.get('namespace', 'flux-system'), dep['name'])
+                                for dep in spec.get('dependsOn', []) if 'readyExpr' not in dep]
+                expected_deps = {('flux-system', name) for name in GITEA_MCP_READONLY_DEPENDENCIES[phase]}
+                if (len(spec.get('dependsOn', [])) != len(expected_deps) or set(dependencies) != expected_deps
+                        or spec.get('wait') is not True or spec.get('prune') is not True
+                        or spec.get('suspend', False) is not False or spec.get('deletionPolicy', 'MirrorPrune') != 'MirrorPrune'):
+                    errors.append(f'Gitea MCP {phase} phase requires active, pruning Flux ownership and exact readiness dependencies')
+            if phase == 'readonly-policies' and spec.get('healthCheckExprs') != GITEA_MCP_POLICY_HEALTH:
+                errors.append('Gitea MCP policy owner must wait for Cilium validation')
+            if phase == 'readonly':
+                for identity, doc in zip(identities, docs):
+                    if identity == ('apps', 'Deployment', GITEA_MCP_NAMESPACE, GITEA_MCP_READONLY):
+                        replicas = doc.get('spec', {}).get('replicas')
+                        if type(replicas) is not int or replicas not in (0, 1):
+                            errors.append('Gitea MCP read-only requires zero or one replica')
+        elif (path.is_relative_to(GITEA_MCP_ROOT) or meta['name'].startswith(f'{GITEA_MCP_NAMESPACE}-')
+              or any(namespace == GITEA_MCP_NAMESPACE
+                     or (group != 'kustomize.toolkit.fluxcd.io' and (name == GITEA_MCP_NAMESPACE
+                         or name.startswith((f'{GITEA_MCP_NAMESPACE}-', 'cloudflared-mcp-gitea-private-'))))
+                     for group, _, namespace, name in identities)):
+            errors.append(f'Gitea MCP resources outside reviewed ownership: {meta["name"]}')
+    for phase in phases:
         if counts[phase] != 1:
-            errors.append(f'Gitea MCP certificate ownership requires exactly one reviewed {phase} owner')
+            errors.append(f'Gitea MCP requires exactly one reviewed {phase} owner')
     return errors
 
 
@@ -185,7 +235,7 @@ def validate_isolation(rendered, entries):
     scopes = scopes_for([doc for _, docs in entries for doc in docs] +
                         [doc for root in ISOLATED_ROOTS | {MCP_PORTAL_ROOT} for doc in rendered.get(root, [])])
     errors.extend(validate_portal_single_writer(rendered, entries, scopes))
-    errors.extend(validate_gitea_mcp_certificate_ownership(entries, scopes))
+    errors.extend(validate_gitea_mcp_ownership(entries, scopes))
     production = set()
     owners = set()
     for ks, docs in entries:

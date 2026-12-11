@@ -1,16 +1,14 @@
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: gitea-mcp-private-origin
+  name: gitea-mcp-private-readonly-origin
   namespace: gitea-mcp-private
 spec:
   endpointSelector:
     matchLabels:
       app: gitea-mcp-private
-    matchExpressions:
-      - key: io.cilium.k8s.policy.serviceaccount
-        operator: In
-        values: [gitea-mcp-private-readonly, gitea-mcp-private-development]
+      mcp-profile: readonly
+      io.cilium.k8s.policy.serviceaccount: gitea-mcp-private-readonly
   ingress:
     - fromEndpoints:
         - matchLabels:
