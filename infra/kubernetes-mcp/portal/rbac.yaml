@@ -6,27 +6,13 @@ metadata:
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRoleBinding
 metadata:
-  name: kubernetes-mcp-portal
-  namespace: diagnostics
-rules:
-  - apiGroups: [""]
-    resources: [pods, events]
-    verbs: [get, list]
-  - apiGroups: [apps]
-    resources: [deployments]
-    verbs: [get, list]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: kubernetes-mcp-portal
-  namespace: diagnostics
+  name: kubernetes-mcp-portal-diagnostics
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: kubernetes-mcp-portal
+  kind: ClusterRole
+  name: kubernetes-mcp-diagnostics
 subjects:
   - kind: ServiceAccount
     name: kubernetes-mcp-portal
@@ -40,16 +26,44 @@ metadata:
 rules:
   - apiGroups: [kustomize.toolkit.fluxcd.io]
     resources: [kustomizations]
-    verbs: [get, list]
+    verbs: [patch]
   - apiGroups: [helm.toolkit.fluxcd.io]
     resources: [helmreleases]
-    verbs: [get, list]
+    verbs: [patch]
+  - apiGroups: [source.toolkit.fluxcd.io]
+    resources: [gitrepositories]
+    verbs: [patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: kubernetes-mcp-portal
   namespace: flux-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubernetes-mcp-portal
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp-portal
+    namespace: diagnostics-pilot
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: homepage
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [homepage]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubernetes-mcp-portal
+  namespace: homepage
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

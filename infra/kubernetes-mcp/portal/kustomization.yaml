@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - deployment.yaml
   - rbac.yaml
+  - admission.yaml
   - networkpolicy.yaml
   - ../../../secrets/kubernetes-mcp-portal-oauth.enc.yaml
 labels:

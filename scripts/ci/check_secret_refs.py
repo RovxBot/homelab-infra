@@ -10,6 +10,11 @@ ALLOWLIST_NAMES = {
     "sops-age",
     "wireguard-client-conf",
 }
+BOOTSTRAP_REFS = {('gitea-mcp-private', 'gitea-mcp-portal-owner')}
+
+
+def bootstrap_reference(namespace, name):
+    return name in ALLOWLIST_NAMES or (namespace, name) in BOOTSTRAP_REFS
 
 
 def walk(node: object) -> Generator[Dict, None, None]:
@@ -127,7 +132,7 @@ def main(path: str) -> int:
 
     missing = []
     for namespace, name in sorted(refs, key=lambda x: ((x[0] or ""), x[1])):
-        if name in ALLOWLIST_NAMES:
+        if bootstrap_reference(namespace, name):
             continue
         if (namespace, name) in declared:
             continue

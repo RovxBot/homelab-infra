@@ -1,0 +1,78 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: kubernetes-mcp-portal-annotations
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [kustomize.toolkit.fluxcd.io]
+        apiVersions: ['*']
+        operations: [UPDATE]
+        resources: [kustomizations]
+      - apiGroups: [helm.toolkit.fluxcd.io]
+        apiVersions: ['*']
+        operations: [UPDATE]
+        resources: [helmreleases]
+      - apiGroups: [source.toolkit.fluxcd.io]
+        apiVersions: ['*']
+        operations: [UPDATE]
+        resources: [gitrepositories]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [deployments]
+  matchConditions:
+    - name: portal-identity
+      expression: request.userInfo.username == 'system:serviceaccount:diagnostics-pilot:kubernetes-mcp-portal'
+  variables:
+    - name: restart
+      expression: request.resource.group == 'apps'
+    - name: oldMetadata
+      expression: "variables.restart ? oldObject.spec.template.metadata : oldObject.metadata"
+    - name: newMetadata
+      expression: "variables.restart ? object.spec.template.metadata : object.metadata"
+    - name: oldAnnotations
+      expression: "has(variables.oldMetadata.annotations) ? variables.oldMetadata.annotations : {}"
+    - name: newAnnotations
+      expression: "has(variables.newMetadata.annotations) ? variables.newMetadata.annotations : {}"
+    - name: annotation
+      expression: "variables.restart ? 'kubectl.kubernetes.io/restartedAt' : 'reconcile.fluxcd.io/requestedAt'"
+  validations:
+    - expression: >-
+        object.metadata.?labels == oldObject.metadata.?labels &&
+        object.metadata.?finalizers == oldObject.metadata.?finalizers &&
+        object.metadata.?ownerReferences == oldObject.metadata.?ownerReferences &&
+        (variables.restart ? object.metadata.?annotations == oldObject.metadata.?annotations : true)
+      message: The Portal may only change the operation annotation.
+    - expression: >-
+        variables.annotation in variables.newAnnotations &&
+        variables.newAnnotations[variables.annotation].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$') &&
+        variables.oldAnnotations.all(k, k == variables.annotation ||
+          (k in variables.newAnnotations && variables.newAnnotations[k] == variables.oldAnnotations[k])) &&
+        variables.newAnnotations.all(k, k == variables.annotation || k in variables.oldAnnotations)
+      message: The Portal must set only the approved timestamp annotation.
+    - expression: >-
+        variables.restart ?
+          request.namespace == 'homepage' && request.name == 'homepage' &&
+          object.spec.template.spec == oldObject.spec.template.spec &&
+          object.spec.template.metadata.?labels == oldObject.spec.template.metadata.?labels &&
+          object.spec.template.metadata.?finalizers == oldObject.spec.template.metadata.?finalizers &&
+          object.spec.template.metadata.?ownerReferences == oldObject.spec.template.metadata.?ownerReferences &&
+          object.spec.?replicas == oldObject.spec.?replicas &&
+          object.spec.selector == oldObject.spec.selector &&
+          object.spec.?strategy == oldObject.spec.?strategy &&
+          object.spec.?minReadySeconds == oldObject.spec.?minReadySeconds &&
+          object.spec.?revisionHistoryLimit == oldObject.spec.?revisionHistoryLimit &&
+          object.spec.?paused == oldObject.spec.?paused &&
+          object.spec.?progressDeadlineSeconds == oldObject.spec.?progressDeadlineSeconds
+        : request.namespace == 'flux-system' && object.spec == oldObject.spec
+      message: The Portal may only reconcile Flux objects or restart the allowlisted Deployment.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: kubernetes-mcp-portal-annotations
+spec:
+  policyName: kubernetes-mcp-portal-annotations
+  validationActions: [Deny, Audit]

@@ -13,6 +13,16 @@ configMapGenerator:
     behavior: merge
     literals:
       - MCP_HOST=gitea-mcp-readonly.internal.cooked.beer
+      - GITEA_READONLY=false
+      - GITEA_TOOLS=get_me,search_repos,search_issues,label_read,label_write,milestone_read,milestone_write,list_issues,issue_read,issue_write,list_pull_requests,pull_request_read,pull_request_write,pull_request_review_write,repo_read,repo_write,get_repository_tree,get_file_contents,get_dir_contents,create_or_update_file,delete_file,branch_read,branch_write,tag_read,tag_write,commit_read,commit_write,release_read,release_write,actions_run_read,actions_run_write
+  - name: gitea-mcp-proxy
+    namespace: gitea-mcp-private
+    behavior: merge
+    files:
+      - owner-gate-main.conf
+      - owner-gate-http.conf.template
+      - owner-gate-server.conf
+      - owner-gate.js
 patches:
   - target: {group: apps, kind: Deployment, name: gitea-mcp-private}
     patch: |
@@ -24,6 +34,35 @@ patches:
         replicas: 1
         template:
           spec:
+            containers:
+              - name: mcp
+              - name: tls
+                args:
+                  - |
+                    for file in owner-gate-main.conf owner-gate-http.conf.template owner-gate-server.conf owner-gate.js; do
+                      test -s "/etc/mcp-proxy/$file"
+                    done
+                    envsubst '$MCP_DNS_RESOLVER $MCP_GITEA_CA' < /etc/mcp-proxy/owner-gate-http.conf.template > /tmp/owner-gate-http.conf
+                    envsubst '$MCP_HOST' < /etc/mcp-proxy/nginx.conf.template > /tmp/nginx.conf
+                    exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+                env:
+                  - name: MCP_DNS_RESOLVER
+                    value: 10.96.0.10
+                  - name: MCP_GITEA_CA
+                    value: /etc/ssl/certs/ca-certificates.crt
+                  - name: MCP_GITEA_ISSUER
+                    value: https://git.cooked.beer
+                  - name: MCP_GITEA_SCOPES
+                    value: read:user write:repository write:issue write:organization
+                  - name: MCP_GITEA_OWNER_ID
+                    valueFrom:
+                      secretKeyRef: {name: gitea-mcp-portal-owner, key: owner-id}
+                  - name: MCP_GITEA_CLIENT_ID
+                    valueFrom:
+                      secretKeyRef: {name: gitea-mcp-portal-owner, key: client-id}
+                  - name: MCP_GITEA_CLIENT_SECRET
+                    valueFrom:
+                      secretKeyRef: {name: gitea-mcp-portal-owner, key: client-secret}
             volumes:
               - name: tls
                 secret:

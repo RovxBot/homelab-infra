@@ -1,0 +1,9 @@
+js_import gate from /etc/mcp-proxy/owner-gate.js;
+js_var $mcp_validated_body;
+js_var $mcp_gate_result;
+js_var $mcp_tool;
+log_format mcp_gate escape=json '{"time":"$time_iso8601","gate":"$mcp_gate_result","tool":"$mcp_tool","status":$status}';
+resolver $MCP_DNS_RESOLVER valid=30s;
+js_fetch_timeout 5s;
+js_fetch_max_response_buffer_size 16k;
+js_fetch_trusted_certificate $MCP_GITEA_CA;

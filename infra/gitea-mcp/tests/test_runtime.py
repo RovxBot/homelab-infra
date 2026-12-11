@@ -22,12 +22,12 @@ from urllib.request import (
 
 import yaml
 
-from test_manifests import MCP, PROFILES, READ_TOOLS, ROOT, profile_config, render, resource
+from test_manifests import FULL_SCOPE, FULL_TOOLS, MCP, ROOT, profile_config, render, resource
 
 
 CALLBACK = "https://oauth-callbacks.cloudflareaccess.com/cdn-cgi/access/outbound-oauth-callback"
 READ_SCOPE = "read:user read:repository read:issue"
-DEV_SCOPE = "read:user read:repository write:issue"
+PROFILE = "readonly"  # The deployed origin keeps its existing resource names.
 PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource/mcp"
 
 
@@ -64,7 +64,7 @@ class RuntimeTests(unittest.TestCase):
         cls.prefix = "gitea-mcp-test-" + secrets.token_hex(4)
         cls.network = command("docker", "network", "create", cls.prefix)
         cls.addClassCleanup(command, "docker", "network", "rm", cls.network)
-        cls.deployments = {profile: render(MCP / profile) for profile in PROFILES}
+        cls.documents = render(MCP / PROFILE)
 
         gitea = resource(yaml.safe_load_all((ROOT / "apps/gitea/helmrelease.yaml").read_text()), "HelmRelease")
         image = gitea["spec"]["values"]["image"]
@@ -105,15 +105,20 @@ class RuntimeTests(unittest.TestCase):
                                    payload={"name": "sandbox", "private": True, "auto_init": True})
         if status != 201:
             raise AssertionError(f"fixture repository creation returned {status}")
-        cls.tokens = {
-            "readonly": cls.authorize(owner, READ_SCOPE),
-            "development": cls.authorize(owner, DEV_SCOPE),
-            "outsider": cls.authorize(outsider, DEV_SCOPE),
-        }
-        cls.endpoints = {
-            profile: cls.start_origin(profile, docs, forge_tls / "tls.crt")
-            for profile, docs in cls.deployments.items()
-        }
+        status, _, body = cls.request("/api/v1/user", credentials=owner)
+        if status != 200:
+            raise AssertionError("fixture owner account could not be resolved")
+        cls.owner_id = str(json.loads(body)["id"])
+        status, _, _ = cls.request("/api/v1/user/repos", credentials=outsider,
+                                   payload={"name": "private", "private": True, "auto_init": True})
+        if status != 201:
+            raise AssertionError("fixture outsider repository could not be created")
+        cls.owner_credentials = owner
+        cls.app = cls.register_app(owner, "portal")
+        cls.owner_grant = cls.authorize(owner, FULL_SCOPE, cls.app)
+        cls.outsider_grant = cls.authorize(outsider, FULL_SCOPE, cls.app)
+        cls.wrong_app = cls.authorize(owner, FULL_SCOPE, cls.register_app(owner, "other"))
+        cls.endpoint = cls.start_origin(PROFILE, cls.documents, forge_tls / "tls.crt")
 
     @classmethod
     def run_container(cls, name, *args):
@@ -155,16 +160,19 @@ class RuntimeTests(unittest.TestCase):
             return response.code, response.headers, response.read().decode()
 
     @classmethod
-    def authorize(cls, credentials, scope):
+    def register_app(cls, credentials, name):
         status, _, body = cls.request("/api/v1/user", credentials=credentials)
         if status != 200 or json.loads(body)["is_admin"]:
             raise AssertionError("OAuth fixture user must be an authenticated non-admin")
         status, _, body = cls.request("/api/v1/user/applications/oauth2", credentials=credentials,
-                                      payload={"name": scope, "redirect_uris": [CALLBACK],
+                                      payload={"name": name, "redirect_uris": [CALLBACK],
                                                "confidential_client": True})
         if status != 201:
             raise AssertionError(f"fixture OAuth registration returned {status}")
-        app = json.loads(body)
+        return json.loads(body)
+
+    @classmethod
+    def authorize(cls, credentials, scope, app):
         verifier = secrets.token_urlsafe(40)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         state = secrets.token_urlsafe(24)
@@ -195,7 +203,7 @@ class RuntimeTests(unittest.TestCase):
         })
         if status != 200:
             raise AssertionError(f"OAuth token exchange returned {status}")
-        return json.loads(body)["access_token"]
+        return json.loads(body)
 
     @classmethod
     def start_origin(cls, profile, docs, forge_ca):
@@ -204,8 +212,10 @@ class RuntimeTests(unittest.TestCase):
         mcp, tls = resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"]
         root = cls.folder / profile
         root.mkdir()
-        config_path = root / "nginx.conf.template"
-        config_path.write_text(resource(docs, "ConfigMap", "gitea-mcp-proxy-")["data"]["nginx.conf.template"])
+        proxy_config = root / "proxy"
+        proxy_config.mkdir()
+        for name, content in resource(docs, "ConfigMap", "gitea-mcp-proxy-")["data"].items():
+            (proxy_config / name).write_text(content)
         projection = root / "projection"
         projection.mkdir()
         for serial in (1, 2):
@@ -235,7 +245,12 @@ class RuntimeTests(unittest.TestCase):
         cls.run_container(
             f"{profile}-tls", "--network", f"container:{server}", *restrictions,
             "--tmpfs", "/tmp:mode=1777,size=16m", "-e", f"MCP_HOST={host}",
-            "-v", f"{config_path}:/etc/mcp-proxy/nginx.conf.template:ro",
+            "-e", f"MCP_GITEA_ISSUER={cls.issuer}", "-e", "MCP_DNS_RESOLVER=127.0.0.11",
+            "-e", f"MCP_GITEA_SCOPES={FULL_SCOPE}", "-e", f"MCP_GITEA_OWNER_ID={cls.owner_id}",
+            "-e", f"MCP_GITEA_CLIENT_ID={cls.app['client_id']}",
+            "-e", f"MCP_GITEA_CLIENT_SECRET={cls.app['client_secret']}",
+            "-e", "MCP_GITEA_CA=/forge-ca.crt", "-v", f"{forge_ca}:/forge-ca.crt:ro",
+            "-v", f"{proxy_config}:/etc/mcp-proxy:ro",
             "-v", f"{volume}:/etc/mcp-tls:ro", "--entrypoint", tls["command"][0],
             tls["image"], *tls["command"][1:], *tls["args"],
         )
@@ -266,8 +281,8 @@ class RuntimeTests(unittest.TestCase):
         head, _, body = response.partition("\n\n")
         return int(head.split()[1]), head.lower(), body
 
-    def rpc(self, profile, token, method, **params):
-        status, _, body = self.origin_request(self.endpoints[profile], "/mcp", token, {
+    def rpc(self, token, method, **params):
+        status, _, body = self.origin_request(self.endpoint, "/mcp", token, {
             "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
         })
         self.assertEqual(status, 200)
@@ -276,70 +291,79 @@ class RuntimeTests(unittest.TestCase):
         return json.loads(body)
 
     def test_tls_metadata_and_unauthenticated_requests(self):
-        for profile, endpoint in self.endpoints.items():
-            with self.subTest(profile=profile):
-                host = endpoint[0]
-                bare_status, _, bare_body = self.origin_request(endpoint, PROTECTED_RESOURCE_PATH.removesuffix("/mcp"))
-                status, _, body = self.origin_request(endpoint, PROTECTED_RESOURCE_PATH)
-                self.assertEqual((bare_status, status), (200, 200))
-                metadata = json.loads(body)
-                self.assertEqual(json.loads(bare_body), metadata)
-                self.assertEqual(metadata["resource"], f"https://{host}/mcp")
-                self.assertEqual(metadata["authorization_servers"], [self.issuer])
-                self.assertEqual(metadata["bearer_methods_supported"], ["header"])
-                prefix = "read" if profile == "readonly" else "write"
-                self.assertEqual(set(metadata["scopes_supported"]), {
-                    f"{prefix}:{scope}" for scope in (
-                        "repository", "issue", "user", "organization", "notification", "package", "misc",
-                    )
-                })
-                status, headers, _ = self.origin_request(endpoint, "/mcp")
-                self.assertEqual(status, 401)
-                self.assertIn(f'resource_metadata="https://{host}{PROTECTED_RESOURCE_PATH}"', headers)
-                self.assertEqual(self.origin_request(endpoint, "/mcp", "invalid-fixture-token")[0], 401)
-                self.assertEqual(self.origin_request(endpoint, "/healthz")[0], 404)
-                self.assertEqual(self.origin_request(endpoint, "/livez")[0], 404)
-                pod = resource(self.deployments[profile], "Deployment")["spec"]["template"]["spec"]
-                tls = next(container for container in pod["containers"] if container["name"] == "tls")
-                for probe in ("readinessProbe", "livenessProbe"):
-                    command("docker", "exec", f"{self.prefix}-{profile}-tls", *tls[probe]["exec"]["command"])
-                self.assertEqual(self.origin_request(endpoint, "/login/oauth/access_token")[0], 404)
-                self.assertEqual(self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, http_host="wrong.invalid")[0], 421)
-                with self.assertRaisesRegex(AssertionError, "curl --silent failed with status 35"):
-                    self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, sni="wrong.invalid")
+        endpoint = self.endpoint
+        host = endpoint[0]
+        bare_status, _, bare_body = self.origin_request(endpoint, PROTECTED_RESOURCE_PATH.removesuffix("/mcp"))
+        status, _, body = self.origin_request(endpoint, PROTECTED_RESOURCE_PATH)
+        self.assertEqual((bare_status, status), (200, 200))
+        metadata = json.loads(body)
+        self.assertEqual(json.loads(bare_body), metadata)
+        self.assertEqual(metadata["resource"], f"https://{host}/mcp")
+        self.assertEqual(metadata["authorization_servers"], [self.issuer])
+        self.assertEqual(metadata["bearer_methods_supported"], ["header"])
+        self.assertEqual(set(metadata["scopes_supported"]), set(FULL_SCOPE.split()))
+        status, headers, _ = self.origin_request(endpoint, "/mcp")
+        self.assertEqual(status, 401)
+        self.assertIn(f'resource_metadata="https://{host}{PROTECTED_RESOURCE_PATH}"', headers)
+        self.assertIn(f'scope="{FULL_SCOPE}"', headers)
+        for token in ("invalid-fixture-token", self.owner_grant["refresh_token"], self.wrong_app["access_token"]):
+            self.assertEqual(self.origin_request(endpoint, "/mcp", token)[0], 401)
+        self.assertEqual(self.origin_request(endpoint, "/mcp", self.outsider_grant["access_token"])[0], 403)
+        for path in ("/healthz", "/livez", "/login/oauth/access_token", "/login/oauth/introspect"):
+            self.assertEqual(self.origin_request(endpoint, path)[0], 404)
+        pod = resource(self.documents, "Deployment")["spec"]["template"]["spec"]
+        tls = next(container for container in pod["containers"] if container["name"] == "tls")
+        for probe in ("readinessProbe", "livenessProbe"):
+            command("docker", "exec", f"{self.prefix}-{PROFILE}-tls", *tls[probe]["exec"]["command"])
+        self.assertEqual(self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, http_host="wrong.invalid")[0], 421)
+        with self.assertRaisesRegex(AssertionError, "curl --silent failed with status 35"):
+            self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, sni="wrong.invalid")
 
     def test_catalog_and_gitea_authorization(self):
+        token = self.owner_grant["access_token"]
         target = {"owner": "fixture-owner", "repo": "sandbox"}
-        for profile in PROFILES:
-            with self.subTest(profile=profile):
-                token = self.tokens[profile]
-                initialized = self.rpc(profile, token, "initialize", protocolVersion="2025-11-25",
-                                       capabilities={}, clientInfo={"name": "fixture", "version": "1"})
-                self.assertIn("serverInfo", initialized["result"])
-                result = self.rpc(profile, token, "tools/list")["result"]
-                tools = READ_TOOLS | ({"issue_write"} if profile == "development" else set())
-                self.assertEqual({tool["name"] for tool in result["tools"]}, tools)
-                who = self.rpc(profile, token, "tools/call", name="get_me", arguments={})
-                self.assertIn("fixture-owner", json.dumps(who["result"]))
+        initialized = self.rpc(token, "initialize", protocolVersion="2025-11-25",
+                               capabilities={}, clientInfo={"name": "fixture", "version": "1"})
+        self.assertIn("serverInfo", initialized["result"])
+        result = self.rpc(token, "tools/list")["result"]
+        self.assertEqual({tool["name"] for tool in result["tools"]}, FULL_TOOLS)
+        who = self.rpc(token, "tools/call", name="get_me", arguments={})
+        self.assertIn("fixture-owner", json.dumps(who["result"]))
         write = {"method": "create", "title": "fixture issue", **target}
-        self.assertIn("error", self.rpc("readonly", self.tokens["development"], "tools/call",
-                                        name="issue_write", arguments=write))
-        for key in ("readonly", "outsider"):
-            result = self.rpc("development", self.tokens[key], "tools/call",
-                              name="issue_write", arguments=write)
-            self.assertIs(result["result"]["isError"], True)
-        result = self.rpc("development", self.tokens["development"], "tools/call",
-                          name="issue_write", arguments=write)
-        self.assertFalse(result["result"].get("isError", False))
-        write_path = "/api/v1/repos/fixture-owner/sandbox/contents/fixture.txt"
-        status, _, _ = self.request(write_path, token=self.tokens["development"],
-                                    payload={"content": "Zml4dHVyZQ==", "message": "fixture"})
-        self.assertEqual(status, 403)
+        result = self.rpc(token, "tools/call", name="issue_write", arguments=write)
+        self.assertFalse(result["result"].get("isError", False), result)
+        write.update(owner="fixture-outsider", repo="private")
+        result = self.rpc(token, "tools/call", name="issue_write", arguments=write)
+        self.assertIs(result["result"]["isError"], True)
+
+        for tool, arguments in (
+            ("issue_read", {"method": "download_attachment", "output_path": "/dev/shm/attachment"}),
+            ("release_read", {"method": "download_asset"}),
+            ("actions_run_read", {"method": "download_job_log"}),
+            ("actions_run_read", {"method": "download_artifact"}),
+            ("repo_write", {"method": "delete_branch_protection"}),
+            ("pull_request_write", {"method": "merge", "force_merge": True}),
+        ):
+            with self.subTest(tool=tool, arguments=arguments):
+                status, _, body = self.origin_request(self.endpoint, "/mcp", token, {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": tool, "arguments": {**target, **arguments}},
+                })
+                self.assertEqual(status, 403)
+                self.assertEqual(json.loads(body), {"error": "operation_outside_mcp_policy"})
+
+    def test_wrong_scope_denied_and_can_be_reauthorized(self):
+        narrow = self.authorize(self.owner_credentials, READ_SCOPE, self.app)
+        try:
+            self.assertEqual(self.origin_request(self.endpoint, "/mcp", narrow["access_token"])[0], 403)
+        finally:
+            refreshed = self.authorize(self.owner_credentials, FULL_SCOPE, self.app)
+            self.owner_grant.update(refreshed)
 
     def test_projected_keypair_rotation(self):
-        endpoint = self.endpoints["readonly"]
+        endpoint = self.endpoint
         projection = endpoint[3]
-        tls = resource(self.deployments["readonly"], "Deployment")["spec"]["template"]["spec"]["containers"][1]
+        tls = resource(self.documents, "Deployment")["spec"]["template"]["spec"]["containers"][1]
         command("docker", "run", "--rm", "--network", "none", "--user", "0:0",
                 "-v", f"{self.prefix}-readonly-tls:/keys", "--entrypoint", "/bin/sh",
                 tls["image"], "-ec", "cd /keys && ln -s generation-2 ..next && mv -T ..next ..data")
@@ -348,5 +372,5 @@ class RuntimeTests(unittest.TestCase):
         with socket.create_connection(("127.0.0.1", int(port)), timeout=5) as connection:
             with context.wrap_socket(connection, server_hostname=host) as connection:
                 self.assertEqual(connection.getpeercert()["serialNumber"], "02")
-        result = self.rpc("readonly", self.tokens["readonly"], "tools/call", name="get_me", arguments={})
+        result = self.rpc(self.owner_grant["access_token"], "tools/call", name="get_me", arguments={})
         self.assertIn("fixture-owner", json.dumps(result["result"]))

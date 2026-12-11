@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from check_secret_refs import ALLOWLIST_NAMES, production_refs_from_doc
+from check_secret_refs import bootstrap_reference, production_refs_from_doc
 from kustomize_inputs import InputError, production_entries, render_roots
 
 # Kubernetes API scope contracts, keyed by group/kind, never inferred from a
@@ -333,7 +333,7 @@ def validate(entries):
             errors.append(f'Conflicting Certificate Secret producers: {ref}')
     generated_references = []
     for owner, identity, (ns, name) in refs:
-        if name in ALLOWLIST_NAMES or (ns, name) in declared:
+        if bootstrap_reference(ns, name) or (ns, name) in declared:
             continue
         producers = certificate_outputs.get((ns, name), [])
         if len(producers) == 1:
@@ -362,7 +362,7 @@ def validate(entries):
         'secretReferenceCount': len(refs),
         'certificateGeneratedReferences': generated_references,
         'allowlistedReferences': [{'owner': owner, 'resource': identity, 'namespace': ns, 'name': name}
-                                 for owner, identity, (ns, name) in refs if name in ALLOWLIST_NAMES],
+                                 for owner, identity, (ns, name) in refs if bootstrap_reference(ns, name)],
     }
     return sorted(set(errors)), receipt
 
