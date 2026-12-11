@@ -1,0 +1,55 @@
+{
+  "status": "qualification-only",
+  "version": "5.0.1",
+  "sourceCommit": "082610631e11bef530bb3fb2b5d8bae7fe54ce51",
+  "chart": {
+    "repository": "https://raw.githubusercontent.com/stackrox/helm-charts/main/opensource/",
+    "name": "stackrox-operator",
+    "version": "5.0.1",
+    "indexAdvertisedSha256": "e3dcf364c24709fb90b8d32ad873771b01d145d49e1ed16d26451f9ec57654e6"
+  },
+  "capacitySnapshot": {
+    "date": "2026-12-11",
+    "nodeCount": 8,
+    "allocatableCpuMillis": 39600,
+    "allocatableMemoryMi": 98146,
+    "requestCpuMillis": 18942,
+    "requestMemoryMi": 42104,
+    "conservativeN1AvailableCpuMillis": 8708,
+    "conservativeN1AvailableMemoryMi": 24530,
+    "buildReserveQualified": false,
+    "storageRebuildQualified": false
+  },
+  "operatorReserve": {
+    "cpuMillis": 250,
+    "memoryMi": 512,
+    "qualification": "estimate; replace with rendered resources"
+  },
+  "expected": {
+    "cpuMillis": 6160,
+    "memoryMi": 19200,
+    "logicalStorageGi": 150,
+    "nominalReplicaStorageGi": 450
+  },
+  "gates": {
+    "archiveHashVerified": false,
+    "crdSchemaValidated": false,
+    "generatedResourcesValidated": false,
+    "disposableOperatorReconciled": false,
+    "talosCoreBpfVerified": false,
+    "admissionNonEnforcingVerified": false,
+    "networkIsolationVerified": false,
+    "nodeFailurePlacementVerified": false,
+    "peakBuildReserveVerified": false,
+    "storageRecoveryVerified": false,
+    "productionActivationApproved": false
+  },
+  "notes": [
+    "Inert fixtures only, not a Flux root or a deployment instruction.",
+    "Resource overrides below upstream defaults are experiments, not supported minimums or measured consumption.",
+    "Same-namespace Scanner V4 AutoSense must not create another scanner stack. Verify private registry scans.",
+    "Operator reserve is provisional; generated ancillary workloads, pod overhead, replicas and resource limits require independent qualification.",
+    "Admission enforcement Disabled and failurePolicy Ignore; the operator may still create admission infrastructure. Verify actual webhook configuration and non-interference. No Kyverno weakening.",
+    "No production change; preserve legacy coverage and existing Longhorn backups. No credentials included."
+  ]
+}
