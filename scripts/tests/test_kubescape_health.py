@@ -235,14 +235,22 @@ print(int(value.timestamp()) if args[-1] == '+%s' else value.strftime('%Y-%m-%dT
         self.assertNotIn('publisher_stages_health()', deployment)
         self.assertNotIn('kubescape-assessment-status', deployment)
 
-    def test_reader_can_get_only_the_named_status_configmap(self):
-        resources = list(yaml.safe_load_all((ROOT / 'infra/kubescape/recurring/rbac.yaml').read_text()))
-        role = next(r for r in resources if r['kind'] == 'Role' and r['metadata']['name'] == 'pod-report-assessment-status')
-        self.assertEqual(role['metadata']['namespace'], 'kubescape')
-        self.assertEqual(role['rules'], [{'apiGroups': [''], 'resources': ['configmaps'],
-                                         'resourceNames': ['kubescape-assessment-status'], 'verbs': ['get']}])
-        binding = next(r for r in resources if r['kind'] == 'RoleBinding' and r['metadata']['name'] == role['metadata']['name'])
-        self.assertEqual(binding['subjects'], [{'kind': 'ServiceAccount', 'name': 'pod-report', 'namespace': 'homepage'}])
+    def test_retired_status_configmap_reader_permissions_are_absent(self):
+        self.assertFalse((ROOT / "infra/kubescape").exists())
+        resources = list(yaml.safe_load_all((ROOT / "infra/pod-report/rbac.yaml").read_text()))
+        role = next(r for r in resources if r["kind"] == "ClusterRole")
+        self.assertEqual(role["metadata"]["name"], "pod-report-read")
+        for rule in role["rules"]:
+            self.assertEqual(rule["verbs"], ["list"])
+            self.assertNotIn("configmaps", rule["resources"])
+            self.assertNotIn("secrets", rule["resources"])
+            self.assertNotIn("*", rule["resources"])
+            self.assertNotIn("*", rule["apiGroups"])
+        binding = next(r for r in resources if r["kind"] == "ClusterRoleBinding")
+        self.assertEqual(binding["roleRef"]["name"], role["metadata"]["name"])
+        self.assertEqual(binding["subjects"], [
+            {"kind": "ServiceAccount", "name": "pod-report", "namespace": "homepage"}])
+        self.assertFalse(any("kubescape" in str(r) for r in resources))
 
 
 if __name__ == '__main__':

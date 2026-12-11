@@ -274,8 +274,6 @@ RULE_GUIDANCE = {
         ("infra/kyverno-policies/policies/workloads.yaml", "Add application-appropriate health probes as required by the exact rule; test startup and failure behavior."),
     ("platform-namespace-standards", "require-psa-and-owner-labels"):
         ("infra/kyverno-policies/policies/namespace.yaml", "Review namespace ownership and PSA labels against the workload's reviewed security requirements. Do not lower PSA merely to clear the report."),
-    ("kubescape-runtime-boundary", "validation"):
-        ("infra/kubescape/runtime/admission.yaml", "Historical retired Kubescape finding. Review the retirement disposition; do not restore the agent or its exception to clear the report."),
 }
 
 

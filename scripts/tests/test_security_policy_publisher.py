@@ -99,6 +99,20 @@ class PolicyPublisherTests(unittest.TestCase):
                            {"status":"Persistent failure"})
         self.assertIn("not established by this report",P.render_policy(item)[1])
 
+    def test_retired_boundary_is_not_actionable_and_never_publishes(self):
+        self.assertNotIn(("kubescape-runtime-boundary", "validation"), P.RULE_GUIDANCE)
+        finding = {"source": "KyvernoValidatingPolicy", "policy": "kubescape-runtime-boundary",
+                   "rule": "validation", "timestamp": "2026-11-22T10:00:00Z"}
+        self.assertEqual(P.canonical_identity(finding), ("kubescape-runtime-boundary", "validation"))
+        report = {"scope": {"kind": "Deployment", "name": "private-app", "namespace": "private"},
+                  "results": [finding]}
+        read = lambda path: {"items": [report] if path.endswith("/policyreports") else []}
+        for result in ("fail", "pass", "skip", "error"):
+            with self.subTest(result=result):
+                finding["result"] = result
+                self.assertEqual(P.load_observations(read, NOW, NOW), ({}, {}, set()))
+                self.assertEqual(P.policy_items(read, NOW), [])
+
     def test_budget_deferral_does_not_hide_other_policy_updates(self):
         from unittest.mock import Mock
         writer=Mock()
