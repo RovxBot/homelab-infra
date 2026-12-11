@@ -189,7 +189,7 @@ class ManifestTests(unittest.TestCase):
                 tls, = (vol["secret"] for vol in pod["volumes"] if vol["name"] == "tls")
                 self.assertEqual(tls["secretName"], tls_name)
 
-    def test_flux_certificate_preparation_requires_separate_activation(self):
+    def test_flux_certificate_issuance_phases_are_active_and_ordered(self):
         flux = render(ROOT / "clusters/home")
         dependencies = {
             "namespace": ["kyverno-policies"],
@@ -206,7 +206,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertCountEqual(spec["dependsOn"], [{"name": name} for name in prerequisites])
                 self.assertIs(spec["wait"], True)
                 self.assertIs(spec["prune"], True)
-                self.assertIs(spec.get("suspend", False), phase != "namespace")
+                self.assertIs(spec.get("suspend", False), False)
                 if phase in ("issuer", "certificate"):
                     self.assertEqual(spec["healthCheckExprs"], [{
                         "apiVersion": "cert-manager.io/v1",

@@ -38,12 +38,12 @@ def isolated_mcp_policies():
     ]
 
 
-def gitea_mcp_preparation():
+def gitea_mcp_certificate_owners():
     entries = []
-    for phase, (group, kind, namespace, name) in graph.GITEA_MCP_PREPARATION.items():
+    for phase, (group, kind, namespace, name) in graph.GITEA_MCP_CERT_RESOURCES.items():
         docs = [resource(kind, name, namespace or None, f'{group}/v1' if group else 'v1')]
         entries.append(owner(f'gitea-mcp-private-{phase}', docs,
-                             path=f'./{graph.GITEA_MCP_CERT_ROOT}/{phase}', suspend=phase != 'namespace'))
+                             path=f'./{graph.GITEA_MCP_CERT_ROOT}/{phase}'))
     return entries
 
 
@@ -179,7 +179,7 @@ class CombinedGraphTests(unittest.TestCase):
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         rendered[portal_root] = [portal]
         portal_owner = owner('kubernetes-mcp-portal', [portal], path='./' + portal_root, suspend=False)
-        approved = wotlk() + gitea_mcp_preparation() + [portal_owner]
+        approved = wotlk() + gitea_mcp_certificate_owners() + [portal_owner]
         self.assertEqual(graph.validate_isolation(rendered, approved), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
@@ -193,6 +193,9 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('coredns-connectivity', [], path='./' + coredns_root),
                       owner('infrastructure', [coredns_policy]),
                       owner('private-gitea-mcp', [], path='./' + gitea_root + '/readonly'),
+                      owner('private-gitea-mcp', [], path='./' + gitea_root + '/development'),
+                      owner('infrastructure', rendered[gitea_root + '/readonly']),
+                      owner('infrastructure', rendered[gitea_root + '/development']),
                       owner('cloudflared-mcp', [gitea_policy]),
                       owner('infrastructure', [backup_policy]),
                       owner('backup-connectivity', [], path='./' + backup_root),
@@ -228,12 +231,12 @@ class CombinedGraphTests(unittest.TestCase):
             with self.subTest(entry=entry):
                 self.assertTrue(graph.validate_isolation(rendered, approved + [entry]))
 
-    def test_gitea_preparation_requires_exact_suspended_owners_and_resources(self):
-        reviewed = gitea_mcp_preparation()
+    def test_gitea_certificate_ownership_requires_exact_owners_and_resources(self):
+        reviewed = gitea_mcp_certificate_owners()
         scopes = graph.scopes_for(doc for _, docs in reviewed for doc in docs)
 
         def errors(entries):
-            return graph.validate_gitea_mcp_preparation(entries, scopes)
+            return graph.validate_gitea_mcp_certificate_ownership(entries, scopes)
 
         self.assertEqual(errors(reviewed), [])
         for index, (ks, docs) in enumerate(reviewed):
@@ -251,10 +254,9 @@ class CombinedGraphTests(unittest.TestCase):
                     reviewed + [owner('unexpected-copy', docs)],
                 ):
                     self.assertTrue(errors(entries))
-                if ks['spec']['suspend']:
-                    resumed = copy.deepcopy(ks)
-                    resumed['spec']['suspend'] = False
-                    self.assertTrue(errors(others + [(resumed, docs)]))
+                suspended = copy.deepcopy(ks)
+                suspended['spec']['suspend'] = True
+                self.assertEqual(errors(others + [(suspended, docs)]), [])
 
         for kind, api in [('Deployment', 'apps/v1'), ('Service', 'v1'), ('CiliumNetworkPolicy', 'cilium.io/v2')]:
             with self.subTest(extra_kind=kind):
