@@ -1,4 +1,4 @@
-"""Retirement candidate guard: retain storage, remove active scanners, preserve independent policy reporting."""
+"""Permanent decommission guard: no scanner claims or workloads; preserve independent policy reporting."""
 from pathlib import Path
 import unittest
 import yaml
@@ -18,14 +18,14 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertTrue(child["spec"]["prune"])
         retained = read("infra/kubescape/kustomization.yaml")
         self.assertEqual(set(retained["resources"]), {
-            "namespace.yaml", "receiver/acceptance-namespace.yaml", "retained-receiver-state.yaml"})
+            "namespace.yaml", "receiver/acceptance-namespace.yaml"})
         self.assertNotIn("configMapGenerator", retained)
         for path in ("namespace.yaml", "receiver/acceptance-namespace.yaml"):
             namespace = read("infra/kubescape/" + path)
             self.assertEqual(namespace["kind"], "Namespace")
             self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
 
-    def test_state_and_policy_reporters(self):
+    def test_historical_claims_are_not_recreated_and_policy_reporters_retained(self):
         for path, name, size in (
             ("infra/kubescape/retained-receiver-state.yaml", "security-receiver-state", "256Mi"),
             ("infra/observability/security-incident-publisher/workload.yaml", "security-incident-publisher-state", "128Mi"),
@@ -37,6 +37,8 @@ class KubescapeRetirementTest(unittest.TestCase):
             self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], size)
             self.assertEqual(claim["spec"]["storageClassName"], "longhorn")
         shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
+        self.assertNotIn("workload.yaml", shared["resources"])
+        self.assertNotIn("retained-receiver-state.yaml", read("infra/kubescape/kustomization.yaml")["resources"])
         self.assertIn("policy-workload.yaml", shared["resources"])
         self.assertIn("admission-workload.yaml", shared["resources"])
 

@@ -1167,6 +1167,9 @@ class PrivateDestinationTests(unittest.TestCase):
 
     def test_old_public_databases_not_reused_and_credential_isolated(self):
         import yaml
+        shared = yaml.safe_load((SOURCE.parent/"kustomization.yaml").read_text())
+        self.assertNotIn("workload.yaml", shared["resources"])
+        # Retired claim fixture remains test-only; no desired-state reference.
         manifest=list(yaml.safe_load_all((SOURCE.parent/"workload.yaml").read_text()))
         claim, = manifest
         self.assertEqual(claim["kind"], "PersistentVolumeClaim")

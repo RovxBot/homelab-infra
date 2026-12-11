@@ -1,9 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-# Retirement stage: preserve namespaces and receiver state; no executable scanner resources.
-# Helm-owned PVCs are configured with resource-policy keep in the previous release.
-# Verify actual live retention annotations and backup evidence before merge.
+# Permanent decommission: retain namespace boundaries temporarily, but stop
+# managing the retired receiver claim before explicit identity-scoped disposal.
+# The historical claim keeps prune protection; do not race Flux with deletion.
 resources:
   - namespace.yaml
   - receiver/acceptance-namespace.yaml
-  - retained-receiver-state.yaml

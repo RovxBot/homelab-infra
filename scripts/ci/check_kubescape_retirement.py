@@ -17,8 +17,7 @@ def require(condition, message):
 
 def main(directory):
     retained = docs(directory / "retained.yaml")
-    expected = {("Namespace", "", "kubescape"), ("Namespace", "", "kubescape-runtime-test"),
-                ("PersistentVolumeClaim", "kubescape", "security-receiver-state")}
+    expected = {("Namespace", "", "kubescape"), ("Namespace", "", "kubescape-runtime-test")}
     require(len(retained) == len(expected) and set(map(ident, retained)) == expected,
             "Unexpected scanner or missing retained resource")
     for d in retained:
@@ -32,7 +31,9 @@ def main(directory):
     require(("CronJob", "monitoring", "security-incident-publisher") not in by_id, "Publisher still active")
     for name in ("security-policy-publisher", "security-admission-observer"):
         require(("CronJob", "monitoring", name) in by_id, "Independent reporter missing")
-    for name in ("security-incident-publisher-state", "security-policy-publisher-state", "security-admission-observer-state"):
+    require(("PersistentVolumeClaim", "monitoring", "security-incident-publisher-state") not in by_id,
+            "Retired native publisher claim still managed")
+    for name in ("security-policy-publisher-state", "security-admission-observer-state"):
         claim = by_id[("PersistentVolumeClaim", "monitoring", name)]
         require(claim["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
                 "Publisher PVC lost retention")
@@ -43,7 +44,7 @@ def main(directory):
                 for entry in receipt["duplicateIdentities"]), "Unexpected duplicate production ownership")
     require(not any(x["name"] == "kubescape-runtime-bindings" for x in receipt["owners"]),
             "Retired runtime owner reachable in production graph")
-    print("Verified rendered retirement boundary, independent reporters and retained claims.")
+    print("Verified namespace-only retirement boundary and independent reporter claims.")
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))
