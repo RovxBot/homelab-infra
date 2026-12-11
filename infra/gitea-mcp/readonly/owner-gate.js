@@ -132,10 +132,12 @@ async function authorize(r) {
     try {
         const credentials = Buffer.from(encodeURIComponent(env.MCP_GITEA_CLIENT_ID) + ":" +
             encodeURIComponent(env.MCP_GITEA_CLIENT_SECRET)).toString("base64");
+        // Gitea's web middleware treats a form field named "token" as a
+        // user credential. The introspection handler reads the JSON body.
         const response = await ngx.fetch(env.MCP_GITEA_ISSUER + "/login/oauth/introspect", {
             method: "POST",
-            headers: {Authorization: "Basic " + credentials, "Content-Type": "application/x-www-form-urlencoded"},
-            body: "token=" + encodeURIComponent(token),
+            headers: {Authorization: "Basic " + credentials, "Content-Type": "application/json"},
+            body: JSON.stringify({token}),
         });
         if (response.status === 200) {
             grant = await response.json();

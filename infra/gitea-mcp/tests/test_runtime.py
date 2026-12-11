@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import (
     HTTPRedirectHandler, HTTPCookieProcessor, HTTPSHandler, Request, build_opener,
 )
@@ -67,7 +67,14 @@ class RuntimeTests(unittest.TestCase):
         cls.documents = render(MCP / PROFILE)
 
         gitea = resource(yaml.safe_load_all((ROOT / "apps/gitea/helmrelease.yaml").read_text()), "HelmRelease")
-        image = gitea["spec"]["values"]["image"]
+        values = gitea["spec"]["values"]
+        image = values["image"]
+        auth_env = []
+        for section in ("service", "oauth2_client", "session"):
+            for key, value in values["gitea"]["config"][section].items():
+                if isinstance(value, bool):
+                    value = json.dumps(value)
+                auth_env.extend(("-e", f"GITEA__{section}__{key}={value}"))
         gitea_image = f"{image['registry']}/{image['repository']}:{image['tag']}-rootless@{image['digest']}"
         cls.issuer = "https://fixture-forge:3000"
         forge_tls = cls.folder / "forge-tls"
@@ -77,7 +84,8 @@ class RuntimeTests(unittest.TestCase):
             "-p", "127.0.0.1::3000", "-v", f"{forge_tls}:/fixture-tls:ro",
             "-e", "GITEA__database__DB_TYPE=sqlite3",
             "-e", "GITEA__security__INSTALL_LOCK=true",
-            "-e", "GITEA__service__DISABLE_REGISTRATION=true",
+            *auth_env,
+            "-e", "SSL_CERT_FILE=/fixture-tls/tls.crt",
             "-e", "GITEA__actions__ENABLED=false",
             "-e", f"GITEA__server__ROOT_URL={cls.issuer}/",
             "-e", "GITEA__server__PROTOCOL=https",
@@ -96,6 +104,19 @@ class RuntimeTests(unittest.TestCase):
             time.sleep(1)
         else:
             raise AssertionError("disposable Gitea fixture did not become ready")
+
+        entra, = (source for source in values["gitea"]["oauth"] if source["name"] == "entra")
+        # Use local OIDC discovery and fixture credentials so Entra availability
+        # does not affect the test. The login-source settings match the release.
+        command("docker", "exec", cls.forge, "gitea", "admin", "auth", "add-oauth",
+                "--name", entra["name"], "--provider", entra["provider"],
+                "--key", "fixture-entra-client", "--secret", secrets.token_urlsafe(24),
+                "--auto-discover-url", cls.issuer + "/.well-known/openid-configuration",
+                "--scopes", entra["scopes"], "--group-claim-name", entra["groupClaimName"],
+                "--admin-group", entra["adminGroup"])
+        status, _, login = cls.request("/explore/repos")
+        if status != 200 or "/user/oauth2/entra" not in login:
+            raise AssertionError("fixture Gitea browsing did not require sign-in with the Entra OIDC source")
 
         # Reserve the first account. All tokens below belong to non-admin users.
         cls.create_user("fixture-bootstrap")
@@ -318,6 +339,40 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, http_host="wrong.invalid")[0], 421)
         with self.assertRaisesRegex(AssertionError, "curl --silent failed with status 35"):
             self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, sni="wrong.invalid")
+
+    def test_json_introspection_authenticates_client_and_returns_exact_grant(self):
+        token = self.owner_grant["access_token"]
+        credentials = tuple(quote(self.app[key], safe="") for key in ("client_id", "client_secret"))
+        status, _, body = self.request("/login/oauth/introspect", credentials=credentials,
+                                       payload={"token": token})
+        self.assertEqual(status, 200)
+        grant = json.loads(body)
+        self.assertIs(grant["active"], True)
+        self.assertEqual(grant["sub"], self.owner_id)
+        self.assertEqual(grant["iss"], self.issuer)
+        self.assertEqual(grant["aud"], [self.app["client_id"]])
+        self.assertCountEqual(grant["scope"].split(), FULL_SCOPE.split())
+
+        status, headers, _ = self.request("/login/oauth/introspect",
+                                          credentials=(credentials[0], "wrong-fixture-secret"),
+                                          payload={"token": token})
+        self.assertEqual(status, 401)
+        self.assertEqual(headers["WWW-Authenticate"], 'Basic realm="Gitea OAuth2"')
+
+    def test_tampered_access_token_is_inactive_and_origin_returns_challenge(self):
+        header, payload, signature = self.owner_grant["access_token"].split(".")
+        first = "A" if signature[0] != "A" else "B"
+        tampered = ".".join((header, payload, first + signature[1:]))
+        credentials = tuple(quote(self.app[key], safe="") for key in ("client_id", "client_secret"))
+        status, _, body = self.request("/login/oauth/introspect", credentials=credentials,
+                                       payload={"token": tampered})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"active": False})
+
+        status, headers, body = self.origin_request(self.endpoint, "/mcp", tampered)
+        self.assertEqual(status, 401)
+        self.assertIn('error="invalid_token"', headers)
+        self.assertEqual(json.loads(body), {"error": "authorization_required"})
 
     def test_catalog_and_gitea_authorization(self):
         token = self.owner_grant["access_token"]
