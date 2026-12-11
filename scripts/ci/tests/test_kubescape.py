@@ -182,7 +182,7 @@ class StagedReleaseTests(unittest.TestCase):
         infrastructure = yaml.safe_load((ROOT / "clusters/home/infrastructure/kustomization.yaml").read_text())
         self.assertNotIn("../../../infra/kubescape", infrastructure["resources"])
         source = yaml.safe_load((ROOT / "infra/kubescape/kustomization.yaml").read_text())
-        baseline = {"namespace.yaml", "receiver/acceptance-namespace.yaml"}
+        baseline = {"namespace.yaml", "acceptance-namespace.yaml"}
         # Retired receiver trust material must not be committed again.
         for filename in ("kustomization.yaml", "security-receiver-ca.enc.yaml", "security-receiver-tls.enc.yaml"):
             self.assertFalse((ROOT / "secrets" / filename).exists())

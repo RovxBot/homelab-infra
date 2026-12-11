@@ -13,8 +13,6 @@ on:
       - secrets/security-receiver-*.enc.yaml
       - secrets/kustomization.yaml
       - scripts/ci/tests/fixtures/retired-kubescape/**
-      - ops/security-receiver/*.sh
-      - scripts/tests/test_security_receiver_deployment.py
       - infra/pod-report/**
       - infra/observability/gatus-helmrelease.yaml
       - scripts/tests/test_kubescape_health.py
@@ -91,7 +89,6 @@ jobs:
       - name: Verify retirement and historical safety contracts
         run: |
           python3 -m unittest discover -s scripts/ci/tests -p 'test_kubescape*.py' -v
-          python3 -m unittest discover -s scripts/tests -p test_security_receiver_deployment.py -v
           python3 -m unittest discover -s scripts/tests -p 'test_grype*.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_kubescape_recurring.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_kubescape_posture_recovery.py' -v
