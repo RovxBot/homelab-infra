@@ -158,6 +158,14 @@ class CombinedGraphTests(unittest.TestCase):
         longhorn_policy = resource('CiliumNetworkPolicy', 'longhorn-manager-connectivity-candidate',
                                    'longhorn-system', 'cilium.io/v2')
         rendered[longhorn_root] = [longhorn_policy]
+        gitea_root = 'infra/gitea-mcp'
+        gitea_policy = resource('CiliumNetworkPolicy', 'cloudflared-mcp-gitea-private-egress',
+                                'cloudflared-mcp', 'cilium.io/v2')
+        rendered[gitea_root + '/foundation'] = [gitea_policy]
+        for profile in ('base', 'readonly', 'development'):
+            rendered[gitea_root + '/' + profile] = [
+                resource('Deployment', 'gitea-mcp-private-' + profile, 'gitea-mcp-private', 'apps/v1'),
+            ]
         portal_root = graph.MCP_PORTAL_ROOT
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         rendered[portal_root] = [portal]
@@ -174,6 +182,8 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('flux-system', [flux_policy]),
                       owner('coredns-connectivity', [], path='./' + coredns_root),
                       owner('infrastructure', [coredns_policy]),
+                      owner('private-gitea-mcp', [], path='./' + gitea_root + '/readonly'),
+                      owner('cloudflared-mcp', [gitea_policy]),
                       owner('infrastructure', [backup_policy]),
                       owner('backup-connectivity', [], path='./' + backup_root),
                       owner('cert-manager-connectivity', [], path='./' + cert_manager_root),

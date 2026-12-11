@@ -1,0 +1,119 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gitea-mcp-private
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea-mcp-private
+spec:
+  type: ClusterIP
+  selector:
+    app: gitea-mcp-private
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitea-mcp-private
+spec:
+  replicas: 0
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: gitea-mcp-private
+  template:
+    metadata:
+      labels:
+        app: gitea-mcp-private
+    spec:
+      serviceAccountName: gitea-mcp-private
+      securityContext:
+        fsGroup: 65532
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      containers:
+        - name: mcp
+          image: docker.gitea.com/gitea-mcp-server:1.13.0@sha256:2daf12dfa853bfc21f6f4754bca2612957c2acbc4288b03ddcce81e37f18ea18
+          command: [/app/gitea-mcp]
+          args: [-t, http, -b, 127.0.0.1, -p, "8080", -oauth, -oauth-public-url, "https://$(MCP_HOST)"]
+          envFrom:
+            - configMapRef:
+                name: gitea-mcp-profile
+          env:
+            - name: GITEA_HOST
+              value: https://git.cooked.beer
+            - name: GITEA_MCP_HEALTHCHECK_FILE
+              value: ""
+          startupProbe:
+            exec:
+              command: [/app/gitea-mcp, -healthcheck]
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            exec:
+              command: [/app/gitea-mcp, -healthcheck]
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [/app/gitea-mcp, -healthcheck]
+            timeoutSeconds: 3
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+        - name: tls
+          image: nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              envsubst '$MCP_HOST' < /etc/mcp-proxy/nginx.conf.template > /tmp/nginx.conf
+              exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+          env:
+            - name: MCP_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: gitea-mcp-profile
+                  key: MCP_HOST
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  test -s /etc/mcp-tls/tls.crt && test -r /etc/mcp-tls/tls.key
+                  wget -q -O /dev/null http://127.0.0.1:8081/healthz
+            timeoutSeconds: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          volumeMounts:
+            - {name: proxy-config, mountPath: /etc/mcp-proxy, readOnly: true}
+            - {name: tls, mountPath: /etc/mcp-tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: gitea-mcp-proxy
+        - name: tls
+          secret:
+            secretName: gitea-mcp-private-tls
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

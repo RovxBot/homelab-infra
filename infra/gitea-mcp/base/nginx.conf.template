@@ -1,0 +1,64 @@
+pid /tmp/nginx.pid;
+worker_processes 1;
+error_log /dev/stderr crit;
+events {
+    worker_connections 256;
+}
+http {
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    client_max_body_size 1m;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+
+    # Use a constant path through a variable so projected keypairs are read on
+    # each new TLS handshake. The SNI never becomes part of the file path.
+    map $ssl_server_name $cert_dir {
+        default /etc/mcp-tls;
+    }
+    map $request_uri $allowed_path {
+        default                                 0;
+        /mcp                                    1;
+        /.well-known/oauth-protected-resource   1;
+        /.well-known/oauth-protected-resource/mcp 1;
+    }
+
+    server {
+        listen 8443 ssl default_server;
+        ssl_reject_handshake on;
+        return 421;
+    }
+    server {
+        listen 8443 ssl;
+        server_name $MCP_HOST;
+        ssl_certificate $cert_dir/tls.crt;
+        ssl_certificate_key $cert_dir/tls.key;
+        ssl_certificate_cache off;
+
+        if ($http_host != $ssl_server_name) { return 421; }
+        if ($allowed_path = 0) { return 404; }
+
+        location / {
+            proxy_pass http://127.0.0.1:8080;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_set_header Connection "";
+            proxy_buffering off;
+            proxy_read_timeout 180s;
+        }
+    }
+    server {
+        listen 127.0.0.1:8081;
+        location = /healthz {
+            proxy_pass http://127.0.0.1:8080;
+        }
+        location / {
+            return 404;
+        }
+    }
+}
