@@ -298,6 +298,11 @@ class RuntimeTests(unittest.TestCase):
                 self.assertIn(f'resource_metadata="https://{host}{PROTECTED_RESOURCE_PATH}"', headers)
                 self.assertEqual(self.origin_request(endpoint, "/mcp", "invalid-fixture-token")[0], 401)
                 self.assertEqual(self.origin_request(endpoint, "/healthz")[0], 404)
+                self.assertEqual(self.origin_request(endpoint, "/livez")[0], 404)
+                pod = resource(self.deployments[profile], "Deployment")["spec"]["template"]["spec"]
+                tls = next(container for container in pod["containers"] if container["name"] == "tls")
+                for probe in ("readinessProbe", "livenessProbe"):
+                    command("docker", "exec", f"{self.prefix}-{profile}-tls", *tls[probe]["exec"]["command"])
                 self.assertEqual(self.origin_request(endpoint, "/login/oauth/access_token")[0], 404)
                 self.assertEqual(self.origin_request(endpoint, PROTECTED_RESOURCE_PATH, http_host="wrong.invalid")[0], 421)
                 with self.assertRaisesRegex(AssertionError, "curl --silent failed with status 35"):

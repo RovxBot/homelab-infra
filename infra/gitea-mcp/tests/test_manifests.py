@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
@@ -101,6 +102,30 @@ class ManifestTests(unittest.TestCase):
                         "capabilities": {"drop": ["ALL"]},
                     })
                 self.assertEqual({vol["name"] for vol in pod["volumes"]}, {"tmp", "proxy-config", "tls"})
+
+    def test_tls_sidecar_probes_use_the_existing_loopback_listener(self):
+        for profile, docs in self.profiles.items():
+            with self.subTest(profile=profile):
+                pod = resource(docs, "Deployment")["spec"]["template"]["spec"]
+                tls = next(container for container in pod["containers"] if container["name"] == "tls")
+                shell, flags, script = tls["readinessProbe"]["exec"]["command"]
+                self.assertEqual((shell, flags), ("/bin/sh", "-ec"))
+                self.assertEqual(script.splitlines(), [
+                    "test -s /etc/mcp-tls/tls.crt && test -r /etc/mcp-tls/tls.key",
+                    "wget -q -O /dev/null http://127.0.0.1:8081/healthz",
+                ])
+                self.assertEqual(tls["livenessProbe"]["exec"]["command"], [
+                    "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/livez",
+                ])
+                config = resource(docs, "ConfigMap", "gitea-mcp-proxy-")["data"]["nginx.conf.template"]
+                self.assertCountEqual(re.findall(r"(?m)^\s*listen ([^;]+);", config), [
+                    "8443 ssl default_server", "8443 ssl", "127.0.0.1:8081",
+                ])
+                self.assertRegex(config, (
+                    r'listen 127\.0\.0\.1:8081;\s+'
+                    r'location = /livez \{\s+return 200 "ok\\n";\s+\}\s+'
+                    r'location = /healthz \{\s+proxy_pass http://127\.0\.0\.1:8080;\s+\}'
+                ))
 
     def test_exact_names_and_policy_paths(self):
         self.assertCountEqual([doc["kind"] for doc in self.policies], ["CiliumNetworkPolicy"] * 2)
