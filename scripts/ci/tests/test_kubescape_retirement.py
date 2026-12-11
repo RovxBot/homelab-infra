@@ -112,3 +112,7 @@ class KubescapeRetirementTest(unittest.TestCase):
                         "api.github.com", "def cve_main", "def run_stages",
                         "def close_cve", "def reopen_cve", "def fetch_projection"):
             self.assertNotIn(retired, source)
+
+    def test_retired_flux_suspension_no_longer_excluded(self):
+        source = (ROOT / "infra/pod-report/deployment.yaml").read_text()
+        self.assertNotIn("kubescape/HelmRelease/kubescape", source)

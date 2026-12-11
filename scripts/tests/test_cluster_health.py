@@ -245,23 +245,20 @@ print(value)
                                 capture_output=True, text=True, timeout=2)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_expected_kubescape_suspension_is_neutral_with_healthy_active_flux(self):
-        self.data[FLUX_QUERY] += ('\nmonitoring/HelmRelease/gatus\tReady=True\tfalse'
-                                  '\nkubescape/HelmRelease/kubescape\t\ttrue')
-        health = self.health()
-        self.assertEqual(health['status'], 'healthy')
-        self.assertEqual(health['checks']['flux'], 'ok')
-        self.assertEqual(health['collectionErrors'], {})
-        self.assertEqual(health['failures']['flux'], [])
-        # Neutral evidence is omitted, rather than rewritten as reconciled.
-        result = subprocess.run(
-            ['sh', '-c', self.script + '\nprintf "kubescape/HelmRelease/kubescape\\t\\ttrue\\n" | valid_status_rows flux'],
-            capture_output=True, text=True, timeout=2)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, '')
+    def test_retired_kubescape_suspension_is_not_neutral(self):
+        row = 'kubescape/HelmRelease/kubescape\t\ttrue'
+        for rows in ((row,), (row, row),
+                     (self.data[FLUX_QUERY], row)):
+            with self.subTest(rows=rows):
+                self.data[FLUX_QUERY] = '\n'.join(rows)
+                health = self.health()
+                self.assertEqual(health['status'], 'unknown')
+                self.assertEqual(health['checks']['flux'], 'unknown')
+                self.assertEqual(health['collectionErrors'], {'flux': 'invalid_data'})
+                self.assertEqual(health['failures']['flux'], [])
 
-    def test_only_expected_kubescape_suspension_is_unknown(self):
-        neutral = 'kubescape/HelmRelease/kubescape\t\ttrue'
+    def test_only_expected_mcp_suspension_is_unknown(self):
+        neutral = 'flux-system/Kustomization/cloudflared-mcp\t\ttrue'
         for rows in ((neutral,), (neutral, neutral)):
             with self.subTest(rows=rows):
                 self.data[FLUX_QUERY] = '\n'.join(rows)
@@ -290,6 +287,7 @@ print(value)
         for identity, suspend in (
                 ('kubescape/HelmRelease/kubescape', ''),
                 ('kubescape/HelmRelease/kubescape', 'false'),
+                ('kubescape/HelmRelease/kubescape', 'true'),
                 ('other/HelmRelease/kubescape', 'true'),
                 ('kubescape/HelmRelease/other', 'true'),
                 ('kubescape/Kustomization/kubescape', 'true'),
@@ -344,7 +342,7 @@ print(value)
                 self.assertEqual(health['failures']['flux'], [])
 
     def test_flux_suspension_does_not_hide_failures_or_malformed_rows(self):
-        neutral = 'kubescape/HelmRelease/kubescape\t\ttrue'
+        neutral = 'flux-system/Kustomization/cloudflared-mcp\t\ttrue'
         failure = 'flux-system/Kustomization/kyverno-policies\tReady=False\t'
         malformed = 'other/HelmRelease/missing-ready\t\ttrue'
         for rows in ((neutral, failure), (failure, neutral), (neutral, malformed), (malformed, neutral),
@@ -362,7 +360,7 @@ print(value)
 
     def test_flux_failure_identities_remain_bounded_with_expected_suspension(self):
         self.data[FLUX_QUERY] = '\n'.join(
-            ['kubescape/HelmRelease/kubescape\t\ttrue'] +
+            ['flux-system/Kustomization/cloudflared-mcp\t\ttrue'] +
             [f'test/HelmRelease/failed-{i}\tReady=False\tfalse' for i in range(25)])
         health = self.health()
         self.assertEqual(health['status'], 'unhealthy')
@@ -767,7 +765,7 @@ class ClusterHealthAPIConfigTests(unittest.TestCase):
                  [{'type': 'Ready', 'status': 'True'}]),
                 ('helm.toolkit.fluxcd.io', 'HelmRelease', 'monitoring', 'gatus', {'suspend': False},
                  [{'type': 'Ready', 'status': 'True'}]),
-                ('helm.toolkit.fluxcd.io', 'HelmRelease', 'kubescape', 'kubescape', {'suspend': True}, []))]
+                ('kustomize.toolkit.fluxcd.io', 'Kustomization', 'flux-system', 'cloudflared-mcp', {'suspend': True}, []))]
         wrapper = ('kubectl() { command ' + shlex.quote(self.kubectl)
                    + ' --cache-dir=' + shlex.quote(str(self.root / 'cache')) + ' "$@"; }')
         command = self.script + '\n' + wrapper + '\nflux_ok\nprintf "%s\\n" "$flux_statuses"\n'
