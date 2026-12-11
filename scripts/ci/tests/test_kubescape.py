@@ -165,7 +165,7 @@ class StagedReleaseTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 CHECK.check_release(changed)
 
-    def test_flux_source_tree_includes_suspended_release(self):
+    def test_flux_source_tree_retains_only_retirement_state(self):
         cluster = yaml.safe_load((ROOT / "clusters/home/kustomization.yaml").read_text())
         child_path = "infrastructure/kubescape-kustomization.yaml"
         self.assertEqual(cluster["resources"].count(child_path), 1)
@@ -181,11 +181,8 @@ class StagedReleaseTests(unittest.TestCase):
         infrastructure = yaml.safe_load((ROOT / "clusters/home/infrastructure/kustomization.yaml").read_text())
         self.assertNotIn("../../../infra/kubescape", infrastructure["resources"])
         source = yaml.safe_load((ROOT / "infra/kubescape/kustomization.yaml").read_text())
-        baseline = {"namespace.yaml", "helmrepository.yaml", "helmrelease.yaml",
-                    "recurring/rbac.yaml", "recurring/cronjobs.yaml"}
-        # The two encrypted receiver TLS/CA Secrets are intentionally owned
-        # by this namespace's SOPS-enabled Flux Kustomization. Keep all other
-        # resource additions fail-closed until independently reviewed.
+        baseline = {"namespace.yaml", "receiver/acceptance-namespace.yaml", "retained-receiver-state.yaml"}
+        # Historical encrypted receiver material must not become plaintext or re-enter Flux.
         secret_kustomization = yaml.safe_load((ROOT / "secrets/kustomization.yaml").read_text())
         self.assertEqual(set(secret_kustomization["resources"]),
                          {"security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"})
@@ -201,13 +198,16 @@ class StagedReleaseTests(unittest.TestCase):
         trigger = "../../ops/security-collector/acceptance/trigger"
         resources = set(source["resources"])
         self.assertEqual(len(resources), len(source["resources"]), "duplicate Kubescape resource include")
-        receiver = "receiver"
-        self.assertEqual(resources, baseline | {"../../secrets",receiver})
+        self.assertEqual(resources, baseline)
+        self.assertNotIn("configMapGenerator", source)
+        self.assertNotIn("infrastructure/kubescape-runtime-bindings-kustomization.yaml", cluster["resources"])
+        self.assertTrue(child["prune"])
         self.assertNotIn(trigger, resources)
         self.assertNotIn("collector", resources)
         self.assertNotIn("collector-retained-state.yaml", resources)
         namespace = yaml.safe_load((ROOT / "infra/kubescape/namespace.yaml").read_text())
         labels = namespace["metadata"]["labels"]
+        self.assertEqual(namespace["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
         self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "privileged")
         self.assertEqual(labels["pod-security.kubernetes.io/audit"], "restricted")
         policy_source = (ROOT / "infra/kyverno-policies/kustomization.yaml").read_text()

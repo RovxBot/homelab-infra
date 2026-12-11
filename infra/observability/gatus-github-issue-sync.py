@@ -134,9 +134,16 @@ def endpoint_snapshot():
     return snapshot
 
 
+# Historical Gatus SQLite status can outlive a removed endpoint. Never
+# turn retirement into automatic recovery or keep polling removed scanners.
+RETIRED_TITLES = frozenset('alert(gatus): cluster/' + name for name in (
+    'security-receiver-transport', 'kubescape-assessments', 'security-reporting',
+    'security-cve-reporting', 'security-receiver-capacity'))
+
+
 def healthy_alert_titles(snapshot=None):
     snapshot = endpoint_snapshot() if snapshot is None else snapshot
-    return {title for title, endpoint in snapshot.items() if endpoint is not None
+    return {title for title, endpoint in snapshot.items() if title not in RETIRED_TITLES and endpoint is not None
             and (cluster_endpoint_is_stably_healthy(endpoint) if title == CLUSTER_TITLE
                  else endpoint_is_stably_healthy(endpoint))}
 
@@ -600,7 +607,7 @@ def main():
     reader = KubernetesReader()
     diagnostics, seen = {}, set()
     security_health = None
-    if any(issue["title"] in TARGETS
+    if any(issue["title"] not in RETIRED_TITLES and issue["title"] in TARGETS
            and "security_field" in TARGETS[issue["title"]]
            and issue["title"] not in healthy_titles for issue in issues):
         try:
@@ -613,6 +620,8 @@ def main():
         seen.add(issue.get("url"))
         try:
             title = issue["title"]
+            if title in RETIRED_TITLES:
+                continue  # Keep the historical issue untouched for explicit retirement disposition.
             if title in healthy_titles:
                 if not DRY_RUN:
                     close_issue(issue)
