@@ -572,6 +572,11 @@ def check_receiver_tls_change(base_ref, paths):
 
 
 def run(args):
+    # Historical qualification helpers remain unit-tested, but a retired
+    # production owner must never be treated as an active deployment candidate.
+    root = yaml.safe_load((ROOT / "clusters/home/kustomization.yaml").read_text())
+    if "infrastructure/kubescape-kustomization.yaml" not in root["resources"]:
+        raise SystemExit("Kubescape permanently retired; use retirement checks instead")
     release = yaml.safe_load((ROOT / "infra/kubescape/helmrelease.yaml").read_text())
     check_release(release, active=args.active_review)
     lock = json.loads((ROOT / "infra/kubescape/grype-database.json").read_text())

@@ -58,7 +58,7 @@ class RootDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing or external'):
             inputs.discover_roots(self.root)
         subprocess.run(['git', 'rm', '--cached', 'apps/tracked/kustomization.yaml'], cwd=self.root, check=True, capture_output=True)
-        (self.root/'secrets/kustomization.yaml').unlink()
+        (self.root/'clusters/home/kustomization.yaml').unlink()
         with self.assertRaises(ValueError):
             inputs.discover_roots(self.root)
 
@@ -69,13 +69,13 @@ class RootDiscoveryTests(unittest.TestCase):
         with patch.object(inputs.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'git')):
             with self.assertRaises(subprocess.CalledProcessError):
                 inputs.discover_roots(self.root)
-        self.add_root('secrets', 'Kustomization')
+        self.add_root('clusters/home', 'Kustomization')
         with self.assertRaisesRegex(ValueError, 'Multiple Kustomize'):
             inputs.discover_roots(self.root)
 
     def test_external_symlink_root_is_not_rendered(self):
-        (self.root/'secrets/kustomization.yaml').unlink()
-        (self.root/'secrets/kustomization.yaml').symlink_to('/etc/hosts')
+        (self.root/'clusters/home/kustomization.yaml').unlink()
+        (self.root/'clusters/home/kustomization.yaml').symlink_to('/etc/hosts')
         with self.assertRaisesRegex(ValueError, 'external'):
             inputs.discover_roots(self.root)
 
@@ -90,7 +90,7 @@ class RootDiscoveryTests(unittest.TestCase):
     def test_missing_resource_input_is_a_real_render_failure(self):
         # Uses the installed renderer, without any cluster API access.
         with self.assertRaisesRegex(RuntimeError, 'Failed to render'):
-            gate.render_kustomization(self.root, 'secrets')
+            gate.render_kustomization(self.root, 'clusters/home')
 
     def test_supported_filenames_render_and_invalid_source_fails(self):
         for index, filename in enumerate(sorted(inputs.FILENAMES)):

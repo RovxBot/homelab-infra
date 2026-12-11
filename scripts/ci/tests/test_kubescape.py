@@ -107,7 +107,7 @@ class StagedReleaseTests(unittest.TestCase):
             CHECK.check_release(self.release)
 
     def test_active_mode_requires_explicit_unsuspension_and_health_waiting(self):
-        child = yaml.safe_load((ROOT / "clusters/home/infrastructure/kubescape-kustomization.yaml").read_text())
+        child = yaml.safe_load((ROOT / "scripts/ci/tests/fixtures/retired-kubescape/kubescape-kustomization.yaml").read_text())
         self.release["spec"]["suspend"] = False
         CHECK.check_release(self.release, active=True)
         CHECK.check_child(child, active=True)
@@ -169,7 +169,8 @@ class StagedReleaseTests(unittest.TestCase):
         cluster = yaml.safe_load((ROOT / "clusters/home/kustomization.yaml").read_text())
         child_path = "infrastructure/kubescape-kustomization.yaml"
         self.assertNotIn(child_path, cluster["resources"])
-        child = yaml.safe_load((ROOT / "clusters/home" / child_path).read_text())["spec"]
+        self.assertFalse((ROOT / "clusters/home" / child_path).exists())
+        child = yaml.safe_load((ROOT / "scripts/ci/tests/fixtures/retired-kubescape/kubescape-kustomization.yaml").read_text())["spec"]
         self.assertEqual(child["path"], "./infra/kubescape")
         self.assertTrue(child["wait"])
         self.assertEqual(child["dependsOn"], [{"name": "infrastructure"}, {"name": "kyverno-policies"}])
@@ -182,17 +183,9 @@ class StagedReleaseTests(unittest.TestCase):
         self.assertNotIn("../../../infra/kubescape", infrastructure["resources"])
         source = yaml.safe_load((ROOT / "infra/kubescape/kustomization.yaml").read_text())
         baseline = {"namespace.yaml", "receiver/acceptance-namespace.yaml"}
-        # Historical encrypted receiver material must not become plaintext or re-enter Flux.
-        secret_kustomization = yaml.safe_load((ROOT / "secrets/kustomization.yaml").read_text())
-        self.assertEqual(set(secret_kustomization["resources"]),
-                         {"security-receiver-ca.enc.yaml","security-receiver-tls.enc.yaml"})
-        for filename in secret_kustomization["resources"]:
-            secret = yaml.safe_load((ROOT / "secrets" / filename).read_text())
-            self.assertEqual(secret["kind"], "Secret")
-            self.assertEqual(secret["metadata"]["namespace"], "kubescape")
-            self.assertEqual(secret["sops"]["encrypted_regex"], "^(data|stringData)$")
-            self.assertTrue(all(str(x).startswith("ENC[AES256_GCM,")
-                                for x in secret["data"].values()))
+        # Retired receiver trust material must not be committed again.
+        for filename in ("kustomization.yaml", "security-receiver-ca.enc.yaml", "security-receiver-tls.enc.yaml"):
+            self.assertFalse((ROOT / "secrets" / filename).exists())
         self.assertEqual(child["decryption"], {"provider":"sops","secretRef":{"name":"sops-age"}})
         # Explicitly reviewed, opt-in disposable R1000 fixture only.
         trigger = "../../ops/security-collector/acceptance/trigger"

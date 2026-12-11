@@ -13,7 +13,7 @@ FILENAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization"}
 # Required retained inputs, not a fixed count of roots. Removing these requires
 # an explicit coverage-contract review; ordinary additions need no quota change.
 REQUIRED_ROOTS = {
-    "clusters/home", "secrets", "ops/security-collector/acceptance",
+    "clusters/home", "ops/security-collector/acceptance",
     "ops/security-collector/acceptance/base", "ops/security-collector/acceptance/trigger",
     "ops/kubelet-serving-trust/canary",
 }

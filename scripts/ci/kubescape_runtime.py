@@ -136,7 +136,7 @@ def check_direct_bindings(root):
         workload = yaml.safe_load((root / "apps" / namespace / "mariadb-statefulset.yaml").read_text())
         assert workload["kind"] == "StatefulSet" and workload["metadata"]["name"] == name
         assert workload["spec"]["template"]["metadata"]["labels"]["app"] == name
-    flux = yaml.safe_load((root / "clusters/home/infrastructure/kubescape-runtime-bindings-kustomization.yaml").read_text())
+    flux = yaml.safe_load((root / "scripts/ci/tests/fixtures/retired-kubescape/kubescape-runtime-bindings-kustomization.yaml").read_text())
     assert flux == {"apiVersion":"kustomize.toolkit.fluxcd.io/v1","kind":"Kustomization",
         "metadata":{"name":"kubescape-runtime-bindings","namespace":"flux-system"},
         "spec":{"interval":"10m","timeout":"5m","path":"./infra/kubescape/runtime-bindings",
