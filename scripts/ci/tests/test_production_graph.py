@@ -38,6 +38,15 @@ def isolated_mcp_policies():
     ]
 
 
+def gitea_mcp_preparation():
+    entries = []
+    for phase, (group, kind, namespace, name) in graph.GITEA_MCP_PREPARATION.items():
+        docs = [resource(kind, name, namespace or None, f'{group}/v1' if group else 'v1')]
+        entries.append(owner(f'gitea-mcp-private-{phase}', docs,
+                             path=f'./{graph.GITEA_MCP_CERT_ROOT}/{phase}', suspend=phase != 'namespace'))
+    return entries
+
+
 def consumer(name='example', namespace='app'):
     return resource('Deployment', name, namespace, 'apps/v1',
                     spec={'template': {'spec': {'containers': [{'env': [{'valueFrom': {
@@ -170,7 +179,8 @@ class CombinedGraphTests(unittest.TestCase):
         portal = resource('Deployment', 'kubernetes-mcp-portal', 'diagnostics-pilot', 'apps/v1', spec={'replicas': 0})
         rendered[portal_root] = [portal]
         portal_owner = owner('kubernetes-mcp-portal', [portal], path='./' + portal_root, suspend=False)
-        self.assertEqual(graph.validate_isolation(rendered, wotlk() + [portal_owner]), [])
+        approved = wotlk() + gitea_mcp_preparation() + [portal_owner]
+        self.assertEqual(graph.validate_isolation(rendered, approved), [])
         self.assertTrue(graph.validate_isolation({}, wotlk()))
         self.assertTrue(graph.validate_isolation({root: []}, wotlk()))
         # Reject direct ownership, transitive composition, and a copied resource
@@ -216,7 +226,40 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('infrastructure', [longhorn_policy]),
                       owner('longhorn-connectivity', [], path='./' + longhorn_root)):
             with self.subTest(entry=entry):
-                self.assertTrue(graph.validate_isolation(rendered, wotlk() + [portal_owner, entry]))
+                self.assertTrue(graph.validate_isolation(rendered, approved + [entry]))
+
+    def test_gitea_preparation_requires_exact_suspended_owners_and_resources(self):
+        reviewed = gitea_mcp_preparation()
+        scopes = graph.scopes_for(doc for _, docs in reviewed for doc in docs)
+
+        def errors(entries):
+            return graph.validate_gitea_mcp_preparation(entries, scopes)
+
+        self.assertEqual(errors(reviewed), [])
+        for index, (ks, docs) in enumerate(reviewed):
+            with self.subTest(phase=ks['metadata']['name']):
+                others = reviewed[:index] + reviewed[index + 1:]
+                for entries in (
+                    others,
+                    reviewed + [(ks, docs)],
+                    others + [(ks, [])],
+                    others + [(ks, docs + docs)],
+                    others + [(ks, docs + [resource('Service', namespace=graph.GITEA_MCP_NAMESPACE)])],
+                    others + [owner('unreviewed', docs, **ks['spec'])],
+                    others + [owner(ks['metadata']['name'], docs,
+                                    **(ks['spec'] | {'path': './' + Path(ks['spec']['path']).name}))],
+                    reviewed + [owner('unexpected-copy', docs)],
+                ):
+                    self.assertTrue(errors(entries))
+                if ks['spec']['suspend']:
+                    resumed = copy.deepcopy(ks)
+                    resumed['spec']['suspend'] = False
+                    self.assertTrue(errors(others + [(resumed, docs)]))
+
+        for kind, api in [('Deployment', 'apps/v1'), ('Service', 'v1'), ('CiliumNetworkPolicy', 'cilium.io/v2')]:
+            with self.subTest(extra_kind=kind):
+                extra = resource(kind, 'renamed-profile', graph.GITEA_MCP_NAMESPACE, api, spec={'replicas': 0})
+                self.assertTrue(errors(reviewed + [owner('unrelated', [extra])]))
 
     def test_portal_requires_reviewed_owner_and_at_most_one_replica(self):
         root = graph.MCP_PORTAL_ROOT

@@ -1,0 +1,20 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: gitea-mcp-private-acme
+  namespace: gitea-mcp-private
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: gitea-mcp-private-acme-account
+    solvers:
+      - selector:
+          dnsNames:
+            - gitea-mcp-readonly.internal.cooked.beer
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: gitea-mcp-private-dns01
+              key: api-token
