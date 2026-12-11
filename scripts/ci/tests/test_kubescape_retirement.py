@@ -41,15 +41,9 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertNotIn("bounded-kubescape-node-agent", (ROOT / "scripts/ci/kyverno/build.py").read_text())
 
     def test_historical_claims_are_not_recreated_and_policy_reporters_retained(self):
-        for path, name, size in (
-            ("infra/observability/security-incident-publisher/workload.yaml", "security-incident-publisher-state", "128Mi"),
-        ):
-            claim = read(path)
-            self.assertEqual(claim["kind"], "PersistentVolumeClaim")
-            self.assertEqual(claim["metadata"]["name"], name)
-            self.assertEqual(claim["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"], "disabled")
-            self.assertEqual(claim["spec"]["resources"]["requests"]["storage"], size)
-            self.assertEqual(claim["spec"]["storageClassName"], "longhorn")
+        self.assertFalse((ROOT / "infra/observability/security-incident-publisher/workload.yaml").exists())
+        self.assertFalse((ROOT / "scripts/security_remediation_candidates.py").exists())
+        self.assertFalse((ROOT / "scripts/tests/fixtures/retired-kubescape-targets.json").exists())
         shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
         self.assertNotIn("workload.yaml", shared["resources"])
         self.assertFalse((ROOT / "infra/kubescape/retained-receiver-state.yaml").exists())
@@ -111,3 +105,10 @@ class KubescapeRetirementTest(unittest.TestCase):
                      "scripts/security_receiver", "infra/kubescape/retained-receiver-state.yaml"):
             self.assertFalse((ROOT / path).exists(), path)
         self.assertFalse(list((ROOT / "scripts/tests").glob("test_security_receiver_*.py")))
+
+    def test_shared_publisher_has_no_retired_routes_or_entrypoints(self):
+        source = (ROOT / "infra/observability/security-incident-publisher/publisher.py").read_text()
+        for retired in ("security-receiver.kubescape", "kubescape-private-cve",
+                        "api.github.com", "def cve_main", "def run_stages",
+                        "def close_cve", "def reopen_cve", "def fetch_projection"):
+            self.assertNotIn(retired, source)
