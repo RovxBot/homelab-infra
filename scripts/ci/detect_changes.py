@@ -164,7 +164,8 @@ def script_test_patterns(paths: list[str], *, full: bool,
         ('apps/gitea/', 'apps/homepage/', 'apps/koito/', 'clusters/home/'):
             ['test_gatus_alert_config.py'],
         ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml', 'infra/cloudflared/policies/',
-         'infra/cloudflared-mcp/networkpolicy.yaml', 'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
+         'infra/cloudflared-mcp/Corefile', 'infra/cloudflared-mcp/networkpolicy.yaml',
+         'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
             ['test_cloudflared_policy.py'],
         ('infra/kubescape/',): ['test_grype*.py', 'test_kubescape*.py', 'test_gatus_alert_config.py'],
         ('infra/longhorn/', 'infra/longhorn-node-disks/', 'ops/longhorn/'):

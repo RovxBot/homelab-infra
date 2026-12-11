@@ -55,10 +55,10 @@ class CheckSelectionTests(unittest.TestCase):
             for pattern in detect.script_test_patterns(list(paths), full=False):
                 self.assertTrue(list(tests.glob(pattern)), pattern)
 
-    def test_cloudflared_policy_contract_sources_select_its_test(self):
+    def test_cloudflared_contract_sources_select_its_test(self):
         for path in ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml',
                      'infra/cloudflared/policies/home-assistant.yaml', 'infra/cloudflared/policies/kustomization.yaml',
-                     'infra/cloudflared-mcp/networkpolicy.yaml',
+                     'infra/cloudflared-mcp/Corefile', 'infra/cloudflared-mcp/networkpolicy.yaml',
                      'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
             with self.subTest(path=path):
                 checks = detect.classify_changes([path])
