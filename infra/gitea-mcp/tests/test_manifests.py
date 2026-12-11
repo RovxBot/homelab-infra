@@ -17,6 +17,13 @@ READ_TOOLS = {
     "get_file_contents", "get_dir_contents", "list_issues", "list_pull_requests",
     "pull_request_read",
 }
+FULL_TOOLS = READ_TOOLS | {
+    "search_repos", "search_issues", "label_read", "label_write", "milestone_read", "milestone_write",
+    "issue_read", "issue_write", "pull_request_write", "pull_request_review_write", "repo_write",
+    "create_or_update_file", "delete_file", "branch_write", "tag_read", "tag_write", "commit_write",
+    "release_read", "release_write", "actions_run_read", "actions_run_write",
+}
+FULL_SCOPE = "read:user write:repository write:issue write:organization"
 
 
 def render(path):
@@ -50,8 +57,8 @@ class ManifestTests(unittest.TestCase):
         for profile, docs in self.profiles.items():
             with self.subTest(profile=profile):
                 config = profile_config(docs)
-                self.assertEqual(config["GITEA_READONLY"], str(profile == "readonly").lower())
-                expected = READ_TOOLS | ({"issue_write"} if profile == "development" else set())
+                self.assertEqual(config["GITEA_READONLY"], "false")
+                expected = FULL_TOOLS if profile == "readonly" else READ_TOOLS | {"issue_write"}
                 self.assertCountEqual(config["GITEA_TOOLS"].split(","), expected)
                 self.assertEqual(set(config), {"GITEA_READONLY", "GITEA_TOOLS", "MCP_HOST"})
                 mcp, tls = resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"]
@@ -69,6 +76,20 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(mcp["envFrom"], [{
                     "configMapRef": {"name": resource(docs, "ConfigMap", "gitea-mcp-profile-")["metadata"]["name"]},
                 }])
+
+    def test_existing_origin_gates_full_access_with_a_private_oauth_app(self):
+        docs = self.profiles["readonly"]
+        tls = resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"][1]
+        settings = {entry["name"]: entry for entry in tls["env"]}
+        self.assertEqual(settings["MCP_GITEA_SCOPES"]["value"], FULL_SCOPE)
+        for field in ("OWNER_ID", "CLIENT_ID", "CLIENT_SECRET"):
+            self.assertEqual(settings[f"MCP_GITEA_{field}"]["valueFrom"]["secretKeyRef"], {
+                "name": "gitea-mcp-portal-owner", "key": field.lower().replace("_", "-"),
+            })
+        config = resource(docs, "ConfigMap", "gitea-mcp-proxy-")["data"]
+        self.assertIn("js_content gate.authorize;", config["owner-gate-server.conf"])
+        self.assertIn("proxy_set_body $mcp_validated_body;", config["owner-gate-server.conf"])
+        self.assertIn("js_fetch_trusted_certificate", config["owner-gate-http.conf.template"])
 
     def test_profiles_are_hardened_and_distinct(self):
         self.assertEqual([doc["kind"] for doc in self.foundation], ["Issuer"])

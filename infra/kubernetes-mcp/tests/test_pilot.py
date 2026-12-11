@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 import re
 import socket
 import ssl
@@ -27,13 +28,14 @@ from fastmcp.server.auth.jwt_issuer import JWTIssuer
 from key_value.aio.stores.memory import MemoryStore
 
 import diagnostics
-from diagnostics import LogQuery
+from diagnostics import Diagnostics, LogQuery
 from pilot import (
     AUTH_METADATA, CLOUDFLARE_CALLBACK, FIXTURE_NAMESPACE, MCP_PATH, PILOT_RESOURCES,
     OAUTH_PORT, PILOT_PATH, PRIVATE_PATHS, PRIVATE_PORT, PUBLIC_HOST, PUBLIC_PATHS, RESOURCE_METADATA,
-    SCOPE, PilotHosts, PilotOAuth, make_pilot_app,
+    SCOPE, PilotHosts, PilotOAuth, make_pilot_app, make_portal_app,
 )
 from pilot_tls import PilotTLS
+from portal_operations import PortalOperations
 from server import CHATGPT_CALLBACK, PUBLIC_BASE, StrictAzureJWTVerifier
 
 PRIVATE_HOST = 'pilot.example.invalid'
@@ -221,6 +223,67 @@ async def mcp_call(browser, auth, bearer, method, params=None):
     return await browser.post(auth.resource, headers={
         'Authorization': f'Bearer {bearer}', 'Accept': 'application/json, text/event-stream',
     }, json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}})
+
+
+@pytest.mark.asyncio
+async def test_owner_portal_clusters_reads_and_fixed_annotation_patches(auth, entra, tmp_path, monkeypatch):
+    token_file = tmp_path / 'api-token'
+    token_file.write_text('fixture-api-token')
+    monkeypatch.setattr(diagnostics, 'TOKEN', token_file)
+    requests = []
+
+    def serve(request):
+        assert request.headers['authorization'] == 'Bearer fixture-api-token'
+        requests.append(request)
+        if request.method == 'GET':
+            return httpx.Response(200, json={'items': []})
+        return httpx.Response(200, json={'private': 'do not return'})
+
+    api = httpx.AsyncClient(base_url='https://kubernetes.default.svc', transport=httpx.MockTransport(serve))
+    access = Diagnostics(allowed_namespaces={'*'}, client=api)
+    app = make_portal_app(auth, access, operations=PortalOperations(access))
+    async with httpx.AsyncClient(transport=pilot_transport(app)) as browser:
+        token = (await issue_tokens(browser, auth, entra, app))['access_token']
+        async with app.app.app.router.lifespan_context(app.app.app):
+            assert (await mcp_call(browser, auth, 'invalid', 'tools/list')).status_code == 401
+            response = await mcp_call(browser, auth, token, 'tools/list')
+            assert {tool['name'] for tool in response.json()['result']['tools']} == {
+                'list_resources', 'inspect_resource', 'get_pod_logs', 'get_events', 'diagnostic_capabilities',
+                'reconcile_flux', 'restart_workload',
+            }
+
+            async def call(tool, **arguments):
+                response = await mcp_call(browser, auth, token, 'tools/call', {'name': tool, 'arguments': arguments})
+                assert response.status_code == 200
+                return response.json().get('result', {})
+
+            assert not (await call('list_resources', resource='pods')).get('isError')
+            assert requests[-1].url.path == '/api/v1/pods'
+            flux = await call('reconcile_flux', resource='kustomizations', name='fixture-flux')
+            assert flux['structuredContent']['status'] == 'dry_run_accepted'
+            assert 'private' not in json.dumps(flux)
+            req = requests[-1]
+            assert req.url.path == '/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/flux-system/kustomizations/fixture-flux'
+            assert req.url.params['dryRun'] == 'All'
+            assert json.loads(req.content) == {'metadata': {'annotations': {
+                'reconcile.fluxcd.io/requestedAt': flux['structuredContent']['requested_at'],
+            }}}
+
+            restart = await call('restart_workload', namespace='homepage', name='homepage', dry_run=False)
+            assert restart['structuredContent']['status'] == 'requested'
+            req = requests[-1]
+            assert (req.method, req.url.path) == ('PATCH', '/apis/apps/v1/namespaces/homepage/deployments/homepage')
+            assert 'dryRun' not in req.url.params
+            assert json.loads(req.content) == {'spec': {'template': {'metadata': {'annotations': {
+                'kubectl.kubernetes.io/restartedAt': restart['structuredContent']['requested_at'],
+            }}}}}
+            for tool, args in (
+                ('reconcile_flux', {'resource': 'secrets', 'name': 'fixture'}),
+                ('reconcile_flux', {'resource': 'gitrepositories', 'name': '../../fixture'}),
+                ('restart_workload', {'namespace': 'kube-system', 'name': 'homepage'}),
+            ):
+                assert (await call(tool, **args)).get('isError')
+            assert len(requests) == 3
 
 
 @pytest.mark.asyncio

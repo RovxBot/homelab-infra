@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import check_production_graph as graph
+from check_secret_refs import ALLOWLIST_NAMES, BOOTSTRAP_REFS, bootstrap_reference
 
 
 def resource(kind='Secret', name='example', namespace='app', api='v1', **extra):
@@ -542,7 +543,10 @@ class CombinedGraphTests(unittest.TestCase):
             # Source kind scope comes from its rendered CRD in production.
             crd = self.crd('source.toolkit.fluxcd.io', 'GitRepository', 'Namespaced')
             self.assertEqual(self.errors([owner('bootstrap', [doc, crd])]), [])
-        self.assertEqual(graph.ALLOWLIST_NAMES, {'flux-system', 'sops-age', 'wireguard-client-conf'})
+        self.assertEqual(ALLOWLIST_NAMES, {'flux-system', 'sops-age', 'wireguard-client-conf'})
+        self.assertEqual(BOOTSTRAP_REFS, {('gitea-mcp-private', 'gitea-mcp-portal-owner')})
+        self.assertTrue(bootstrap_reference('gitea-mcp-private', 'gitea-mcp-portal-owner'))
+        self.assertFalse(bootstrap_reference('default', 'gitea-mcp-portal-owner'))
 
     def test_duplicate_occurrence_fails_even_when_identical(self):
         doc = resource()

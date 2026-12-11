@@ -194,8 +194,9 @@ def make_pilot_app(auth, client=None):
     return make_portal_app(auth, diagnostics)
 
 
-def make_portal_app(auth, diagnostics):
-    return PilotHosts(make_app(auth, diagnostics), auth.private_host, auth.public_host, PRIVATE_PORT, OAUTH_PORT)
+def make_portal_app(auth, diagnostics, operations=None):
+    app = make_app(auth, diagnostics, operations=operations)
+    return PilotHosts(app, auth.private_host, auth.public_host, PRIVATE_PORT, OAUTH_PORT)
 
 
 def load_pilot_auth(directory=Path('/var/run/pilot-oauth')):

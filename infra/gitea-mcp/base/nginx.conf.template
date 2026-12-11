@@ -1,10 +1,12 @@
 pid /tmp/nginx.pid;
+include /etc/mcp-proxy/owner-gate-main*.conf;
 worker_processes 1;
 error_log /dev/stderr crit;
 events {
     worker_connections 256;
 }
 http {
+    include /tmp/owner-gate-http*.conf;
     access_log off;
     server_tokens off;
     client_body_temp_path /tmp/client_body;
@@ -42,6 +44,8 @@ http {
 
         if ($http_host != $ssl_server_name) { return 421; }
         if ($allowed_path = 0) { return 404; }
+
+        include /etc/mcp-proxy/owner-gate-server*.conf;
 
         location / {
             proxy_pass http://127.0.0.1:8080;
