@@ -18,6 +18,8 @@ KUSTOMIZE_FILENAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization
 FULL_CHECK_PATHS = {
     "scripts/ci/kustomize_inputs.py",
     "scripts/ci/check_production_graph.py",
+    "scripts/ci/check_kubescape_retirement.py",
+    "scripts/ci/tests/test_kubescape_retirement.py",
     "scripts/ci/tests/test_kustomize_inputs.py",
     "scripts/ci/tests/test_production_graph.py",
     "scripts/ci/tests/test_secret_refs.py",

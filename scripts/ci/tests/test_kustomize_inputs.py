@@ -189,14 +189,19 @@ class RetainedInputSelectionTests(unittest.TestCase):
             self.assertEqual(detect.classify_changes([path])['manifests'], 'true')
         self.assertEqual(detect.classify_changes(['ops/kubelet-serving-trust/README.md'])['manifests'], 'false')
 
-    def test_new_helpers_and_tests_force_full_selection_and_wake_kubescape(self):
-        workflow = yaml.safe_load((ROOT/'.github/workflows/kubescape-checks.yml').read_text())
-        paths = workflow[True]['pull_request']['paths']
+    def test_helpers_and_tests_force_full_selection_and_run_retirement_gate(self):
+        workflow = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
+        job = workflow['jobs']['manifest-validation']
+        self.assertEqual(job['if'], "needs.changes.outputs.manifests == 'true'")
+        guard = next(step for step in job['steps']
+                     if step.get('name') == 'Verify Kubescape retirement and independent reporting')
+        self.assertIn('python3 scripts/ci/check_kubescape_retirement.py', guard['run'])
+        self.assertIn('test_kubescape_retirement.py', guard['run'])
         for path in ['scripts/ci/kustomize_inputs.py', 'scripts/ci/check_production_graph.py',
                      'scripts/ci/tests/test_kustomize_inputs.py', 'scripts/ci/tests/test_production_graph.py',
-                     'scripts/ci/tests/test_secret_refs.py']:
+                     'scripts/ci/tests/test_secret_refs.py', 'scripts/ci/check_kubescape_retirement.py',
+                     'scripts/ci/tests/test_kubescape_retirement.py']:
             self.assertEqual(detect.classify_changes([path]), detect.classify_changes([], full=True))
-            self.assertIn(path, paths)
 
     def test_acceptance_changed_only_on_base_does_not_select_manifests(self):
         with tempfile.TemporaryDirectory() as directory:

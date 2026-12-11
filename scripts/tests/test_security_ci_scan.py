@@ -76,20 +76,22 @@ class ScanContractTests(unittest.TestCase):
         self.assertFalse((root/".github/workflows/security-collector-image.yml").exists())
         self.assertNotIn("ghcr.io/rovxbot/security-collector@", S.ALLOWED_IMAGES)
 
-    def test_retired_image_workflows_preserve_scan_contract_without_publication(self):
+    def test_retired_images_absent_and_mcp_scan_contract_preserved(self):
         import yaml
         root = Path(__file__).resolve().parents[2]
         for filename in ("kubescape-scanner-image.yml", "security-receiver-image.yml"):
-            source = (root / ".github/workflows" / filename).read_text()
-            workflow = yaml.safe_load(source)
-            self.assertEqual(workflow["permissions"], {"contents": "read"})
-            scan = workflow["jobs"]["scan"]
-            self.assertTrue(any("test_security_ci_scan.py" in s.get("run", "") for s in scan["steps"]))
-            for job in workflow["jobs"].values():
-                self.assertEqual(job.get("permissions", {"contents": "read"}), {"contents": "read"})
-            for forbidden in ("packages: write", "GHCR_TOKEN", "docker push", "crane push",
-                              "SCAN_IMAGE_REPOSITORY:", "python3 scripts/ci/scan_image.py"):
-                self.assertNotIn(forbidden, source)
+            self.assertFalse((root / ".github/workflows" / filename).exists())
+        self.assertEqual(S.ALLOWED_IMAGES, frozenset({"ghcr.io/rovxbot/kubernetes-mcp@"}))
+        for image in ("ghcr.io/rovxbot/security-receiver@", "ghcr.io/rovxbot/kubevuln@"):
+            report = self.report()
+            report["source"]["target"]["userInput"] = image + DIGEST
+            with self.assertRaises(ValueError):
+                S.provenance(report, DIGEST, SHA, ASSET, NOW, image=image)
+        workflow = yaml.safe_load((root / ".github/workflows/kubernetes-mcp.yml").read_text())
+        scan = workflow["jobs"]["scan"]
+        self.assertTrue(any("test_security_ci_scan.py" in s.get("run", "") for s in scan["steps"]))
+        self.assertTrue(any("python3 scripts/ci/scan_image.py" in s.get("run", "") for s in scan["steps"]))
+        self.assertTrue(any(s.get("env", {}).get("SCAN_IMAGE_REPOSITORY") == S.IMAGE for s in scan["steps"]))
 
     def serious(self, version="1", severity="High", fix="fixed"):
         return {"vulnerability":{"namespace":"PRIVATE-NS","id":"PRIVATE-CVE","severity":severity,
