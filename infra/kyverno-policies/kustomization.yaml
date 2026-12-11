@@ -11,4 +11,3 @@ resources:
 - policies/reporting-rbac.yaml
 - exceptions/exceptions.yaml
 - ../namespace-defaults/admission.yaml
-- ../kubescape/runtime/admission.yaml

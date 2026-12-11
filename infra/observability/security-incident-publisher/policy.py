@@ -121,7 +121,7 @@ def canonical_identity(result):
     rule = result.get("rule") or ""
     source = result.get("source", "")
     mapped = POLICY_IDENTITIES.get(policy)
-    # This independently deployed CEL policy is not a migration alias.
+    # Historical identity only: retained to parse pre-retirement evidence.
     if policy == "kubescape-runtime-boundary" and source in {"KyvernoValidatingPolicy", "kyverno"}:
         if rule in {"", "validation", "exception", policy}:
             return policy, "validation"
@@ -154,6 +154,9 @@ def load_observations(list_kubernetes_resource, cutoff, now):
             if scope.get("kind") in IGNORED_SCOPE_KINDS:
                 continue
             for result in report.get("results", []):
+                # Retired policy reports cannot create or resolve incidents.
+                if result.get("policy") == "kubescape-runtime-boundary":
+                    continue
                 policy, rule = canonical_identity(result)
                 if policy in IGNORED_POLICIES:
                     continue
@@ -272,7 +275,7 @@ RULE_GUIDANCE = {
     ("platform-namespace-standards", "require-psa-and-owner-labels"):
         ("infra/kyverno-policies/policies/namespace.yaml", "Review namespace ownership and PSA labels against the workload's reviewed security requirements. Do not lower PSA merely to clear the report."),
     ("kubescape-runtime-boundary", "validation"):
-        ("infra/kubescape/runtime/admission.yaml", "Compare the runtime agent specification with its reviewed admission boundary and pinned chart contract. Restore the intended scope or submit a reviewed compatibility change."),
+        ("infra/kubescape/runtime/admission.yaml", "Historical retired Kubescape finding. Review the retirement disposition; do not restore the agent or its exception to clear the report."),
 }
 
 

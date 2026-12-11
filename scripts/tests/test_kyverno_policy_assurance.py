@@ -17,7 +17,6 @@ POLICY_FILES = [
     "infra/kyverno-policies/policies/namespace.yaml",
     "infra/kyverno-policies/policies/flux.yaml",
     "infra/kyverno-policies/policies/runners.yaml",
-    "infra/kubescape/runtime/admission.yaml",
 ]
 
 
@@ -46,7 +45,7 @@ class PolicyAssuranceTests(unittest.TestCase):
         authored = {(p["kind"],p["metadata"].get("namespace",""),p["metadata"]["name"],",".join(sorted(p["spec"]["validationActions"])))
                     for key in ("validatingpolicies","namespacedvalidatingpolicies") for p in self.objects[BASE+key]}
         self.assertEqual(expected, authored)
-        self.assertEqual(len(expected),25)
+        self.assertEqual(len(expected),24)
         self.assertEqual(ASSURANCE["EXCEPTIONS"], {p["metadata"]["name"] for p in self.objects[BASE+"policyexceptions"]})
 
     def test_weekly_restart_image_satisfies_digest_and_latest_policy(self):

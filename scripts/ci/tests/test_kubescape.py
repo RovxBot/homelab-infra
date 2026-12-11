@@ -168,7 +168,7 @@ class StagedReleaseTests(unittest.TestCase):
     def test_flux_source_tree_retains_only_retirement_state(self):
         cluster = yaml.safe_load((ROOT / "clusters/home/kustomization.yaml").read_text())
         child_path = "infrastructure/kubescape-kustomization.yaml"
-        self.assertEqual(cluster["resources"].count(child_path), 1)
+        self.assertNotIn(child_path, cluster["resources"])
         child = yaml.safe_load((ROOT / "clusters/home" / child_path).read_text())["spec"]
         self.assertEqual(child["path"], "./infra/kubescape")
         self.assertTrue(child["wait"])
@@ -176,7 +176,7 @@ class StagedReleaseTests(unittest.TestCase):
         policy_child_path = "infrastructure/kyverno-policies-kustomization.yaml"
         self.assertEqual(cluster["resources"].count(policy_child_path), 1)
         policy_child = yaml.safe_load((ROOT / "clusters/home" / policy_child_path).read_text())["spec"]
-        self.assertIn({"apiVersion": "policies.kyverno.io/v1", "kind": "ValidatingPolicy",
+        self.assertNotIn({"apiVersion": "policies.kyverno.io/v1", "kind": "ValidatingPolicy",
                        "name": "kubescape-runtime-boundary"}, policy_child["healthChecks"])
         infrastructure = yaml.safe_load((ROOT / "clusters/home/infrastructure/kustomization.yaml").read_text())
         self.assertNotIn("../../../infra/kubescape", infrastructure["resources"])
@@ -211,7 +211,7 @@ class StagedReleaseTests(unittest.TestCase):
         self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "restricted")
         self.assertEqual(labels["pod-security.kubernetes.io/audit"], "restricted")
         policy_source = (ROOT / "infra/kyverno-policies/kustomization.yaml").read_text()
-        self.assertIn("../kubescape/runtime/admission.yaml", policy_source)
+        self.assertNotIn("../kubescape/runtime/admission.yaml", policy_source)
         self.assertTrue(labels["homelab.cooked.beer/owner"])
 
     def test_scheduler_has_explicit_flux_postrender_suspension(self):
