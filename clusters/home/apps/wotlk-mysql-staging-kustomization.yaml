@@ -8,10 +8,11 @@ spec:
   path: ./apps/wotlk/mysql-staging
   dependsOn:
     - name: apps-wotlk
+    - name: cilium
     - name: longhorn-node-disks
   prune: true
   wait: true
-  timeout: 5m
+  timeout: 10m
   sourceRef:
     kind: GitRepository
     name: flux-system

@@ -1,4 +1,4 @@
-"""Guard the additive storage phase of the WotLK MySQL migration."""
+"""Guard the additive storage and isolated workload for WotLK MySQL staging."""
 
 from pathlib import Path
 import unittest
@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = "apps/wotlk"
 STAGING = f"{APP}/mysql-staging"
 STAGING_FLUX = "apps/wotlk-mysql-staging-kustomization.yaml"
+STAGING_SELECTOR = {"homelab.cooked.beer/wotlk-mysql-staging": "restore"}
 PRUNE = "kustomize.toolkit.fluxcd.io/prune"
 SSA = "kustomize.toolkit.fluxcd.io/ssa"
 
@@ -56,6 +57,9 @@ class WotLKMySQLStagingTests(unittest.TestCase):
                           for v in volumes if "persistentVolumeClaim" in v],
                          ["wotlk-mariadb-data"])
         self.assertEqual(source["metadata"]["name"], "wotlk-mariadb-data")
+        self.assertEqual(mysql["spec"]["replicas"], 1)
+        self.assertEqual(mysql["spec"]["serviceName"], "wotlk-mariadb")
+        self.assertEqual(mysql["spec"]["selector"]["matchLabels"], {"app": "wotlk-mariadb"})
 
     def test_source_pv_manifest_only_manages_retention(self):
         pv, = documents(f"{STAGING}/source-pv-retention.yaml")
@@ -70,12 +74,79 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         staging, = documents(f"clusters/home/{STAGING_FLUX}")
         self.assertEqual(staging["spec"]["path"], f"./{STAGING}")
         self.assertCountEqual(staging["spec"]["dependsOn"], [
-            {"name": "apps-wotlk"}, {"name": "longhorn-node-disks"},
+            {"name": "apps-wotlk"}, {"name": "cilium"}, {"name": "longhorn-node-disks"},
         ])
         self.assertTrue(staging["spec"]["wait"])
         resources, = documents(f"{STAGING}/kustomization.yaml")
         self.assertEqual(resources["namespace"], "wotlk")
-        self.assertCountEqual(resources["resources"], ["source-pv-retention.yaml", "storage.yaml"])
+        self.assertCountEqual(resources["resources"], [
+            "source-pv-retention.yaml", "storage.yaml", "mysql.yaml", "networkpolicy.yaml",
+        ])
+
+    def test_restore_deployment_mounts_only_the_replacement_claim(self):
+        workload, = documents(f"{STAGING}/mysql.yaml")
+        self.assertEqual(workload["kind"], "Deployment")
+        spec = workload["spec"]
+        self.assertEqual(spec["replicas"], 1)
+        self.assertEqual(spec["strategy"], {"type": "Recreate"})
+        pod = spec["template"]["spec"]
+        self.assertEqual(pod["volumes"], [
+            {"name": "config", "configMap": {"name": "wotlk-mariadb-config"}},
+            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-data"}},
+        ])
+        mysql, = pod["containers"]
+        self.assertEqual(mysql["volumeMounts"], [
+            {"name": "config", "mountPath": "/etc/mysql/conf.d", "readOnly": True},
+            {"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"},
+        ])
+
+    def test_staging_labels_do_not_match_production_services(self):
+        workload, = documents(f"{STAGING}/mysql.yaml")
+        spec = workload["spec"]
+        labels = spec["template"]["metadata"]["labels"]
+        self.assertEqual(spec["selector"]["matchLabels"], STAGING_SELECTOR)
+        self.assertLessEqual(STAGING_SELECTOR.items(), labels.items())
+        for app in (APP, "apps/grimguzzler-registration"):
+            layout, = documents(f"{app}/kustomization.yaml")
+            for resource in layout["resources"]:
+                for service in documents(f"{app}/{resource}"):
+                    if service["kind"] != "Service":
+                        continue
+                    selector = service["spec"].get("selector")
+                    if selector:
+                        self.assertFalse(selector.items() <= labels.items(), service["metadata"]["name"])
+
+    def test_staging_deny_policy_matches_only_the_staging_selector(self):
+        policy, = documents(f"{STAGING}/networkpolicy.yaml")
+        self.assertEqual((policy["apiVersion"], policy["kind"]), ("cilium.io/v2", "CiliumNetworkPolicy"))
+        self.assertEqual(policy["spec"], {
+            "endpointSelector": {"matchLabels": STAGING_SELECTOR},
+            "ingressDeny": [{"fromEntities": ["all"]}],
+            "egressDeny": [{"toEntities": ["all"]}],
+        })
+        source, = documents(f"{APP}/mariadb-statefulset.yaml")
+        self.assertFalse(STAGING_SELECTOR.items() <= source["spec"]["template"]["metadata"]["labels"].items())
+
+    def test_staging_reuses_pinned_mysql_with_socket_only_startup(self):
+        source, = documents(f"{APP}/mariadb-statefulset.yaml")
+        workload, = documents(f"{STAGING}/mysql.yaml")
+        pod = workload["spec"]["template"]["spec"]
+        mysql, = pod["containers"]
+        production, = source["spec"]["template"]["spec"]["containers"]
+        self.assertRegex(mysql["image"], r"^mysql:8\.0@sha256:[0-9a-f]{64}$")
+        for key in ("image", "env", "resources", "readinessProbe", "livenessProbe"):
+            self.assertEqual(mysql[key], production[key], key)
+        config, = documents(f"{APP}/mariadb-config-configmap.yaml")
+        self.assertRegex(config["data"]["zz-binlog-retention.cnf"], r"(?m)^innodb_buffer_pool_size = 3G$")
+        self.assertIs(pod["automountServiceAccountToken"], False)
+        self.assertFalse(pod.get("hostNetwork"))
+        self.assertFalse(mysql.get("ports"))
+        self.assertEqual(mysql["args"], ["--skip-networking", "--mysqlx=0"])
+        startup = mysql["startupProbe"]["exec"]["command"]
+        socket_query = production["readinessProbe"]["exec"]["command"]
+        self.assertEqual(startup[:2], socket_query[:2])
+        self.assertIn('test "$(cat /proc/1/comm)" = mysqld', startup[2])
+        self.assertIn(socket_query[2], startup[2])
 
     def test_selector_uses_schedulable_disks_on_distinct_nodes(self):
         storage_class, _ = documents(f"{STAGING}/storage.yaml")
