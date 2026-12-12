@@ -1,0 +1,40 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wotlk-mariadb
+  namespace: wotlk
+spec:
+  podSelector:
+    matchLabels:
+      app: wotlk-mariadb
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: wotlk-authserver
+        - podSelector:
+            matchLabels:
+              app: wotlk-worldserver
+        - podSelector:
+            matchLabels:
+              app: grimguzzler-registration
+        - podSelector:
+            matchExpressions:
+              - key: homelab.cooked.beer/wotlk-job
+                operator: In
+                values:
+                  - db-bootstrap
+                  - ahbot-cleanup
+                  - realm-upsert
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: gatus
+              app.kubernetes.io/name: gatus
+      ports:
+        - port: 3306
+          protocol: TCP
+  egress: []

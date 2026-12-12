@@ -2,6 +2,7 @@
 
 from ipaddress import ip_network
 from pathlib import Path
+import subprocess
 import unittest
 from urllib.parse import urlsplit
 
@@ -610,10 +611,33 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
         self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
 
-    def test_database_clients_and_restart_api_are_scoped(self):
-        policies = {d['metadata']['name']: d['spec']
-                    for d in documents(self.root / 'networkpolicies.yaml')}
-        db = policies['wotlk-mariadb-candidate']
+    def test_production_mysql_is_the_only_rendered_wotlk_policy(self):
+        owner, = documents('clusters/home/apps/wotlk-kustomization.yaml')
+        self.assertEqual(owner['metadata']['name'], 'apps-wotlk')
+        self.assertFalse(owner['spec'].get('suspend', False))
+        rendered = subprocess.check_output([
+            'kubectl', 'kustomize', '--load-restrictor', 'LoadRestrictionsNone',
+            owner['spec']['path'],
+        ], cwd=ROOT, text=True)
+        resources = [doc for doc in yaml.safe_load_all(rendered) if doc]
+        policy, = [doc for doc in resources if doc['kind'].endswith('NetworkPolicy')]
+        self.assertEqual(policy['apiVersion'], 'networking.k8s.io/v1')
+        self.assertEqual(policy['kind'], 'NetworkPolicy')
+        self.assertEqual(policy['metadata']['namespace'], 'wotlk')
+        self.assertEqual(policy['metadata']['name'], 'wotlk-mariadb')
+        db = policy['spec']
+        self.assertEqual(db['podSelector'], {'matchLabels': {'app': 'wotlk-mariadb'}})
+        self.assertCountEqual(db['policyTypes'], ['Ingress', 'Egress'])
+        selected = []
+        for doc in resources + documents('apps/wotlk/mysql-staging/mysql.yaml') + documents(
+                'apps/grimguzzler-registration/deployment.yaml'):
+            spec = doc.get('spec', {})
+            if doc['kind'] == 'CronJob':
+                spec = spec['jobTemplate']['spec']
+            labels = spec.get('template', {}).get('metadata', {}).get('labels', {})
+            if labels.get('app') == 'wotlk-mariadb':
+                selected.append((doc['kind'], doc['metadata']['name']))
+        self.assertEqual(selected, [('StatefulSet', 'wotlk-mariadb')])
         self.assertEqual(db['egress'], [])
         self.assertEqual(db['ingress'], [tcp_rule('from', 3306,
             pod_peer({'app': 'wotlk-authserver'}),
@@ -623,6 +647,10 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                 'key': self.label, 'operator': 'In',
                 'values': ['db-bootstrap', 'ahbot-cleanup', 'realm-upsert'],
             }]}}, GATUS)])
+
+    def test_registration_extraction_and_restart_candidates_are_scoped(self):
+        policies = {d['metadata']['name']: d['spec']
+                    for d in documents(self.root / 'networkpolicies.yaml')}
         self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
                          [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
         self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
@@ -638,7 +666,7 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             'egress': [{'toEntities': ['kube-apiserver'],
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         })
-        self.assertEqual(len(policies), 9)
+        self.assertEqual(len(policies), 8)
 
 class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
     @classmethod
