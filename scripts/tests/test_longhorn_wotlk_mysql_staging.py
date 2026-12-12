@@ -83,11 +83,11 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "source-pv-retention.yaml", "storage.yaml", "mysql.yaml", "networkpolicy.yaml",
         ])
 
-    def test_restore_deployment_mounts_only_the_replacement_claim(self):
+    def test_restore_deployment_is_scaled_down_and_retains_only_the_replacement_claim(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         self.assertEqual(workload["kind"], "Deployment")
         spec = workload["spec"]
-        self.assertEqual(spec["replicas"], 1)
+        self.assertEqual(spec["replicas"], 0)
         self.assertEqual(spec["strategy"], {"type": "Recreate"})
         pod = spec["template"]["spec"]
         self.assertEqual(pod["volumes"], [
