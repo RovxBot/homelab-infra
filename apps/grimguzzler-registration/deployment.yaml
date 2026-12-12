@@ -4,7 +4,7 @@ metadata:
   name: grimguzzler-registration
   namespace: wotlk
 spec:
-  replicas: 1
+  replicas: 0
   revisionHistoryLimit: 2
   strategy:
     type: RollingUpdate
