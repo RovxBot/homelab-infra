@@ -24,12 +24,12 @@ def resources(path, kind):
 
 
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_only_application_deployments_are_scaled_down(self):
+    def test_writers_and_staging_are_scaled_down_while_production_mysql_stays_running(self):
         for path, kind, expected in (
             ("apps/wotlk", "Deployment", {"wotlk-authserver": 0, "wotlk-worldserver": 0}),
             ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
-            ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 1}),
+            ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 0}),
         ):
             with self.subTest(path=path, kind=kind):
                 specs = resources(Path(path), kind)
