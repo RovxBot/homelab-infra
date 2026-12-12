@@ -1,4 +1,4 @@
-"""Guard the temporary writer freeze for issue #2498."""
+"""Guard application restoration and the remaining maintenance holds for issue #2498."""
 
 from pathlib import Path
 import unittest
@@ -24,10 +24,10 @@ def resources(path, kind):
 
 
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_writers_and_staging_are_scaled_down_while_production_mysql_stays_running(self):
+    def test_application_writers_are_restored_with_production_mysql_running_and_staging_offline(self):
         for path, kind, expected in (
-            ("apps/wotlk", "Deployment", {"wotlk-authserver": 0, "wotlk-worldserver": 0}),
-            ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
+            ("apps/wotlk", "Deployment", {"wotlk-authserver": 1, "wotlk-worldserver": 1}),
+            ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 1}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
             ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 0}),
         ):
@@ -51,7 +51,7 @@ class WotLKMaintenanceTests(unittest.TestCase):
                        if selector.items() <= spec["template"]["metadata"]["labels"].items()]
             self.assertEqual(matches, ["wotlk-mariadb"], name)
 
-    def test_no_standalone_jobs_during_cutover(self):
+    def test_no_standalone_jobs_during_maintenance(self):
         for path in ("apps/wotlk", "apps/wotlk/mysql-staging", "apps/grimguzzler-registration"):
             self.assertFalse(resources(Path(path), "Job"), path)
 
