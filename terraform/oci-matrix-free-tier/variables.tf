@@ -202,7 +202,7 @@ variable "matrix_synapse_image" {
   type        = string
 
   # renovate: datasource=docker depName=ghcr.io/element-hq/synapse
-  default = "ghcr.io/element-hq/synapse:latest@sha256:d38b6f1f01c0608af9c6a238983be3ce0a748c8da482c7c1854845b5ef352283"
+  default = "ghcr.io/element-hq/synapse:latest@sha256:80c590dad96b88b2612db115c209fd40bb640837b8705a32817feae829e3c8e8"
 
   validation {
     condition     = can(regex("^ghcr\\.io/element-hq/synapse:[^@[:space:]]+@sha256:[a-f0-9]{64}$", var.matrix_synapse_image))
