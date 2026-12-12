@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wotlk-mysql-staging
+  labels:
+    homelab.cooked.beer/owner: sam
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      homelab.cooked.beer/wotlk-mysql-staging: restore
+  template:
+    metadata:
+      labels:
+        homelab.cooked.beer/owner: sam
+        homelab.cooked.beer/wotlk-mysql-staging: restore
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: mysql
+          image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+          # Keep the shared configuration and disable both TCP listeners for staging.
+          args: ["--skip-networking", "--mysqlx=0"]
+          resources:
+            requests:
+              cpu: 200m
+              memory: 5Gi
+            limits:
+              cpu: "2"
+              memory: 6Gi
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -ec
+                # Wait for the final server, after the entrypoint's bootstrap server exits.
+                - |
+                  test "$(cat /proc/1/comm)" = mysqld
+                  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot --skip-column-names -e "SELECT 1" >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -ec
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot --skip-column-names -e "SELECT 1" >/dev/null
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -ec
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot --skip-column-names -e "SELECT 1" >/dev/null
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wotlk-mariadb-auth
+                  key: MARIADB_ROOT_PASSWORD
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: wotlk-mariadb-auth
+                  key: MARIADB_USER
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wotlk-mariadb-auth
+                  key: MARIADB_PASSWORD
+            - name: MYSQL_ROOT_HOST
+              value: "%"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mysql/conf.d
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/mysql
+              # Keep the ext4 root's lost+found outside the MySQL data directory.
+              subPath: mysql
+      volumes:
+        - name: config
+          configMap:
+            name: wotlk-mariadb-config
+        - name: data
+          persistentVolumeClaim:
+            claimName: wotlk-mysql-data

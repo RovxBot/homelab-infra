@@ -4,3 +4,5 @@ namespace: wotlk
 resources:
   - source-pv-retention.yaml
   - storage.yaml
+  - mysql.yaml
+  - networkpolicy.yaml
