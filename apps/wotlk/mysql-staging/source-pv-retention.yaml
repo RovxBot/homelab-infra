@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-dbd384d3-426c-462c-bcba-4f6065a9ff9e
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+    kustomize.toolkit.fluxcd.io/ssa: Merge
+spec:
+  # Apply only to the existing PV bound to wotlk/wotlk-mariadb-data.
+  # Without a volume source this manifest cannot create a replacement PV.
+  persistentVolumeReclaimPolicy: Retain
