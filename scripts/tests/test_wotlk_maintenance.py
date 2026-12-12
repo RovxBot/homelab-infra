@@ -35,7 +35,27 @@ class WotLKMaintenanceTests(unittest.TestCase):
                 specs = resources(Path(path), kind)
                 self.assertEqual({name: spec["replicas"] for name, spec in specs.items()}, expected)
 
-    def test_only_weekly_restart_joins_the_suspended_schedules(self):
+    def test_database_services_select_only_production_mysql(self):
+        app = Path("apps/wotlk")
+        services = resources(app, "Service")
+        workloads = {
+            **resources(app, "StatefulSet"),
+            **resources(app, "Deployment"),
+            **resources(app / "mysql-staging", "Deployment"),
+            **resources(Path("apps/grimguzzler-registration"), "Deployment"),
+        }
+        for name in ("wotlk-mariadb", "wotlk-mariadb-headless"):
+            selector = services[name]["selector"]
+            self.assertEqual(selector, {"app": "wotlk-mariadb"})
+            matches = [workload for workload, spec in workloads.items()
+                       if selector.items() <= spec["template"]["metadata"]["labels"].items()]
+            self.assertEqual(matches, ["wotlk-mariadb"], name)
+
+    def test_no_standalone_jobs_during_cutover(self):
+        for path in ("apps/wotlk", "apps/wotlk/mysql-staging", "apps/grimguzzler-registration"):
+            self.assertFalse(resources(Path(path), "Job"), path)
+
+    def test_all_six_wotlk_schedules_stay_suspended(self):
         cronjobs = resources(Path("apps/wotlk"), "CronJob")
         self.assertEqual({name: spec["suspend"] for name, spec in cronjobs.items()}, {
             "wotlk-weekly-restart": True,
