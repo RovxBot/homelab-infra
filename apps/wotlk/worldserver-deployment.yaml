@@ -29,7 +29,7 @@ spec:
         kubernetes.io/hostname: metal4
       initContainers:
         - name: db-import
-          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-0ba92ca8c427f45e3803a7cee12845cba3832299
+          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-165513eae3a599212c1f59422cf28e3d3d208140
           imagePullPolicy: Always
           resources:
             requests:
@@ -180,7 +180,7 @@ spec:
             - name: etc
               mountPath: /etc-out
         - name: seed-module-config
-          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-0ba92ca8c427f45e3803a7cee12845cba3832299
+          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-165513eae3a599212c1f59422cf28e3d3d208140
           imagePullPolicy: Always
           resources:
             requests:
@@ -208,7 +208,7 @@ spec:
               mountPath: /azerothcore/env/dist/etc
       containers:
         - name: worldserver
-          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-0ba92ca8c427f45e3803a7cee12845cba3832299
+          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-165513eae3a599212c1f59422cf28e3d3d208140
           imagePullPolicy: Always
           command:
             - sh
