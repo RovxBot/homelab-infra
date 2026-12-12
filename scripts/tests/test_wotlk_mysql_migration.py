@@ -36,14 +36,19 @@ class Workflow(unittest.TestCase):
         self.db = Mock(target=m.STAGING + "-abc")
         self.db.inspect.return_value = IDS, ACCOUNT, {"allocated_app_bytes": 1}
         self.db.position.return_value = ["bin", "10"]
-        self.db.inventory.return_value = {"tables": TABLES}
+        self.db.inventory.return_value = {"tables": TABLES, "ddl": ["acore_auth\tCREATE DATABASE `acore_auth`"]}
         self.db.remote.return_value = emit(SQL + FOOTER)
         self.db.client.return_value = [sys.executable, "-c", """
 import sys,re
-payload=sys.stdin.read()
+payload=""
+for line in sys.stdin:
+    payload+=line
+    if line.strip()=="SELECT 1;":
+        print(1,flush=True)
+        break
+payload+=sys.stdin.read()
 assert 'PREPARE gated' in payload and '@@skip_networking=1' in payload
 assert 'information_schema.schemata' in payload and 'ALTER USER' in payload
-print(1)
 print(re.findall("SELECT '([a-f0-9]{32})'",payload)[-1])
 """]
         mock = patch.object(m, "Cluster", return_value=self.db)
@@ -126,7 +131,7 @@ print(re.findall("SELECT '([a-f0-9]{32})'",payload)[-1])
 
     def test_missing_ack_blocks_retry_and_verification(self):
         self.stage("export")
-        self.db.client.return_value = [sys.executable, "-c", "import sys;sys.stdin.read()"]
+        self.db.client.return_value = [sys.executable, "-c", "import sys;print(1,flush=True);sys.stdin.read()"]
         for stage in ("import", "import", "verify"):
             with self.assertRaises((m.Stop, FileNotFoundError)):
                 self.stage(stage)
@@ -154,6 +159,133 @@ print(re.findall("SELECT '([a-f0-9]{32})'",payload)[-1])
              self.assertRaises(SystemExit) as exit_status:
             m.main()
         self.assertNotIn("PRIVATE_AUTH", output.getvalue() + str(exit_status.exception))
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.now = m.datetime(2026, 12, 12, tzinfo=m.timezone.utc)
+        self.name = "system-backup-synthetic"
+        self.backup = dict(state="Completed", volumeName=m.OLD, progress=100, url="synthetic",
+                           snapshotName=self.name, snapshotCreatedAt="2026-12-11T00:00:00Z",
+                           backupCreatedAt="2026-12-11T00:05:00Z")
+        self.archive = dict(state="Ready", createdAt="2026-12-11T00:10:00Z")
+        self.engine = {}
+        self.resources = {
+            "jobs": [],
+            "engines.longhorn.io": [dict(status=self.engine)],
+            "backups.longhorn.io": [dict(metadata=dict(name=self.name), status=self.backup)],
+            "systembackups.longhorn.io": [dict(metadata=dict(creationTimestamp="2026-12-10T23:59:00Z"),
+                                              spec=dict(volumeBackupPolicy="always"), status=self.archive)]
+        }
+
+    def check(self):
+        def get(resource, _, namespace):
+            self.assertEqual(namespace, m.LH)
+            return dict(items=self.resources[resource])
+        return m.recovery(get, self.name, self.now)
+
+    def test_exact_24_hours_passes_without_staging_backup(self):
+        self.check()
+        self.now += m.timedelta(seconds=1)
+        with self.assertRaisesRegex(m.Stop, "24-hour"):
+            self.check()
+        self.now -= m.timedelta(days=2)
+        with self.assertRaisesRegex(m.Stop, "24-hour"):
+            self.check()
+
+    def test_wrong_archive_or_snapshot(self):
+        for obj, key, value in [(self.archive, "state", "Error"),
+                                (self.archive, "createdAt", "2026-12-11T00:04:59Z"),
+                                (self.backup, "snapshotName", "different"),
+                                (self.backup, "volumeName", m.NEW)]:
+            with patch.dict(obj, {key: value}), self.assertRaises(m.Stop):
+                self.check()
+        self.resources["systembackups.longhorn.io"] *= 2
+        with self.assertRaises(m.Stop):
+            self.check()
+
+    def test_job_and_transfer_conflicts(self):
+        for changed in [dict(backupStatus={"v": dict(state="in_progress")}),
+                        dict(restoreStatus={"v": dict(isRestoring=True)})]:
+            with patch.dict(self.engine, changed), self.assertRaises(m.Stop):
+                self.check()
+        with patch.dict(self.backup, state="InProgress"), self.assertRaises(m.Stop):
+            self.check()
+        self.resources["jobs"].append(dict(status=dict(active=1)))
+        with self.assertRaises(m.Stop):
+            self.check()
+
+    def test_original_uid_and_prune(self):
+        annotations = {"kustomize.toolkit.fluxcd.io/prune": "disabled"}
+        meta = dict(uid="d9b73256-cbd9-4221-845d-2cbb69a551c8", annotations=annotations)
+        m.source_retention(dict(metadata=meta))
+        with patch.dict(meta, uid="changed"), self.assertRaises(m.Stop):
+            m.source_retention(dict(metadata=meta))
+        with patch.dict(annotations, {next(iter(annotations)): "enabled"}), self.assertRaises(m.Stop):
+            m.source_retention(dict(metadata=meta))
+
+
+class Isolation(unittest.TestCase):
+    def setUp(self):
+        self.db = object.__new__(m.Cluster)
+        self.db.cmd = ["kubectl"]
+        self.pod = dict(metadata=dict(name="stage", uid="pod-1"), status=dict(podIP="10.0.0.1"),
+                        spec=dict(nodeName="metal8"))
+        self.owner = dict(kind="Pod", name="stage", uid="pod-1")
+        self.cep = dict(metadata=dict(uid="cep-1", ownerReferences=[self.owner]),
+                        status=dict(id=32, identity=dict(id=42), state="ready"))
+        self.db.get = Mock(return_value=self.cep)
+        self.endpoint = dict(id=32, status=dict(identity=dict(id=42), state="ready",
+                             networking=dict(addressing=[dict(ipv4="10.0.0.1")]),
+                             policy=dict(spec={"policy-revision": 7}, realized={"policy-revision": 7})))
+        self.endpoint["status"]["external-identifiers"] = {"pod-name": "wotlk/stage"}
+        self.table = "Deny Ingress 0 ANY NONE 0 0\nDeny Egress 0 ANY NONE 0 0"
+
+    def check(self):
+        agent = dict(items=[dict(metadata=dict(name="agent"))])
+        endpoint = json.dumps([self.endpoint])
+        with patch.object(m, "run", side_effect=[json.dumps(agent), endpoint, self.table, endpoint]) as call:
+            self.db.isolation(self.pod)
+            self.assertIn("spec.nodeName=metal8", call.call_args_list[0].args[0])
+            self.assertEqual(call.call_args_list[2].args[0][-5:], ["bpf", "policy", "get", "32", "-n"])
+
+    def test_exact_endpoint_both_directions_and_live_revision(self):
+        self.check()
+        for obj, key, value in [(self.owner, "uid", "recreated"),
+                                (self.cep["status"], "id", 10),
+                                (self.cep["status"]["identity"], "id", 11),
+                                (self.endpoint["status"]["policy"]["spec"], "policy-revision", 8),
+                                (self.pod["status"], "podIP", "10.0.0.2")]:
+            with patch.dict(obj, {key: value}), self.assertRaises(m.Stop):
+                self.check()
+        for bad in ["Allow Egress 0 ANY", "Deny Egress 1 ANY", "Deny Egress 0 TCP"]:
+            with patch.object(self, "table", self.table.replace("Deny Egress 0 ANY", bad)), self.assertRaises(m.Stop):
+                self.check()
+
+    def test_stale_sample(self):
+        with patch.object(m.time, "monotonic", side_effect=[0, 61]), self.assertRaises(m.Stop):
+            self.check()
+
+    def test_x_plugin_gate(self):
+        self.db.sql = Mock(side_effect=[f"{IDS[1][1]}\t8.0.46\t1\t/var/lib/mysql/\t3221225472\tOFF\t1\t86400",
+                                        "0", "0", "0"])
+        with self.assertRaisesRegex(m.Stop, "X Plugin"):
+            self.db.server("target", True, True)
+        self.assertIn("mysqlx", self.db.sql.call_args.args[1])
+
+    def test_bounded_errors_are_redacted(self):
+        with patch.object(m.sp, "run", side_effect=m.sp.TimeoutExpired(["PRIVATE_AUTH"], 1)):
+            with self.assertRaisesRegex(m.Stop, "timed out") as error:
+                m.run(["kubectl"], b"PRIVATE_AUTH")
+            self.assertNotIn("PRIVATE_AUTH", str(error.exception))
+        with patch.object(m.sp, "run", return_value=Mock(returncode=1, stderr=b"ERROR 1045 PRIVATE_AUTH")):
+            with self.assertRaisesRegex(m.Stop, "MySQL 1045") as error:
+                m.run(["kubectl"], b"PRIVATE_AUTH")
+            self.assertNotIn("PRIVATE_AUTH", str(error.exception))
+        with self.assertRaisesRegex(m.Stop, "timed out"):
+            with m.stream([sys.executable, "-c", "import time;time.sleep(30)"], "import", deadline=.1) as proc:
+                proc.stdout.read()
+        self.assertIsNotNone(proc.poll())
 
 
 class Guards(unittest.TestCase):
@@ -185,6 +317,7 @@ class Guards(unittest.TestCase):
     def test_nonempty_destination_rejected_before_stream(self):
         db = object.__new__(m.Cluster)
         db.get = Mock()
+        db.isolation = Mock()
         db.sql = Mock(side_effect=["123", "\n".join(m.SYSTEM.union(m.SCHEMAS)),
                                    "\n".join(m.SYSTEM.union({"partial_restore"}))])
         db.server = Mock(return_value=("uuid", 0, 10 * m.GIB))

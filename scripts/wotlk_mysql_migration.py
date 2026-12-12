@@ -1,6 +1,7 @@
 """Operator client for #2498. No workload, storage or cutover mutations."""
 import argparse
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
 import json
@@ -8,10 +9,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import stat
 import subprocess as sp
 import sys
-import tempfile
+import threading
+import time
 import uuid
 
 SOURCE = "wotlk-mariadb-0"
@@ -34,6 +37,13 @@ DUMP = ["mysqldump", "--no-defaults", "--protocol=socket", "-uroot", "--quick",
         "--events", "--triggers", "--skip-add-drop-table", "--databases", *SCHEMAS]
 
 
+SOCKET_ONLY = """@@skip_networking=1
+    AND NOT EXISTS (SELECT 1 FROM information_schema.plugins
+                    WHERE plugin_name='mysqlx' AND plugin_status<>'DISABLED')
+    AND NOT EXISTS (SELECT 1 FROM performance_schema.socket_instances
+                    WHERE event_name LIKE 'wait/io/socket/%server%' AND port>0)"""
+
+
 class Stop(Exception):
     """Only fixed, non-sensitive messages may reach stderr."""
 
@@ -44,7 +54,20 @@ def require(condition, message):
 
 
 def run(cmd, data=None):
-    return sp.run(cmd, input=data, capture_output=True, check=True).stdout.decode().strip()
+    operation = ("MySQL socket query" if data is not None else
+                 "Cilium agent readback" if "cilium-dbg" in cmd else "context or resource read")
+    try:
+        result = sp.run(cmd, input=data, capture_output=True, timeout=300 if data else 30)
+    except sp.TimeoutExpired:
+        raise Stop(operation + " timed out. Check connectivity and session state") from None
+    except OSError:
+        raise Stop(operation + " unavailable. Check executable and permissions") from None
+    if result.returncode:
+        # Never relay stderr, SQL, object content or command arguments.
+        code = re.search(rb"(?m)^ERROR ([0-9]{4,5}) ", result.stderr)
+        detail = f"MySQL {int(code[1])}" if code else f"exit {result.returncode}"
+        raise Stop(f"{operation} failed ({detail}). Check access and readiness")
+    return result.stdout.decode().strip()
 
 
 def name(obj):
@@ -88,6 +111,66 @@ def mount(pod, target):
     return claim
 
 
+def timestamp(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def recovery(get, backup_name, now):
+    """Correlate the native system-backup snapshot with its archive upload window."""
+    jobs = get("jobs", "", LH)["items"]
+    require(all(any(c["type"] in {"Complete", "Failed"} and c["status"] == "True"
+                    for c in j["status"].get("conditions", [])) and not j["status"].get("active")
+                for j in jobs), "wait for Longhorn jobs to finish")
+    backups = get("backups.longhorn.io", "", LH)["items"]
+    systems = get("systembackups.longhorn.io", "", LH)["items"]
+    for items, terminal in [(backups, {"Completed", "Error"}), (systems, {"Ready", "Error"})]:
+        require(all(not obj["metadata"].get("deletionTimestamp") and obj["status"]["state"] in terminal
+                    for obj in items), "wait for Longhorn backup transfers or deletions")
+    for engine in get("engines.longhorn.io", "", LH)["items"]:
+        status = engine["status"]
+        require(all(b["state"].lower() in {"complete", "completed", "error"}
+                    for b in (status.get("backupStatus") or {}).values())
+                and all(r["isRestoring"] is False for r in (status.get("restoreStatus") or {}).values()),
+                "active Longhorn engine transfer")
+    matches = [b for b in backups if name(b) == backup_name]
+    require(len(matches) == 1 and backup_name.startswith("system-backup-"), "missing native source backup")
+    b = matches[0]["status"]
+    require(b["state"] == "Completed" and b["progress"] == 100 and b["volumeName"] == OLD
+            and b["snapshotName"] == backup_name and b["url"] and not b.get("error"),
+            "missing exact source recovery backup")
+    snap = timestamp(b["snapshotCreatedAt"])
+    require(timedelta(0) <= now - snap <= timedelta(hours=24), "source snapshot outside 24-hour window")
+    # Longhorn names the Backup after its generated snapshot, not the SystemBackup CR.
+    archives = [s for s in systems if s["status"]["state"] == "Ready"
+                and s["spec"]["volumeBackupPolicy"] == "always"
+                and timestamp(s["metadata"]["creationTimestamp"]) <= snap
+                <= timestamp(b["backupCreatedAt"]) <= timestamp(s["status"]["createdAt"]) <= now]
+    require(len(archives) == 1, "need one corresponding Ready SystemBackup archive")
+    return {"backup_snapshot_time": b["snapshotCreatedAt"],
+            "archive_time": archives[0]["status"]["createdAt"]}
+
+
+def source_retention(pv):
+    require(pv["metadata"]["uid"] == "d9b73256-cbd9-4221-845d-2cbb69a551c8"
+            and pv["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"] == "disabled",
+            "original PV UID or Flux prune protection changed")
+
+
+def realised(endpoint, cep, pod, table):
+    status = endpoint["status"]
+    policy = status["policy"]
+    revision = policy["realized"]["policy-revision"]
+    require(endpoint["id"] == cep["id"] and status["state"] == cep["state"] == "ready"
+            and status["identity"]["id"] == cep["identity"]["id"]
+            and status["external-identifiers"]["pod-name"] == "wotlk/" + name(pod)
+            and revision > 0 and revision == policy["spec"]["policy-revision"]
+            and pod["status"]["podIP"] in {a["ipv4"] for a in status["networking"]["addressing"]},
+            "Cilium endpoint, address, identity or policy revision changed")
+    denies = {fields[1] for line in table.splitlines() if len(fields := line.split()) >= 4
+              and fields[0] == "Deny" and fields[2:4] == ["0", "ANY"]}
+    require(denies == {"Ingress", "Egress"}, "missing realised wildcard ingress or egress deny")
+
+
 def storage(get, pod, target, reserve):
     claim = mount(pod, target)
     volume, size = (NEW, 20) if target else (OLD, 80)
@@ -114,11 +197,8 @@ def storage(get, pod, target, reserve):
             "volume health or backup target mismatch")
     backup_info = {}
     if not target:
-        require(s.get("lastBackup"), "no source backup")
-        b = get("backups.longhorn.io", s["lastBackup"], LH)["status"]
-        require(b["state"] == "Completed" and b["progress"] == 100 and b["volumeName"] == OLD
-                and b["url"] and not b.get("error"), "missing exact source recovery backup")
-        backup_info["backup_snapshot_time"] = b["snapshotCreatedAt"]
+        source_retention(pv)
+        backup_info = recovery(get, s["lastBackup"], datetime.now(timezone.utc))
     engine, = [e for e in get("engines.longhorn.io", "", LH)["items"]
                if e["spec"]["volumeName"] == volume and e["spec"]["active"]]
     st = engine["status"]
@@ -200,8 +280,38 @@ class Cluster:
         self.cmd = ["kubectl", "--context", context]
 
     def get(self, resource, obj="", namespace="wotlk"):
-        return json.loads(run(self.cmd + ["-n", namespace, "get", resource]
-                              + ([obj] if obj else []) + ["-o", "json"]))
+        try:
+            return json.loads(run(self.cmd + ["-n", namespace, "get", resource]
+                                  + ([obj] if obj else []) + ["-o", "json"]))
+        except Stop as exc:
+            raise Stop(f"reading {resource}: {exc}") from None
+
+    def isolation(self, pod):
+        # Read the local agent on each check. Never infer enforcement from the CNP.
+        started = time.monotonic()
+        cep = self.get("ciliumendpoints.cilium.io", name(pod))
+        owners = [ref for ref in cep["metadata"]["ownerReferences"] if ref["kind"] == "Pod"]
+        require(len(owners) == 1, "missing Cilium endpoint Pod owner")
+        bound(owners[0], pod)
+        agents = json.loads(run(self.cmd + ["-n", "kube-system", "get", "pods",
+            "-l", "k8s-app=cilium", "--field-selector", "spec.nodeName=" + pod["spec"]["nodeName"],
+            "-o", "json"]))["items"]
+        require(len(agents) == 1 and not agents[0]["metadata"].get("deletionTimestamp"),
+                "need one node-local Cilium agent")
+        cmd = self.cmd + ["-n", "kube-system", "exec", name(agents[0]), "-c", "cilium-agent",
+                          "--", "cilium-dbg"]
+        number = str(int(cep["status"]["id"]))
+        query = cmd + ["endpoint", "get", number, "-o", "json"]
+        before, = json.loads(run(query))
+        table = run(cmd + ["bpf", "policy", "get", number, "-n"])
+        after, = json.loads(run(query))
+        for endpoint in (before, after):
+            realised(endpoint, cep["status"], pod, table)
+        require(before["status"]["policy"]["realized"]["policy-revision"] ==
+                after["status"]["policy"]["realized"]["policy-revision"]
+                and self.get("ciliumendpoints.cilium.io", name(pod))["metadata"]["uid"] == cep["metadata"]["uid"]
+                and time.monotonic() - started <= 60,
+                "stale or changed Cilium endpoint during BPF readback")
 
     def remote(self, pod, command, app=False):
         # Never interpolate credentials or SQL into exec requests / audit logs.
@@ -211,7 +321,8 @@ class Cluster:
                            "--", "sh", "-ec", script, "sh", *command]
 
     def client(self, pod, app=False):
-        return self.remote(pod, ["mysql", "--no-defaults", "--protocol=socket",
+        return self.remote(pod, ["timeout", "-k", "5", str(STREAM_LIMIT), "mysql",
+                                 "--no-defaults", "--unbuffered", "--protocol=socket",
                                  "--binary-mode", "--skip-reconnect", "-N", "-B",
                                  "-uwow" if app else "-uroot"], app)
 
@@ -231,6 +342,8 @@ class Cluster:
         require(not (target or strict) or sessions == 0, "other MySQL connections")
         require(self.sql(pod, "SELECT COUNT(*) FROM information_schema.events WHERE STATUS='ENABLED'") == "0",
                 "enabled database events require separate review")
+        if target:
+            require(self.sql(pod, "SELECT " + SOCKET_ONLY) == "1", "X Plugin or TCP listener active")
         available = run(self.remote(pod, ["df", "-Pk", "/var/lib/mysql"])).splitlines()[-1]
         return server, sessions, int(available.split()[-3]) * 1024
 
@@ -263,6 +376,7 @@ class Cluster:
 
     def inspect(self, strict, populated=False):
         src, dst, report = workloads(self.get, strict)
+        self.isolation(dst)
         self.target = name(dst)
         identities = []
         accounts = []
@@ -276,7 +390,7 @@ class Cluster:
             identities.append([obj["metadata"]["uid"], server])
             schemas = set(self.sql(pod, "SHOW DATABASES").splitlines())
             expected = SYSTEM if target and not populated else SYSTEM.union(SCHEMAS)
-            require(schemas == expected, "unexpected schemas or nonempty destination")
+            require(schemas == expected, "unexpected schemas or nonempty destination. Recovery review required")
             accounts.append(self.account(pod))
             reserve = 2 * GIB + (4 * size if target and not populated else 0)
             require(free >= reserve, "insufficient MySQL filesystem space")
@@ -298,6 +412,7 @@ class Cluster:
                 require(obj["metadata"]["uid"] == identities[i][0]
                         and self.server(name(obj), i, True)[0] == identities[i][1],
                         "database identity changed during checks")
+            self.isolation(current[1])
         report["allocated_app_bytes"] = size
         return identities, a, report
 
@@ -375,8 +490,75 @@ def validate(path, inventory):
             and found == expected, "incomplete logical dump")
 
 
+STREAM_LIMIT = 1800
+
+# kubectl disconnect alone does not guarantee remote process termination. The
+# watchdog also handles lost transport, local SIGKILL and blocked output.
+DUMP_WATCH = """
+set -u
+exec 3<&0
+"$@" </dev/null &
+dump=$!
+trap 'kill -KILL "$dump" 2>/dev/null || :' TERM HUP INT
+(
+    while read -r -t 15 tick <&3 && [ "$tick" = keepalive ]; do :; done
+    kill -KILL "$dump" 2>/dev/null || :
+) &
+watch=$!
+wait "$dump"
+rc=$?
+kill "$watch" 2>/dev/null || :
+wait "$watch" 2>/dev/null || :
+exit "$rc"
+"""
+
+
+def dump_command():
+    return ["timeout", "-k", "5", str(STREAM_LIMIT), "bash", "-c", DUMP_WATCH, "dump", *DUMP]
+
+
+def heartbeat(pipe, done):
+    try:
+        while not done.wait(2):
+            os.write(pipe.fileno(), b"keepalive\n")
+    except (OSError, ValueError):
+        pass  # The stream exit status and dump footer are checked independently.
+
+
+@contextmanager
+def stream(cmd, operation, deadline=STREAM_LIMIT + 10):
+    def expired(*_):
+        raise Stop(operation + " timed out. Check session and lock release before recovery review")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        with sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
+            done = threading.Event()
+            if operation == "export":
+                threading.Thread(target=heartbeat, args=(proc.stdin, done), daemon=True).start()
+            signal.setitimer(signal.ITIMER_REAL, deadline)
+            try:
+                yield proc
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                done.set()
+                if proc.poll() is None:
+                    # Close the control pipe first so the remote watchdog can reap the dump.
+                    if operation == "export":
+                        proc.stdin.close()
+                    else:
+                        proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except sp.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=3)
+    finally:
+        signal.signal(signal.SIGALRM, previous)
+
+
 def capture(cmd, path, inventory):
-    with sp.Popen(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL) as p:
+    with stream(cmd, "export") as p:
         with path.open("xb") as sink:
             with gzip.GzipFile(fileobj=sink, mode="wb") as f:
                 shutil.copyfileobj(p.stdout, f, 1 << 20)
@@ -413,12 +595,20 @@ def restore(cluster, archive, state):
     server = str(uuid.UUID(state["ids"][1][1]))
     require(cluster.target.startswith(STAGING + "-") and server != state["ids"][0][1],
             "refusing production identity")
-    guard = f"""SET @gate=IF(@@server_uuid='{server}' AND @@skip_networking=1
+    # Use the first real schema as the durable target-side fence. Do not use
+    # IF NOT EXISTS here. The dump itself emits CREATE DATABASE IF NOT EXISTS.
+    first = state["inventory"]["ddl"][0].split("\t", 1)[1]
+    require(first.startswith("CREATE DATABASE `acore_auth`") and ";" not in first,
+            "missing original acore_auth definition")
+    guard = f"""SET @gate=IF(@@server_uuid='{server}' AND {SOCKET_ONLY}
+        AND GET_LOCK('wotlk-import-{server}',0)=1
         AND (SELECT COUNT(*) FROM information_schema.schemata
              WHERE schema_name NOT IN ('mysql','sys','performance_schema','information_schema'))=0,
-        'SELECT 1','ABORT WRONG TARGET');
+        'DO 1','ABORT WRONG TARGET');
 PREPARE gated FROM @gate;
 EXECUTE gated;
+{first};
+SELECT 1;
 """
     account = state["account"]
     alter = account["create"].replace("CREATE USER ", "ALTER USER ", 1)
@@ -427,15 +617,16 @@ EXECUTE gated;
                 and ";" not in g for g in grants), "unsupported grants")
     token = uuid.uuid4().hex
     suffix = ";\n".join([alter, *grants, f"SELECT '{token}'"]) + ";\n"
-    with tempfile.TemporaryFile() as result, gzip.open(archive, "rb") as sql:
-        with sp.Popen(cluster.client(cluster.target), stdin=sp.PIPE, stdout=result, stderr=sp.DEVNULL) as p:
-            with p.stdin:
-                p.stdin.write(guard.encode())
-                shutil.copyfileobj(sql, p.stdin, 1 << 20)
-                p.stdin.write(("\n" + suffix).encode())
-            require(p.wait() == 0, "import failed, preserve target for review")
-        result.seek(0)
-        require(result.read() == f"1\n{token}\n".encode(), "missing import acknowledgement")
+    with gzip.open(archive, "rb") as sql, stream(cluster.client(cluster.target), "import") as p:
+        p.stdin.write(guard.encode())
+        p.stdin.flush()
+        require(p.stdout.readline() == b"1\n",
+                "target identity, import lock or schema fence rejected. Recovery review required")
+        shutil.copyfileobj(sql, p.stdin, 1 << 20)
+        p.stdin.write(("\n" + suffix).encode())
+        p.stdin.close()
+        require(p.stdout.readline() == f"{token}\n".encode() and not p.stdout.read(1) and p.wait() == 0,
+                "incomplete import. Preserve target and markers for explicit recovery review")
 
 
 def migrate(args):
@@ -475,7 +666,7 @@ def migrate(args):
         require(cluster.inspect(True)[:2] == (ids, account) and cluster.position() == position,
                 "capture prerequisites changed")
         partial = folder / "schemas.partial.gz"
-        checksum = capture(cluster.remote(SOURCE, DUMP), partial, inventory)
+        checksum = capture(cluster.remote(SOURCE, dump_command()), partial, inventory)
         require(cluster.inspect(True)[:2] == (ids, account) and cluster.position() == position,
                 "source moved during export")
         partial.rename(archive)
@@ -492,7 +683,7 @@ def migrate(args):
     validate(archive, state["inventory"])
     if stage == "import":
         require(args.approve_import == NEW and not started.exists() and not complete.exists(),
-                "approval missing or import already attempted")
+                "approval missing or prior attempt. Explicit recovery review required")
     else:
         for marker in (started, complete):
             private(marker)
@@ -533,12 +724,16 @@ def main():
     parser.add_argument("--grants-sha256", help="SHA256 of privately reviewed grants.json")
     parser.add_argument("--export-sha256", help="trusted export.json SHA256 from capture")
     parser.add_argument("--approve-import", help="exact approved replacement PV")
+    args = parser.parse_args()
     try:
-        print(json.dumps(migrate(parser.parse_args()), sort_keys=True))
+        print(json.dumps(migrate(args), sort_keys=True))
     except Stop as exc:
-        sys.exit(f"STOP: {exc}")
-    except (Exception, KeyboardInterrupt):
-        sys.exit("STOP: operation interrupted or evidence unavailable. Preserve all artifacts and volumes.")
+        sys.exit(f"STOP during {args.stage}: {exc}")
+    except KeyboardInterrupt:
+        sys.exit("STOP: interrupted. Check lock release and preserve the target for recovery review")
+    except Exception as exc:
+        sys.exit(f"STOP: {type(exc).__name__} during {args.stage}. "
+                 "Check evidence format and local storage. Preserve attempts for recovery review")
 
 
 if __name__ == "__main__":
