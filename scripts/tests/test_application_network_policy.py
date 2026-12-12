@@ -572,7 +572,7 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                 ('realm-upsert', 'realm-upsert', True),
                 ('client-extract', 'client-extract', True),
                 ('client-extract-mmaps', 'client-extract-mmaps', True),
-                ('restart', 'weekly-restart', False)):
+                ('restart', 'weekly-restart', True)):
             job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
             spec = job['spec']
             self.assertIs(spec['suspend'], suspended)

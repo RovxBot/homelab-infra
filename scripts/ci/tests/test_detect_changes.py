@@ -341,9 +341,20 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         self.assertEqual(set().union(*(self.discovered[p] for p in patterns)), expected)
 
     def test_map_contains_only_reviewed_sources_tests_and_helper(self):
-        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, {
+        expected = {
             f'test_{owner}*.py': self.reviewed_paths(owner) for owner in self.TEST_MODULES
-        })
+        }
+        expected['test_wotlk_maintenance.py'] = {
+            'apps/grimguzzler-registration/deployment.yaml',
+            'apps/wotlk/authserver-deployment.yaml',
+            'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/restart-cronjob.yaml',
+            'scripts/tests/test_wotlk_maintenance.py',
+        }
+        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)
+        for path in expected['test_wotlk_maintenance.py']:
+            patterns = json.loads(detect.classify_changes([path])['script_tests'])
+            self.assertIn('test_wotlk_maintenance.py', patterns)
         for owner in self.TEST_MODULES:
             for path in self.reviewed_paths(owner):
                 self.assertTrue((SCRIPT.parents[2] / path).is_file(), path)

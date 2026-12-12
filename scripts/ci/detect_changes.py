@@ -96,6 +96,13 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_koito_export_lastfm.py',
         'scripts/tests/test_koito_prepare_lastfm_import.py',
     },
+    'test_wotlk_maintenance.py': {
+        'apps/grimguzzler-registration/deployment.yaml',
+        'apps/wotlk/authserver-deployment.yaml',
+        'apps/wotlk/worldserver-deployment.yaml',
+        'apps/wotlk/restart-cronjob.yaml',
+        'scripts/tests/test_wotlk_maintenance.py',
+    },
     'test_longhorn*.py': {
         'scripts/longhorn-b2-object-lifecycle.py',
         'scripts/longhorn-prune-snapshots.py',
