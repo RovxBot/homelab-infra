@@ -43,7 +43,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             self.assertEqual(parameters[key], value, key)
         self.assertFalse(parameters.get("fromBackup"))
 
-    def test_source_claim_stays_mounted_and_keeps_its_existing_binding(self):
+    def test_source_claim_stays_in_production_for_rollback(self):
         source, = documents(f"{APP}/mariadb-pvc.yaml")
         self.assertEqual(source["metadata"]["annotations"][PRUNE], "disabled")
         self.assertEqual(source["spec"], {
@@ -51,12 +51,21 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "resources": {"requests": {"storage": "80Gi"}},
             "storageClassName": "longhorn",
         })
-        mysql, = documents(f"{APP}/mariadb-statefulset.yaml")
-        volumes = mysql["spec"]["template"]["spec"]["volumes"]
-        self.assertEqual([v["persistentVolumeClaim"]["claimName"]
-                          for v in volumes if "persistentVolumeClaim" in v],
-                         ["wotlk-mariadb-data"])
         self.assertEqual(source["metadata"]["name"], "wotlk-mariadb-data")
+        layout, = documents(f"{APP}/kustomization.yaml")
+        self.assertIn("mariadb-pvc.yaml", layout["resources"])
+
+    def test_production_mounts_only_the_restored_mysql_directory(self):
+        mysql, = documents(f"{APP}/mariadb-statefulset.yaml")
+        pod = mysql["spec"]["template"]["spec"]
+        self.assertEqual([v for v in pod["volumes"] if "persistentVolumeClaim" in v], [
+            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-data"}},
+        ])
+        container, = pod["containers"]
+        self.assertIn({"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"},
+                      container["volumeMounts"])
+        self.assertFalse(container.get("args"))
+        self.assertFalse(container.get("command"))
         self.assertEqual(mysql["spec"]["replicas"], 1)
         self.assertEqual(mysql["spec"]["serviceName"], "wotlk-mariadb")
         self.assertEqual(mysql["spec"]["selector"]["matchLabels"], {"app": "wotlk-mariadb"})
