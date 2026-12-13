@@ -190,3 +190,72 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             cronjob, = [doc for doc in documents(f"infra/longhorn/{path}")
                         if doc["kind"] == "CronJob"]
             self.assertIs(cronjob["spec"]["suspend"], True)
+
+
+class DisposableRestoreTests(unittest.TestCase):
+    def test_private_restore(self):
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        from wotlk_b2_restore import NEW, render
+
+        run = "wotlk-b2-2498-20261213t000000z-abcdef000000"
+        url = f"s3://cooked-k8s@us-east-005/longhorn?volume={NEW}&backup=b"
+        backup = dict(metadata=dict(name="b", uid="bid", namespace="longhorn-system",
+                                    labels={"backup-volume": NEW, "backup-target": "default"}),
+                      status=dict(state="Completed", progress=100, volumeName=NEW, volumeSize=str(20 << 30),
+                                  snapshotName="s", snapshotCreatedAt="now", url=url))
+        snap = dict(metadata=dict(name="s", uid="sid", namespace="longhorn-system"),
+                    spec=dict(volume=NEW), status=dict(readyToUse=True, creationTime="now"))
+        objects = render(run, backup, snap, "bid", "sid")
+        labels = objects["policy"]["spec"]["endpointSelector"]["matchLabels"]
+        for obj in objects.values():
+            self.assertEqual(obj["metadata"]["labels"], labels)
+            self.assertNotIn("annotations", obj["metadata"])
+        self.assertEqual(objects["sc"]["parameters"]["fromBackup"], url)
+        self.assertEqual(objects["pvc"]["spec"]["storageClassName"], run)
+        self.assertNotIn("volumes", objects["probe"]["spec"])
+        verifier = objects["verifier"]["spec"]
+        self.assertEqual(verifier["volumes"][1]["persistentVolumeClaim"]["claimName"], run)
+        mysql, = verifier["containers"]
+        self.assertEqual(len(mysql["env"]), 3)
+        self.assertNotIn("startupProbe", mysql)
+        self.assertIn("--skip-networking", mysql["args"][0])
+        for wrong in ("wotlk-mysql-data", "../bad"):
+            with self.assertRaises(ValueError):
+                render(wrong, backup, snap, "bid", "sid")
+        with self.assertRaises(ValueError):
+            render(run, backup, snap, "bid", "changed")
+        snap["status"]["readyToUse"] = False
+        with self.assertRaises(ValueError):
+            render(run, backup, snap, "bid", "sid")
+
+    def test_removal_preconditions(self):
+        import json
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            obj = {"metadata": {"name": "run", "uid": "expected", "resourceVersion": "7",
+                                "labels": {"homelab.cooked.beer/b2-run": "run"}}}
+            for key in ("pvc.json", "verifier.created", "live"):
+                (root / key).write_text(json.dumps(obj))
+            command = """source scripts/wotlk-b2-steps.sh
+D=$1 RUN=run CLEANUP_RUN=run
+k() {
+    case "$1" in
+        get) cat "$D/live" ;;
+        delete) cat "$5" >"$D/sent" ;;
+    esac
+}
+remove_one verifier"""
+            args = ["bash", "-c", command, "test", directory]
+            subprocess.run(args, cwd=ROOT, check=True)
+            sent = root / "sent"
+            self.assertEqual(json.loads(sent.read_text())["preconditions"],
+                             dict(uid="expected", resourceVersion="7"))
+            sent.unlink()
+            obj["metadata"]["uid"] = "replacement"
+            (root / "live").write_text(json.dumps(obj))
+            self.assertNotEqual(subprocess.run(args, cwd=ROOT).returncode, 0)
+            self.assertFalse(sent.exists())

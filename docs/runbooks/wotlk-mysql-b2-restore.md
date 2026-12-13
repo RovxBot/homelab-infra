@@ -21,8 +21,34 @@ Independent recovery acceptance on 12 December 2026 at 20:41 ACDT verified 527 t
 ### Freeze the inputs before approval
 
 1. Obtain the capture receipt privately. Match the replacement PVC `wotlk/wotlk-mysql-data` through PV claimRef UID and CSI volumeHandle to the Longhorn source. Record both replacement and retained original PVC/PV names, UIDs, Bound status, Retain policies, handles, volume UIDs, attachment states and production readiness. Require the replacement healthy with three RW replicas and the old volume detached.
-2. In `longhorn-system`, read the **named** Backup and Snapshot and match their UIDs, source handle, snapshot name and UTC creation time to the application-quiesced interval. Require full mode in capture evidence, snapshot ready, B2 target available, Backup Completed at 100%, no error, 20 GiB source and nonempty status.url matching that backup and source. Pin this exact URL privately, preserving its query string. Never select by latest, infer full mode from size or use a local clone. Record source `SELECT @@server_uuid` and per-schema base table inventory at capture, or independently verify the same source identity and unchanged DDL since capture. Stop on missing evidence or drift.
+2. In `longhorn-system`, read the **named** Backup and Snapshot and match their UIDs, source handle, snapshot name and UTC creation time to the application-quiesced interval. Require full mode in capture evidence, snapshot ready, B2 target available, Backup Completed at 100%, no error, 20 GiB source and nonempty status.url matching that backup and source. Pin this exact URL privately, preserving its query string. Never select by latest, infer full mode from size or use a local clone. Use the independent baseline below. Stop on missing evidence or drift.
 3. Check Longhorn node diskStatus against diskSpec by UUID/path, actual filesystem available bytes, reservations, scheduled bytes, configured minimum free percentage and overprovisioning limits. Require Ready, schedulable tagged disks on three distinct healthy nodes. Budget a full 20 GiB per replica **plus** recovery writes, snapshot growth and concurrent workloads. Record each disk's conservative free bytes (lesser of filesystem and Longhorn available), growth allowance and remaining bytes after allocation. Require remaining space above the configured minimum and operational reserve, and scheduled capacity within limits. Check every eligible disk or constrain placement to reviewed disks using existing tags. Recheck immediately before provisioning. Stop for pressure, rebuilds, inadequate compute or uncertain margins. Never clear snapshots to make room.
+
+### Prepare the private evidence
+
+The capture did **not** emit a per-schema inventory. Obtain the replacement UUID independently from the accepted cutover record and compare it with the current source below. Reconcile the current sorted list with the retained migration inventory (exclude views) and the accepted 527 total. Require continuous evidence covering the snapshot through this read, such as complete binary or audit logs covering DDL including renames, drops and creates, with logging coverage verified. Review deployment and migration history as corroboration. Record the interval, evidence references and per-schema counts privately. Equal totals or unchanged Git alone cannot prove unchanged DDL. If coverage or identity is uncertain, qualification remains blocked. Do not recapture automatically.
+
+From the reviewed checkout use Bash, Python with PyYAML, jq and kubectl. Load CTX, BACKUP, SNAPSHOT, BACKUP_UID, SNAPSHOT_UID and EXPECTED (independent UUID) privately from the reviewed receipt and records. Disable tracing and session logging. Keep the directory outside Git on encrypted local storage. The [steps](../../scripts/wotlk-b2-steps.sh) use the pinned context. Review all private files locally, including errors on failure. Run each gate separately and stop on any error.
+
+```bash
+source scripts/wotlk-b2-steps.sh
+D=$(mktemp -d)
+RUN=wotlk-b2-2498-$(date -u +%Y%m%dt%H%M%Sz)-$(openssl rand -hex 6)
+preflight
+python3 scripts/wotlk_b2_restore.py "$D" "$RUN" "$BACKUP_UID" "$SNAPSHOT_UID"
+k -n wotlk exec -i wotlk-mariadb-0 -c mysql -- bash -ec '
+  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket -uroot -BN --raw
+' >"$D/source" <<'SQL'
+SELECT @@server_uuid;
+SELECT CONCAT(TABLE_SCHEMA,".",TABLE_NAME) FROM information_schema.tables
+WHERE TABLE_SCHEMA IN ("acore_auth","acore_characters","acore_playerbots","acore_world")
+AND TABLE_TYPE="BASE TABLE" ORDER BY BINARY TABLE_SCHEMA,BINARY TABLE_NAME;
+SQL
+[[ $(head -1 "$D/source") == "$EXPECTED" ]]
+tail -n +2 "$D/source" >"$D/baseline"
+[[ $(wc -l <"$D/baseline") == 527 ]]
+cut -d. -f1 "$D/baseline" | uniq -c >"$D/counts"
+```
 
 ### Build and review one isolated run
 
@@ -42,9 +68,55 @@ exec mysqld --user=mysql --datadir=/var/lib/mysql --socket=/tmp/verify.sock \
 
 4. Confirm enforcement on the actual Pod endpoint, no production EndpointSlice membership and no TCP listeners (including 3306 and 33060). Require restoreRequired cleared, exact lastRestoredBackup on the active engine, no active restore, errors or rebuilds, healthy volume and three running healthy replicas on distinct nodes mapped to three RW engine entries. Check headroom again and inspect MySQL recovery logs privately. Stop on corruption, forced recovery, unexpected initialization or any failed gate.
 
+After separate execution approval set `EXECUTE_RUN=$RUN`. For each stage run the review command first, inspect the admitted object against the rendered file and gates above, then issue its create command separately. Never pipe the entire sequence into Bash. Verify the created object against admission before proceeding. Keep the creation receipts immutable. Keep CTX and RUN fixed for the entire session. Inspect the private preflight files for the required health, binding, schedule and capacity evidence. Compare Longhorn diskStatus.storageAvailable to independently measured filesystem free bytes on each eligible node. Supply a controlled peer IP and its listening port privately. From that peer attempt HTTP to the probe Pod IP on 8080 and retain matching Cilium drop evidence for all three attempts. Nonzero client exits alone are insufficient.
+
+```bash
+stage policy review
+stage policy create
+stage probe review
+stage probe create
+k -n wotlk get cep "$RUN-probe" -o json >"$D/probe.endpoint"
+k -n wotlk exec "$RUN-probe" -- wget -T 3 -O /dev/null "http://$PEER:$PORT" >"$D/http" || true
+k -n wotlk exec "$RUN-probe" -- nslookup kubernetes.default.svc >"$D/dns" || true
+# Only after explicit probe removal approval and verified drops
+REMOVE_PROBE=$RUN remove_one probe
+k -n wotlk wait --for=delete "pod/$RUN-probe" --timeout=90s >/dev/null
+stage sc review
+stage sc create
+lh nodes >"$D/disks.before-pvc"
+# Recheck disk and workload gates before provisioning
+stage pvc review
+stage pvc create
+k -n wotlk wait --for=jsonpath='{.status.phase}'=Bound "pvc/$RUN" --timeout=10m >/dev/null
+record_storage
+# Review scratch provenance, job exclusion and distinct identities before mounting
+stage verifier review
+stage verifier create
+k -n wotlk get cep "$RUN" -o json >"$D/verifier.endpoint"
+k -n wotlk get svc,endpointslice -o json >"$D/services"
+k -n wotlk logs "$RUN" >"$D/recovery"
+lh volumes "$HANDLE" >"$D/restored"
+lh engines -l "longhornvolume=$HANDLE" >"$D/active"
+lh replicas -l "longhornvolume=$HANDLE" >"$D/copies"
+lh nodes >"$D/disks.after"
+jq -e --arg b "$BACKUP" '[.items[]|select(.spec.active)] | length==1 and
+  (.[0].status | .lastRestoredBackup==$b and .currentState=="running" and
+  (.replicaModeMap|length==3 and all(.=="RW")) and
+  all(.restoreStatus[]?; .isRestoring==false and (.error // "")==""))' "$D/active" >/dev/null
+jq -e --slurpfile e "$D/active" '[.items[] | select(.spec.active and .status.currentState=="running"
+  and (.spec.healthyAt|length)>0 and (.spec.failedAt // "")=="")] |
+  (map(.spec.nodeID)|unique|length)==3 and (map(.metadata.name)|sort)==
+  ($e[0].items[]|select(.spec.active)|.status.replicaModeMap|keys)' "$D/copies" >/dev/null
+k -n wotlk exec "$RUN" -- bash -ec '
+  for f in /proc/net/tcp /proc/net/tcp6; do
+    [[ -r $f ]] || exit 1
+    while read -r n local remote state rest; do [[ $state != 0A ]] || exit 1; done <"$f"
+  done'
+```
+
 ### Validate over the socket
 
-Via exec into the recorded temporary Pod only, run this Bash block with the independently recorded source UUID as argument 1. Keep tracing disabled and credentials inside the container. Compare the sorted inventory with the capture evidence privately. Counts can change after migrations. Accept only exact agreement, successful application access in each schema and one clean native result per base table.
+Save the next block as `$D/check.sh`. It chooses the first verified base table in each schema, reads it under the application account and suppresses all row output. Require exact baseline agreement and one native OK per base table.
 
 ```bash
 set +x
@@ -64,6 +136,10 @@ for db in acore_auth acore_characters acore_playerbots acore_world; do
   app=$(MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
     -e "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1),DATABASE()")
   [[ $app == "$MYSQL_USER"$'\t'"$db" ]]
+  first=${tables%%$'\n'*}
+  [[ $first =~ ^[a-zA-Z0-9_$]+$ ]]
+  MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
+    -e "SELECT * FROM \`$first\` LIMIT 1" >/dev/null
   count=0
   while IFS= read -r name; do
     [[ $name =~ ^[a-zA-Z0-9_$]+$ ]]
@@ -78,6 +154,16 @@ for db in acore_auth acore_characters acore_playerbots acore_world; do
 done
 ```
 
+Run only after all endpoint, engine and recovery gates pass.
+
+```bash
+[[ $(k -n wotlk get pod "$RUN" -o jsonpath='{.metadata.uid}') == "$(jq -er .metadata.uid "$D/verifier.created")" ]]
+{ printf 'set -- %q\n' "$EXPECTED"; cat "$D/check.sh"; } |
+  k -n wotlk exec -i "$RUN" -- bash -s >"$D/results"
+grep -F . "$D/results" >"$D/checked"
+cmp -s "$D/baseline" "$D/checked"
+```
+
 ### Guard cleanup
 
 On failure, stop qualification, preserve isolation and evidence and review disposition separately. Never run cleanup from an exit trap. On success, record the backup ID, source identity match, replica nodes, minimum remaining headroom, per-schema totals, authentication and check outcomes. Reconfirm production health and protected bindings.
@@ -86,3 +172,29 @@ On failure, stop qualification, preserve isolation and evidence and review dispo
 2. Terminate the verifier gracefully. Confirm clean shutdown, no remaining mounts or VolumeAttachments and detached temporary volume. Confirm the PV still has Retain and points solely to the distinct recorded handle. Delete only the temporary PVC, wait for Released, verify claimRef UID, then remove the temporary PV.
 3. Confirm no PV references the disposable handle, no backup or recurring operation is active and both protected handles remain excluded. Remove only the detached temporary Longhorn Volume by recorded UID. Verify its replicas disappear normally. Remove the unused temporary StorageClass and finally the run policy after all run Pods are gone.
 4. Compare both production bindings and health to baseline, verify scratch inventory absent and re-read the same Completed B2 Backup and source Snapshot. Record the comparison in #2498 without secrets, URLs or table contents. Never delete Backup, BackupVolume, BackupTarget, source Snapshot or B2 objects, or change retention or schedules.
+
+After independent cleanup approval set `CLEANUP_RUN=$RUN`. Execute one removal at a time at the corresponding gate above. The dynamically provisioned PV and Volume use the recorded claim UID, handle and object receipts in place of inherited run labels. Inspect consumers and attachments again before each storage removal. Recheck detached state after PVC release. A conflict, unexpected object or incomplete deletion requires a stop and fresh review.
+
+```bash
+k -n wotlk logs -f "$RUN" >"$D/shutdown" &
+remove_one verifier
+k -n wotlk wait --for=delete "pod/$RUN" --timeout=6m >/dev/null
+k get pods,volumeattachments -A -o json >"$D/consumers"
+lh volumes "$HANDLE" >"$D/detached"
+[[ $(binding "$RUN" final) == "$HANDLE" ]]
+remove_one pvc
+k -n wotlk wait --for=delete "pvc/$RUN" --timeout=2m >/dev/null
+k wait --for=jsonpath='{.status.phase}'=Released "pv/$HANDLE" --timeout=2m >/dev/null
+remove_one pv
+k wait --for=delete "pv/$HANDLE" --timeout=2m >/dev/null
+k get pv -o json | jq -e --arg h "$HANDLE" 'all(.items[]; .spec.csi.volumeHandle!=$h)' >/dev/null
+lh engines -l "longhornvolume=$HANDLE" >"$D/final-engines"
+remove_one volume
+k -n longhorn-system wait --for=delete "volumes.longhorn.io/$HANDLE" --timeout=5m >/dev/null
+lh replicas -l "longhornvolume=$HANDLE" | jq -e '.items|length==0' >/dev/null
+k get pvc,pv,pod -A -o json >"$D/remaining"
+remove_one sc
+remove_one policy
+mkdir "$D/after"
+( D=$D/after; preflight )
+```
