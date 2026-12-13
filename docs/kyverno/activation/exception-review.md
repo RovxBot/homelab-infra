@@ -1,5 +1,33 @@
 # Consolidated platform-owner exception decisions
 
+**Intended Wiki destination** [Namespace Onboarding](https://github.com/RovxBot/homelab-infra/wiki/Namespace-Onboarding)
+
+**Tracking issues** [#2133](https://github.com/RovxBot/homelab-infra/issues/2133),
+[#2183](https://github.com/RovxBot/homelab-infra/issues/2183) and
+[#2139](https://github.com/RovxBot/homelab-infra/issues/2139)
+
+**Assurance change status** Implemented, pending independent review and
+production acceptance.
+
+## Policy assurance and upcoming exception reviews
+
+The `kyverno-policy-assurance` CronJob reports aggregate counts. An exception
+with a review deadline from the current UTC date through 14 days ahead, inclusive, increments
+`exceptionDue`. When that is the only nonzero count, the Job reports
+`status: warning` and exits 0. A clean inventory reports `status: ok` and exits 0.
+
+Expired exceptions, policy inventory, configuration or readiness findings, and
+exception inventory or metadata findings report `status: failed` and exit 1.
+Any accompanying `exceptionDue` count remains visible. A collection failure
+reports `status: unknown` and exits 1.
+
+For production acceptance, verify that a completed assurance Job with only
+upcoming reviews exits 0 and logs both the warning status and the aggregate
+`exceptionDue` count. Verify review reminders through the independent private
+publisher.
+
+## Historical exception decisions
+
 **Task 20 maintenance decision, 22 November 2026:** the platform owner delegated
 conservative maintenance authority. Renew `chart-managed-workloads`,
 `gpu-operator-workloads`, `mutable-image-tags` and `privileged-namespaces` through

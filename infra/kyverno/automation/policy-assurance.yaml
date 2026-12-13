@@ -108,9 +108,15 @@ data:
                         return items
                 raise ValueError()
             findings = inventory(get, datetime.now(timezone.utc).date())
-            # Only aggregate counts, never policy identities, exception expressions or raw errors.
-            print(json.dumps(findings, sort_keys=True), flush=True)
-            return int(any(findings.values()))
+            critical = any(count for category, count in findings.items() if category != "exceptionDue")
+            status = "ok"
+            if critical:
+                status = "failed"
+            elif findings["exceptionDue"]:
+                status = "warning"
+            # Log aggregate counts and status without policy identities, exception expressions or raw errors.
+            print(json.dumps({**findings, "status": status}, sort_keys=True), flush=True)
+            return int(critical)
         except Exception:
             print('{"status":"unknown","phase":"policy_inventory"}', flush=True)
             return 1
