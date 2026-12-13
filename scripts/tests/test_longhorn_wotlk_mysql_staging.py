@@ -168,7 +168,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertNotIn("metal5", eligible_nodes)
         self.assertGreaterEqual(len(eligible_nodes), 4)  # A spare distinct node for rebuilds.
 
-    def test_storage_safeguards_and_backup_suspensions(self):
+    def test_storage_safeguards_and_separate_backup_schedules(self):
         settings = {doc["metadata"]["name"]: doc["value"]
                     for doc in documents("infra/longhorn/settings.yaml")}
         for name, expected in {
@@ -181,7 +181,9 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         for path in ("weekly-system-backup.yaml", "weekly-backup-retention.yaml"):
             cronjob, = [doc for doc in documents(f"infra/longhorn/{path}")
                         if doc["kind"] == "CronJob"]
-            self.assertIs(cronjob["spec"]["suspend"], True)
+            self.assertIs(cronjob["spec"]["suspend"], path == "weekly-backup-retention.yaml")
+            if path == "weekly-system-backup.yaml":
+                self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
 
 
 class DisposableRestoreTests(unittest.TestCase):
