@@ -24,10 +24,10 @@ def resources(path, kind):
 
 
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_application_writers_are_restored_with_production_mysql_running_and_staging_offline(self):
+    def test_game_writers_restored_with_registration_security_hold_and_staging_offline(self):
         for path, kind, expected in (
             ("apps/wotlk", "Deployment", {"wotlk-authserver": 1, "wotlk-worldserver": 1}),
-            ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 1}),
+            ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
             ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 0}),
         ):

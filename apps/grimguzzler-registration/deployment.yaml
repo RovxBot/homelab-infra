@@ -4,7 +4,8 @@ metadata:
   name: grimguzzler-registration
   namespace: wotlk
 spec:
-  replicas: 1
+  # Owner-approved security hold (#2137): restore only after patched runtime acceptance.
+  replicas: 0
   revisionHistoryLimit: 2
   strategy:
     type: RollingUpdate
