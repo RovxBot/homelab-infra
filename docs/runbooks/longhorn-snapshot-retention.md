@@ -19,8 +19,14 @@ recovery evidence.
 
 The existing weekly SystemBackup uses [the native always policy](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/system_backup_controller.go#L755-L792).
 It enumerates volumes without app labels, except standby and linked clones.
-The worker inventories every volume. It blocks unsupported states and excludes
-WotLK and unknown or released claims from deletion. Keep the WotLK exclusion
+The worker inventories every volume. A volume with no claim information or a
+verified WotLK binding emits `excluded`. Global recovery, health and policy
+checks still apply. Partial, stale, missing or released bindings block the run.
+For a reported binding use named GETs on the Bound PVC and PV. Require matching
+namespace, claim name and UID, PV name, Longhorn CSI driver and handle. Pin both
+object UIDs and the Longhorn Volume UID through replanning and convergence.
+The summary separates planned, excluded and blocked volumes. An exclusion
+does not demonstrate cleanup coverage. Keep the WotLK exclusion
 until [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) has independent
 restore acceptance and a reviewed change removes it.
 
@@ -39,6 +45,45 @@ handles its own backup snapshots. Leave those [native settings](https://github.c
 alone. Require trim deletion, on-demand backup cleanup and backup-deletion
 cleanup off. Native purge must be enabled. Use the [Snapshot controller](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/snapshot_controller.go#L477-L500)
 for one preconditioned CR deletion at a time. Never edit replica files.
+
+## Required order and exclusion
+
+The suspended Sunday times (04:15 capture, 05:00 remote retention and 23:00
+local cleanup, UTC) are incompatible with unattended operation. Enabling them
+together can erase the older Backup CR before local planning. Keep all three
+suspended. The local worker requires both other CronJobs suspended and inactive
+at inventory and before deletion. It rechecks the older Backup UID and resource
+version. This guard cannot exclude manually launched Jobs or external writers.
+
+For an approved isolated trial enforce a single maintenance window with no
+other writers. Before unattended activation implement the following shared
+exclusion across capture, cleanup, retention and maintenance in separate review.
+
+1. Acquire one exclusive window for the cycle. Complete capture, verify the
+   Ready weekly archive and record each exact Completed recovery point.
+2. While its predecessor Backup CR still exists, run local cleanup. Require
+   physical convergence, unchanged retained identities and a successful
+   coverage report for that archive UID. Record all exclusions, holds and
+   unpaired history. Block remote retirement for any unresolved predecessor.
+3. Only a separately approved remote worker may consume that exact successful
+   cycle record under the same exclusion. Revalidate the archive, retained
+   backup UIDs and absence of outstanding local work. Reject missing, failed,
+   stale or replayed records. Release exclusion only after verification.
+   Preserve evidence and halt on interruption. No remote operation is part
+   of this change.
+
+## Legacy chains
+
+Inventory unmatched and manual points separately. For each proposed exception
+submit a review naming one volume UID and one snapshot UID and resource version,
+its reason, ownership, physical parent and children, CSI checks and all retained
+UIDs. Require owner release of holds, a completed exact B2 point with verified
+restore, healthy replicas, headroom and exclusive maintenance. After explicit
+approval use a separately reviewed single-object procedure with UID and version
+preconditions. Verify physical convergence, retained data and replica health
+before considering another proposal. Never feed this inventory to the weekly
+worker or run a bulk historical plan. Lost provenance cannot be reconstructed
+from a name.
 
 ## Proposed qualification sequence
 
@@ -93,12 +138,14 @@ for one preconditioned CR deletion at a time. Never edit replica files.
 
 ## Monitoring and recovery
 
-The suspended Sunday 23:00 UTC worker follows the 04:15 capture. A late or
-missing capture blocks cleanup. Inspect Job failures and JSON events for coverage,
+A missing or incomplete capture blocks cleanup. Inspect Job failures and JSON events for coverage,
 backup age, disk margins, protected counts and verified purges. Alert on failed
 or missing runs, incomplete coverage, stale recovery points, rising chains and
 disk pressure through existing monitoring before activation. Log output alone
-does not establish notification delivery. Export evidence before Job expiry.
+does not establish notification delivery. Activation requires a tested alert
+integration, disposable attached and detached trials and proof that a held
+Lease survives repeated Flux reconciles and prevents a competing cleanup.
+The current Lease covers local workers only. These gates remain open. Export evidence before Job expiry.
 
 For a failed or interrupted run, keep the schedule suspended through Git.
 Do not force a second purge. A named Lease serializes deletes across Jobs and

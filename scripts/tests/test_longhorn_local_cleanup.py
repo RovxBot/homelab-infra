@@ -28,7 +28,13 @@ class Cluster(FakeClient):
         self.volume["spec"].update(size="100", backupTargetName="default",
                                    replicaSoftAntiAffinity="ignored", unmapMarkSnapChainRemoved="ignored")
         self.volume["status"].update(lastBackup=NEW, kubernetesStatus={
-            "namespace": "new-app", "pvcName": "new-data", "pvStatus": "Bound"})
+            "namespace": "new-app", "pvcName": "new-data", "pvName": "pv", "pvStatus": "Bound"})
+        self.pvc = dict(metadata=dict(name="new-data", namespace="new-app", uid="claim"),
+                        spec=dict(volumeName="pv"), status=dict(phase="Bound"))
+        self.pv = dict(metadata=dict(name="pv", uid="disk"), status=dict(phase="Bound"),
+                       spec=dict(claimRef=deepcopy(self.pvc["metadata"]),
+                                 csi=dict(driver="driver.longhorn.io", volumeHandle=VOLUME)))
+        self.remote = dict(metadata={}, spec=dict(suspend=True), status={})
         self.system["metadata"]["labels"] = {job.backup.WEEKLY_CAPTURE_LABEL: "true"}
         self.system["status"]["version"] = "v1.13.0"
         self.nodes = []
@@ -64,15 +70,22 @@ class Cluster(FakeClient):
         return self.contents
 
     def request(self, path, body=None, missing_ok=False, *, method=None):
+        if path.startswith(job.backup.BATCH + "cronjobs/"):
+            return self.remote if path.endswith("retention") else dict(metadata={}, spec=dict(suspend=True))
+        if path == "/api/v1/persistentvolumes/pv":
+            return self.pv
+        if path.startswith("/api/v1/namespaces/") and path.endswith("/persistentvolumeclaims/new-data"):
+            return self.pvc
         if path == job.LOCK:
             if method == "PUT":
                 self.lease = deepcopy(body)
             return deepcopy(self.lease)
-        if path == job.backup.BASE + "snapshots/" + OLD:
+        if path.startswith(job.backup.BASE + "snapshots/"):
+            point = path.split("/")[-1]
             if method == "DELETE":
                 self.deleted.append(body["preconditions"])
                 self.snapshots.pop(0)
-                del self.tree[OLD]
+                del self.tree[point]
             return None
         return super().request(path, body, missing_ok)
 
@@ -95,6 +108,18 @@ class CleanupTests(unittest.TestCase):
     def test_failed_or_missing_evidence_never_deletes(self, report):
         for change in (
             lambda c: c.backups.pop(),
+            lambda c: c.remote["spec"].update(suspend=False),
+            lambda c: c.remote["status"].update(active=[{"uid": "retaining"}]),
+            lambda c: setattr(c, "pv", None),
+            lambda c: setattr(c, "pvc", None),
+            lambda c: c.pv["metadata"].update(deletionTimestamp="now"),
+            lambda c: c.pvc["metadata"].update(uid="recreated"),
+            lambda c: c.pvc["status"].update(phase="Pending"),
+            lambda c: c.pvc["spec"].update(volumeName="another"),
+            lambda c: c.pv["status"].update(phase="Released"),
+            lambda c: c.pv["spec"]["claimRef"].update(uid="other"),
+            lambda c: c.pv["spec"]["csi"].update(driver="other"),
+            lambda c: c.pv["spec"]["csi"].update(volumeHandle="other"),
             lambda c: c.backups[-1]["status"].update(snapshotCreatedAt="2020-01-01T00:00:00Z"),
             lambda c: c.backups[-1]["status"].update(state="Error"),
             lambda c: c.backups[-1]["status"].update(url="s3://other/"),
@@ -122,6 +147,80 @@ class CleanupTests(unittest.TestCase):
                 with self.assertRaises((job.local.UnsafeCleanup, job.backup.UnsafeRetention)):
                     job.run(c, True)
                 self.assertFalse(c.deleted)
+
+    @patch.object(job.time, "sleep")
+    def test_two_cycles_keep_evidence_until_local_convergence(self, sleep, report):
+        c = Cluster()
+        job.run(c, True)
+        self.assertEqual([job.name(b) for b in c.backups], [OLD, NEW])
+        # Simulate independent remote retention after verified local convergence.
+        c.backups.pop(0)
+        job.run(c, True)
+        third = "system-backup-" + "3" * 16
+        previous = job.instant(c.backups[0]["status"]["snapshotCreatedAt"])
+        week_ago = (previous - job.dt.timedelta(days=7)).isoformat()
+        c.backups[0]["status"].update(snapshotCreatedAt=week_ago, backupCreatedAt=week_ago)
+        c.snapshots[0]["status"]["creationTime"] = c.tree[NEW]["created"] = week_ago
+        c.system["metadata"]["uid"] = "next-week"
+        b, snap = deepcopy(c.backups[0]), deepcopy(c.snapshots[0])
+        b["metadata"].update(name=third, uid="backup-three")
+        b["spec"]["snapshotName"] = third
+        b["status"].update(snapshotName=third, snapshotCreatedAt=previous.isoformat(),
+                           backupCreatedAt=previous.isoformat(), url=b["status"]["url"].replace(NEW, third))
+        snap["metadata"].update(name=third, uid=third)
+        snap["status"]["creationTime"] = previous.isoformat()
+        c.backups.append(b)
+        c.snapshots.append(snap)
+        c.tree[third] = dict(created=previous.isoformat(), usercreated=True, removed=False)
+        c.tree["volume-head"]["parent"] = third
+        c.volume["status"]["lastBackup"] = c.backup_volume["status"]["lastBackupName"] = third
+        job.run(c, True)
+        self.assertEqual([d["uid"] for d in c.deleted], [OLD, NEW])
+        self.assertEqual(set(c.tree), {third, "volume-head"})
+        self.assertEqual([job.name(b) for b in c.backups], [NEW, third])
+
+    def test_exclusions_are_visible_but_recovery_and_policy_still_required(self, report):
+        for protected in (True, False):
+            c = Cluster()
+            if protected:
+                c.volume["status"]["kubernetesStatus"]["namespace"] = "wotlk"
+                c.pvc["metadata"]["namespace"] = c.pv["spec"]["claimRef"]["namespace"] = "wotlk"
+            else:
+                c.volume["status"]["kubernetesStatus"] = {}
+            report.reset_mock()
+            job.run(c, True)
+            report.assert_any_call("summary", planned=0, excluded=1, blocked=0)
+            self.assertFalse(c.deleted)
+            c.volume["spec"]["replicaSoftAntiAffinity"] = "enabled"
+            with self.assertRaises(job.local.UnsafeCleanup):
+                job.run(c, True)
+            c.backups.pop()
+            with self.assertRaises(job.backup.UnsafeRetention):
+                job.run(c, True)
+
+    def test_early_remote_retention_blocks_write_even_after_refresh(self, report):
+        c = Cluster()
+        identity, points, targets = job.plan(c, job.inventory(c), c.volume)
+        original = job.refresh
+
+        def overlap(client, key):
+            result = original(client, key)
+            client.backups.pop(0)
+            return result
+
+        with patch.object(job, "refresh", side_effect=overlap):
+            with self.assertRaisesRegex(job.local.UnsafeCleanup, "provenance disappeared"):
+                job.retire(c, VOLUME, identity, points, targets[0])
+        self.assertFalse(c.deleted)
+        self.assertTrue(c.lease["spec"]["holderIdentity"])
+
+    def test_rebinding_after_plan_blocks_deletion(self, report):
+        c = Cluster()
+        identity, points, targets = job.plan(c, job.inventory(c), c.volume)
+        c.pv["metadata"]["uid"] = "recreated"
+        with self.assertRaisesRegex(job.local.UnsafeCleanup, "plan changed"):
+            job.retire(c, VOLUME, identity, points, targets[0])
+        self.assertFalse(c.deleted)
 
     def test_protected_or_unpaired_history_survives(self, report):
         for change in (lambda c: c.snapshots[0]["metadata"].update(annotations={"hold": "true"}),
@@ -175,5 +274,8 @@ class CleanupTests(unittest.TestCase):
                   for v in r["verbs"] if v not in ("get", "list")]
         self.assertEqual(writes, [(["longhorn.io"], ["snapshots"], "delete"),
                                   (["coordination.k8s.io"], ["leases"], "update")])
+        binding, = [r for r in rules if "persistentvolumes" in r["resources"]]
+        self.assertEqual(binding, dict(apiGroups=[""], resources=["persistentvolumeclaims", "persistentvolumes"],
+                                       verbs=["get"]))
         settings, = [r for r in rules if r["resources"] == ["settings"]]
         self.assertTrue(set(job.SETTINGS) <= set(settings["resourceNames"]))

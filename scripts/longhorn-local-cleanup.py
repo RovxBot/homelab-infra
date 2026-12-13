@@ -97,7 +97,43 @@ def capacity(volume, replicas, nodes):
     return min(margins)
 
 
+def backup_identity(obj):
+    meta = obj["metadata"]
+    return meta["uid"], meta["resourceVersion"]
+
+
+def quiet_window(client):
+    # Until all writers share exclusion, only an isolated, suspended window is safe.
+    for job in ("longhorn-weekly-system-backup", "longhorn-latest-backup-retention"):
+        cron = client.request(backup.BATCH + "cronjobs/" + job)
+        require(cron["spec"].get("suspend") is True and not cron.get("status", {}).get("active")
+                and not cron["metadata"].get("deletionTimestamp"), f"overlap risk: {job}")
+
+
+def binding(client, volume):
+    claim = volume["status"].get("kubernetesStatus") or {}
+    ns, pvc, pv = (claim.get(k) for k in ("namespace", "pvcName", "pvName"))
+    require(all(x and re.fullmatch(r"[a-z0-9][-a-z0-9.]*", x) for x in (ns, pvc, pv))
+            and claim.get("pvStatus") == "Bound" and not claim.get("lastPVCRefAt"),
+            "incomplete or historical claim")
+    live = client.request(f"/api/v1/namespaces/{ns}/persistentvolumeclaims/{pvc}", missing_ok=True)
+    disk = client.request(f"/api/v1/persistentvolumes/{pv}", missing_ok=True)
+    for obj, expected in ((live, pvc), (disk, pv)):
+        require(obj and name(obj) == expected and obj["metadata"].get("uid")
+                and not obj["metadata"].get("deletionTimestamp")
+                and obj.get("status", {}).get("phase") == "Bound", "absent or unbound PVC/PV")
+    ref = disk["spec"].get("claimRef") or {}
+    csi = disk["spec"].get("csi") or {}
+    uid = live["metadata"]["uid"]
+    require(live["metadata"].get("namespace") == ns and live["spec"].get("volumeName") == pv
+            and (ref.get("namespace"), ref.get("name"), ref.get("uid")) == (ns, pvc, uid)
+            and csi.get("driver") == "driver.longhorn.io" and csi.get("volumeHandle") == name(volume)
+            and volume["metadata"].get("uid"), "binding identity mismatch")
+    return ns, pvc, uid, pv, disk["metadata"]["uid"]
+
+
 def inventory(client):
+    quiet_window(client)
     for setting, expected in SETTINGS.items():
         require(client.get("settings", setting)["value"] == expected, f"setting drift {setting}")
     before = archive(client)
@@ -117,20 +153,22 @@ def inventory(client):
     return before, items, snapshots
 
 
-def plan(client, state, volume):
-    (archive_uid, started), items, snapshots = state
-    key = name(volume)
+def volume_policy(volume):
     spec, status = volume["spec"], volume["status"]
-    claim = status.get("kubernetesStatus") or {}
-    require(claim.get("namespace") and claim["namespace"] != "wotlk"
-            and claim.get("pvcName") and not claim["pvcName"].startswith("wotlk")
-            and claim.get("pvStatus") == "Bound" and not claim.get("lastPVCRefAt"),
-            "WoTLK or uncertain claim ownership")
     require(spec["numberOfReplicas"] == 3 and spec["backupTargetName"] == "default"
             and spec["replicaSoftAntiAffinity"] in ("disabled", "ignored")
             and spec["unmapMarkSnapChainRemoved"] in ("disabled", "ignored")
             and not any(status.get(k) for k in ("isStandby", "currentMigrationNodeID", "expansionRequired"))
             and not spec.get("Standby"), "volume policy drift or transition")
+
+
+def plan(client, state, volume):
+    (archive_uid, started), items, snapshots = state
+    key = name(volume)
+    status = volume["status"]
+    owner = binding(client, volume)
+    require(owner[0] != "wotlk" and not owner[1].startswith("wotlk"), "protected claim")
+    volume_policy(volume)
     replicas = [r for r in items if r["kind"] == "Replica" and r["spec"]["volumeName"] == key]
     engines = [e for e in items if e["kind"] == "Engine" and e["spec"]["volumeName"] == key]
     require(len(engines) == 1 and engines[0]["spec"]["active"] and len(replicas) == 3
@@ -196,9 +234,9 @@ def plan(client, state, volume):
             continue
         backup.guard_backup_references([old], contents)
         local.guard_snapshot_references([obj], contents)
-        targets.append(obj)
+        targets.append((obj, backup_identity(old)))
     identity = (archive_uid, volume["metadata"]["uid"], latest["metadata"]["uid"], name(latest),
-                when, points[name(latest)]["metadata"]["uid"], status["state"])
+                when, points[name(latest)]["metadata"]["uid"], owner, status["state"])
     return identity, {p: s["metadata"]["uid"] for p, s in points.items()}, targets
 
 
@@ -216,21 +254,32 @@ def refresh(client, key):
 
 
 def retire(client, key, identity, points, target):
+    target, provenance = target
     token = str(uuid.uuid4())
     lock(client, "", token)
     # An uncertain write or failed verification leaves the lock held for review.
     current, present, candidates = refresh(client, key)
-    require(current == identity and present == points and candidates and
-            candidates[0]["metadata"]["uid"] == target["metadata"]["uid"], "plan changed")
+    require(current == identity and present == points and candidates, "plan changed")
+    candidate, evidence_id = candidates[0]
+    require(candidate["metadata"]["uid"] == target["metadata"]["uid"]
+            and evidence_id == provenance, "candidate or provenance changed")
     # Recheck global writers after the disk, archive and CSI reads.
     require(archive(client)[0] == identity[0], "weekly archive changed")
-    for b in client.get("backups")["items"]:
+    quiet_window(client)
+    evidence = client.get("backups")["items"]
+    require(any(name(b) == name(target) and b["status"].get("volumeName") == key
+                and backup_identity(b) == provenance for b in evidence),
+            "remote provenance disappeared")
+    for b in evidence:
         require(b["status"]["state"] == "Completed" and not b["metadata"].get("deletionTimestamp"),
                 "backup operation started")
+    current_volume = next(v for v in client.get("volumes")["items"] if name(v) == key)
+    require(current_volume["metadata"]["uid"] == identity[1] and binding(client, current_volume) == identity[-2],
+            "binding changed before deletion")
     path = backup.BASE + "snapshots/" + name(target)
     require(client.request(LOCK)["spec"].get("holderIdentity") == token, "cleanup lease lost")
     report("retiring", volume=key, target=name(target), retained=identity[3])
-    client.request(path, backup.delete_options(candidates[0]), method="DELETE")
+    client.request(path, backup.delete_options(candidate), method="DELETE")
     expected = dict(points)
     del expected[name(target)]
     deadline = time.monotonic() + 10800
@@ -285,18 +334,33 @@ def run(client, apply=False, selected=None):
     volumes = [v for v in state[1] if v["kind"] == "Volume" and (not selected or name(v) == selected)]
     require(volumes, "no matching volumes")
     report("inventory", volumes=len(volumes), apply=apply)
-    failed = False
+    failed = excluded = planned = 0
     for volume in sorted(volumes, key=name):
         key = name(volume)
         try:
+            volume_policy(volume)
+            claim = volume["status"].get("kubernetesStatus") or {}
+            if not any(claim.get(k) for k in ("namespace", "pvcName", "pvName", "pvStatus", "lastPVCRefAt")):
+                reason = "unknown ownership"
+            elif claim.get("namespace") == "wotlk" or (claim.get("pvcName") or "").startswith("wotlk"):
+                binding(client, volume)
+                reason = "protected WotLK"
+            else:
+                reason = None
+            if reason:
+                report("excluded", volume=key, reason=reason)
+                excluded += 1
+                continue
             identity, points, targets = plan(client, state, volume)
+            planned += 1
         except (local.UnsafeCleanup, backup.UnsafeRetention) as error:
             report("blocked", volume=key, reason=str(error))
-            failed = True
+            failed += 1
             continue
         report("plan", volume=key, eligible=len(targets), protected=len(points)-len(targets))
         while apply and targets:
             identity, points, targets = retire(client, key, identity, points, targets[0])
+    report("summary", planned=planned, excluded=excluded, blocked=failed)
     require(not failed, "incomplete coverage")
 
 

@@ -10,6 +10,10 @@ metadata:
   name: longhorn-local-cleanup
   namespace: longhorn-system
 rules:
+- apiGroups: [batch]
+  resources: [cronjobs]
+  resourceNames: [longhorn-weekly-system-backup, longhorn-latest-backup-retention]
+  verbs: [get]
 - apiGroups:
   - apps
   resources:
@@ -79,6 +83,9 @@ kind: ClusterRole
 metadata:
   name: longhorn-local-cleanup-csi
 rules:
+- apiGroups: [""]
+  resources: [persistentvolumeclaims, persistentvolumes]
+  verbs: [get]
 - apiGroups:
   - snapshot.storage.k8s.io
   resources:
