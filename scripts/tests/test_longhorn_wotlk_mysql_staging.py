@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -193,42 +194,139 @@ class WotLKMySQLStagingTests(unittest.TestCase):
 
 
 class DisposableRestoreTests(unittest.TestCase):
-    def test_private_restore(self):
+    def setUp(self):
         import sys
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.pop, 0)
         from wotlk_b2_restore import NEW, render
 
-        run = "wotlk-b2-2498-20261213t000000z-abcdef000000"
-        url = f"s3://cooked-k8s@us-east-005/longhorn?volume={NEW}&backup=b"
-        backup = dict(metadata=dict(name="b", uid="bid", namespace="longhorn-system",
-                                    labels={"backup-volume": NEW, "backup-target": "default"}),
-                      status=dict(state="Completed", progress=100, volumeName=NEW, volumeSize=str(20 << 30),
-                                  snapshotName="s", snapshotCreatedAt="now", url=url))
-        snap = dict(metadata=dict(name="s", uid="sid", namespace="longhorn-system"),
-                    spec=dict(volume=NEW), status=dict(readyToUse=True, creationTime="now"))
-        objects = render(run, backup, snap, "bid", "sid")
+        self.render = render
+        self.run_name = "wotlk-b2-2498-20261213t000000z-abcdef000000"
+        self.url = f"s3://cooked-k8s@us-east-005/longhorn?volume={NEW}&backup=b"
+        captured = "2026-12-13T00:05:24Z"
+        self.backup_status = dict(state="Completed", progress=100, volumeName=NEW, volumeSize=str(20 << 30),
+                                  snapshotName="s", snapshotCreatedAt="2026-12-13T00:05:27Z",
+                                  backupCreatedAt="2026-12-13T01:08:52Z", url=self.url)
+        self.backup = dict(metadata=dict(name="b", uid="bid", namespace="longhorn-system",
+                                         labels={"backup-volume": NEW, "backup-target": "default"}),
+                           spec=dict(snapshotName="s", backupMode="full"), status=self.backup_status)
+        self.snapshot = dict(metadata=dict(name="s", uid="sid", namespace="longhorn-system"),
+                             spec=dict(volume=NEW), status=dict(readyToUse=True, creationTime=captured))
+        self.engine_snapshot = dict(name="s", created=captured, removed=False)
+        self.engine = dict(metadata=dict(namespace="longhorn-system"), spec=dict(active=True, volumeName=NEW),
+                           status=dict(currentState="running", replicaModeMap=dict(a="RW", b="RW", c="RW"),
+                                       snapshots={"s": self.engine_snapshot}))
+        self.engines = dict(items=[self.engine])
+        self.capture = dict(sourceVolume=NEW, snapshotName="s", captureTime=captured,
+                            lockAcquiredAt="2026-12-13T00:05:22Z", lockReleasedAt="2026-12-13T00:05:26Z")
+
+    def render_restore(self, run=None, snapshot_uid="sid"):
+        return self.render(run or self.run_name, self.backup, self.snapshot, "bid", snapshot_uid,
+                           self.engines, self.capture)
+
+    def test_private_restore_with_observed_timestamp_sequence(self):
+        objects = self.render_restore()
         labels = objects["policy"]["spec"]["endpointSelector"]["matchLabels"]
         for obj in objects.values():
             self.assertEqual(obj["metadata"]["labels"], labels)
             self.assertNotIn("annotations", obj["metadata"])
-        self.assertEqual(objects["sc"]["parameters"]["fromBackup"], url)
-        self.assertEqual(objects["pvc"]["spec"]["storageClassName"], run)
+        self.assertEqual(objects["sc"]["parameters"]["fromBackup"], self.url)
+        self.assertEqual(objects["pvc"]["spec"]["storageClassName"], self.run_name)
         self.assertNotIn("volumes", objects["probe"]["spec"])
         verifier = objects["verifier"]["spec"]
-        self.assertEqual(verifier["volumes"][1]["persistentVolumeClaim"]["claimName"], run)
+        self.assertEqual(verifier["volumes"][1]["persistentVolumeClaim"]["claimName"], self.run_name)
         mysql, = verifier["containers"]
         self.assertEqual(len(mysql["env"]), 3)
         self.assertNotIn("startupProbe", mysql)
         self.assertIn("--skip-networking", mysql["args"][0])
         for wrong in ("wotlk-mysql-data", "../bad"):
             with self.assertRaises(ValueError):
-                render(wrong, backup, snap, "bid", "sid")
+                self.render_restore(run=wrong)
         with self.assertRaises(ValueError):
-            render(run, backup, snap, "bid", "changed")
-        snap["status"]["readyToUse"] = False
+            self.render_restore(snapshot_uid="changed")
+        self.snapshot["status"]["readyToUse"] = False
         with self.assertRaises(ValueError):
-            render(run, backup, snap, "bid", "sid")
+            self.render_restore()
+
+    def test_equal_backup_instants_are_allowed(self):
+        self.backup_status.update(snapshotCreatedAt="2026-12-13T00:05:24.000+00:00",
+                                  backupCreatedAt="2026-12-13T00:05:24Z")
+        self.render_restore()
+
+    def test_rejects_invalid_timestamp_order(self):
+        for record, field, value in (
+            (self.capture, "lockAcquiredAt", "2026-12-13T00:05:24.000000001Z"),
+            (self.capture, "lockReleasedAt", "2026-12-13T00:05:24Z"),
+            (self.backup_status, "snapshotCreatedAt", "2026-12-13T00:05:23.999999999Z"),
+            (self.backup_status, "backupCreatedAt", "2026-12-13T00:05:26.999999999Z"),
+        ):
+            with self.subTest(field=field), patch.dict(record, {field: value}):
+                with self.assertRaisesRegex(ValueError, "quiescence window|timestamp order"):
+                    self.render_restore()
+
+    def test_rejects_capture_identity_or_state_drift(self):
+        for label, record, updates in (
+            ("receipt snapshot", self.capture, {"snapshotName": "other"}),
+            ("receipt volume", self.capture, {"sourceVolume": "other"}),
+            ("requested snapshot", self.backup["spec"], {"snapshotName": "other"}),
+            ("backup mode", self.backup["spec"], {"backupMode": "incremental"}),
+            ("recorded snapshot", self.backup_status, {"snapshotName": "other"}),
+            ("Snapshot CR", self.snapshot["metadata"], {"name": "other"}),
+            ("snapshot volume", self.snapshot["spec"], {"volume": "other"}),
+            ("engine source", self.engine["spec"], {"volumeName": "other"}),
+            ("engine snapshot", self.engine_snapshot, {"name": "other"}),
+            ("removed snapshot", self.engine_snapshot, {"removed": True}),
+            ("replica modes", self.engine["status"], {"replicaModeMap": {"a": "RW", "b": "RW", "c": "WO"}}),
+        ):
+            with self.subTest(label=label), patch.dict(record, updates):
+                with self.assertRaises(ValueError):
+                    self.render_restore()
+        for record, field in ((self.capture, "captureTime"), (self.snapshot["status"], "creationTime"),
+                              (self.engine_snapshot, "created")):
+            with self.subTest(field=field), patch.dict(record, {field: "2026-12-13T00:05:25Z"}):
+                with self.assertRaisesRegex(ValueError, "capture timestamp mismatch"):
+                    self.render_restore()
+
+    def test_rejects_missing_evidence(self):
+        for record, field in (
+            (self.engines, "items"), (self.engine["status"], "snapshots"),
+            (self.capture, "captureTime"), (self.capture, "lockAcquiredAt"), (self.capture, "lockReleasedAt"),
+            (self.snapshot["status"], "creationTime"), (self.engine_snapshot, "created"),
+            (self.backup_status, "snapshotCreatedAt"), (self.backup_status, "backupCreatedAt"),
+        ):
+            with self.subTest(field=field), patch.dict(record):
+                del record[field]
+                with self.assertRaises(ValueError):
+                    self.render_restore()
+
+    def test_rejects_malformed_timestamps(self):
+        for value in ("2026-12-13T01:08:52", "2026-12-13T01:08:52+01:00",
+                      "2026-02-30T01:08:52Z", "2026-12-13T01:08:52.1234567890Z", 42):
+            with self.subTest(value=value), patch.dict(self.backup_status, backupCreatedAt=value):
+                with self.assertRaises(ValueError):
+                    self.render_restore()
+
+    def test_cli_requires_capture_file_before_writing_manifests(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, contents in (("backup.json", self.backup), ("snapshot.json", self.snapshot),
+                                   ("engines", self.engines)):
+                (root / name).write_text(json.dumps(contents))
+            args = [sys.executable, str(ROOT / "scripts/wotlk_b2_restore.py"), directory,
+                    self.run_name, "bid", "sid"]
+            result = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Restore rendering refused", result.stderr)
+            self.assertCountEqual([path.name for path in root.iterdir()], ["backup.json", "snapshot.json", "engines"])
+
+            (root / "capture.json").write_text(json.dumps(self.capture))
+            subprocess.run(args, capture_output=True, check=True)
+            self.assertEqual(json.loads((root / "sc.json").read_text())["parameters"]["fromBackup"], self.url)
 
     def test_removal_preconditions(self):
         import json
