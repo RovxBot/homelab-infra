@@ -2,7 +2,13 @@
 
 **Draft** for [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
 
-The cutover evidence below predates the proposed B2 exercise. This document grants no execution or cleanup approval.
+## 13 December 2026 — practical recovery accepted, original retirement approved
+
+The [practical B2 recovery exercise and cleanup](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664513613) restored the exact completed full backup to an independent 20 GiB volume, verified MySQL 8.0.46, matching server identity, all 528 restored base tables (28/144/30/326), application authentication and three healthy RW replicas on distinct nodes. The temporary restore was removed and the completed B2 backup preserved. The original capture lock receipt and continuous DDL coverage were unavailable; this proves practical recoverability, not formal application-consistent capture or capture-era inventory equivalence.
+
+The [owner approved permanent original-volume retirement](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664521971). Remove the old PVC and old PV retention-only declarations from both Kustomize roots, leaving the existing live prune-disabled annotations and Retain policy intact. Reconcile both Flux roots and verify the old objects still exist, the old volume is detached/unreferenced, replacement healthy, and B2 intact. Only then perform guarded deletion of the exact old PVC, released PV, and detached Longhorn volume using UID/resourceVersion preconditions. Do not remove remote backups, backup volumes, targets, or schedules. Measure actual reclaimed disk capacity afterward. No blind rollback to the old database after production writes.
+
+The following cutover and receipt-based restore procedure is historical for this migration. Its scripts assume both original and replacement claims exist; after retirement do not run them unchanged for future restores. This document does not claim retirement has been executed.
 
 ## MySQL cutover and application restoration accepted
 
