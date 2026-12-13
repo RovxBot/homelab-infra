@@ -27,7 +27,8 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual([r for r in enrolled if 'stackrox' in r],
                          ['../../infra/stackrox/flux/foundation.yaml',
                           '../../infra/stackrox/flux/operator.yaml',
-                          '../../infra/stackrox/flux/certificates.yaml'])
+                          '../../infra/stackrox/flux/certificates.yaml',
+                          '../../infra/stackrox/flux/central.yaml'])
         for path in root.rglob('*.yaml'):
             if path != root / 'kustomization.yaml':
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
@@ -44,17 +45,21 @@ class StackRoxTest(unittest.TestCase):
                          {'Namespace', 'NamespacedValidatingPolicy', 'PolicyException', 'CiliumNetworkPolicy'})
         self.assertFalse(any(d['metadata']['name'] == 'stackrox-collector-runtime' for d in self.objects))
         secrets = [d for d in self.objects if d['kind'] == 'Secret']
-        self.assertEqual([(d['metadata']['namespace'], d['metadata']['name']) for d in secrets],
-                         [('stackrox', 'stackrox-dns01')])
-        secret = secrets[0]
-        self.assertEqual(set(secret.get('data', {})), {'api-token'})
-        self.assertFalse(secret.get('stringData'))
-        self.assertTrue(secret['data']['api-token'].startswith('ENC[AES256_GCM,'),
-                        'DNS01 token must be SOPS encrypted')
-        self.assertTrue(secret.get('sops', {}).get('age'), 'SOPS age metadata required')
+        self.assertCountEqual([(d['metadata']['namespace'], d['metadata']['name']) for d in secrets],
+                              [('stackrox', 'stackrox-dns01'), ('stackrox', 'stackrox-admin')])
+        for secret in secrets:
+            key = {'stackrox-dns01': 'api-token', 'stackrox-admin': 'password'}[secret['metadata']['name']]
+            self.assertEqual(set(secret.get('data', {})), {key})
+            self.assertFalse(secret.get('stringData'))
+            self.assertTrue(secret['data'][key].startswith('ENC[AES256_GCM,'),
+                            'Credential must be SOPS encrypted')
+            self.assertTrue(secret.get('sops', {}).get('age'), 'SOPS age metadata required')
         certificate_docs = next(docs for ks, docs in self.entries
                                 if ks['metadata']['name'] == 'stackrox-certificates')
         self.assertEqual({d['kind'] for d in certificate_docs}, {'Secret', 'Issuer', 'Certificate'})
+        central_docs = next(docs for ks, docs in self.entries
+                            if ks['metadata']['name'] == 'stackrox-central')
+        self.assertEqual({d['kind'] for d in central_docs}, {'Secret', 'Central'})
         self.assertEqual(validate_cilium_policy_order(self.entries), [])
         stages = {ks['metadata']['name']: ks['spec'] for ks, _ in self.entries}
         self.assertEqual(stages['stackrox-operator']['dependsOn'], [{'name': 'stackrox-foundation'}])
