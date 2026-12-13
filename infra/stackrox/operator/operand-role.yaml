@@ -1,0 +1,41 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: stackrox-operator
+  namespace: stackrox
+rules:
+  - apiGroups: [platform.stackrox.io]
+    resources: [centrals, securedclusters, centrals/status, securedclusters/status, centrals/finalizers, securedclusters/finalizers]
+    verbs: [get, patch, update]
+  - apiGroups: [config.stackrox.io]
+    resources: [securitypolicies, securitypolicies/status]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [configmaps, secrets, serviceaccounts, services]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, update, patch]
+  - apiGroups: [""]
+    resources: [events, pods/log]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, daemonsets]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: stackrox-operator
+  namespace: stackrox
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: stackrox-operator
+subjects:
+  - kind: ServiceAccount
+    name: stackrox-operator-controller-manager
+    namespace: stackrox-operator

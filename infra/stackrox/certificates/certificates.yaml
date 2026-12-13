@@ -1,0 +1,32 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: stackrox-acme
+  namespace: stackrox
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: stackrox-acme-account
+    solvers:
+      - selector:
+          dnsNames: [stackrox.internal.cooked.beer]
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: stackrox-dns01
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: stackrox-origin
+  namespace: stackrox
+spec:
+  secretName: stackrox-origin-tls
+  dnsNames: [stackrox.internal.cooked.beer]
+  issuerRef:
+    name: stackrox-acme
+  privateKey:
+    rotationPolicy: Always

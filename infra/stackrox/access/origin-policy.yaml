@@ -1,0 +1,13 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: stackrox-console
+  namespace: stackrox
+spec:
+  endpointSelector:
+    matchLabels: {app: central, io.cilium.k8s.policy.serviceaccount: central}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: cloudflared, app: cloudflared}
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]

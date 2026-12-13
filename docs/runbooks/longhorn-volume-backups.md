@@ -2,9 +2,14 @@
 
 The weekly system backup captures volume data and cluster configuration with
 `volume-backup-policy: always`. It runs Sunday at 04:15 UTC (13:45 Adelaide
-standard time or 14:45 daylight time). The guarded retention worker subsequently
-keeps the newest completed remote backup per volume and the newest successful
-system archive. See [remote retention](longhorn-latest-backup-retention.md).
+standard time or 14:45 daylight time). The capture schedule is resumed through
+reviewed GitOps after the December 2026 storage cleanup (#2432, #2499). A
+15-minute starting deadline prevents replay of older missed schedules when
+unsuspending. Remote retention remains suspended; preserve existing recovery
+history until separately approved. See [remote retention](longhorn-latest-backup-retention.md).
+Verify the first normal scheduled capture's exact Ready archive and per-volume
+Completed backups, plus native local source snapshot cleanup. Do not create a
+second fleet backup solely to qualify the scheduler.
 
 Before engine upgrades, snapshot compaction or replica maintenance:
 

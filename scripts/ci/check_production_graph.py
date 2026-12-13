@@ -34,6 +34,8 @@ SCOPE_GROUPS = {
     # Helm-installed CRDs absent from Flux source renders. Verified against:
     # longhorn/longhorn v1.13.0 chart/templates/crds.yaml
     ('longhorn.io', 'Namespaced'): 'BackupTarget Node RecurringJob Setting',
+    # stackrox-operator 5.0.1 templates/crd
+    ('platform.stackrox.io', 'Namespaced'): 'Central SecuredCluster',
     # cert-manager v1.20.5 chart/templates/crds.yaml
     ('cert-manager.io', 'Namespaced'): 'Issuer Certificate',
     # kubescape-operator 1.42.0 charts/kubescape-alert-crd/crds/runtime-rule-binding.crd.yaml

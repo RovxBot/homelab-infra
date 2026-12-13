@@ -21,6 +21,6 @@ The earlier [two-point maintenance procedure](https://github.com/RovxBot/homelab
 
 ## Acceptance and cleanup
 
-Confirm Flux applies the four settings, current volume protection remains healthy, and no schedules have been activated. Observe the next normal backup completion and native source Snapshot removal; no duplicate cluster-wide capture or separate test cluster required. Record actual results and exceptions in #2499. Remove temporary resources and one-off artifacts after the operation; retain maintained tests, concise recovery evidence and the current runbook.
+Confirm Flux applies the four settings and current volume protection remains healthy. After the separately reviewed capture-resumption change, keep remote retention suspended; the weekly capture uses a 15-minute starting deadline to avoid stale catch-up runs. Observe the next normal backup completion and native source Snapshot removal; no duplicate cluster-wide capture or separate test cluster required. Record actual results and exceptions in #2499. Remove temporary resources and one-off artifacts after the operation; retain maintained tests, concise recovery evidence and the current runbook.
 
 References: [Longhorn v1.13 settings](https://longhorn.io/docs/1.13.0/references/settings/), [backup-controller completion hook](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/backup_controller.go#L1247-L1267), [SystemBackup volume capture](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/system_backup_controller.go#L983-L1040).

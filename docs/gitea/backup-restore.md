@@ -124,8 +124,16 @@ both repositories; the verifier reports any hosted ref lag at capture and
 requires its old branch tip to be an ancestor of the restored accepted tip.
 Changed tags, unexpected hosted refs or missing/corrupt accepted refs fail.
 This distinguishes a faithful restore of a lagging mirror from lost history.
-Save the logs and evidence before explicit test-resource cleanup. Retain means
-deleting a PVC does not reclaim its underlying volume automatically.
+Save the logs and evidence privately before explicit test-resource cleanup.
+After owner approval, verify the exact test claim/PV/volume identity, successful
+restore Job, detached volume, completed remote backup, and absence of active
+consumers or CSI references. Remove the test Job and its Pods, then the exact
+PVC, retained PV and underlying Longhorn volume. Retain means deleting a PVC
+alone does not reclaim the underlying volume. Verify the protected remote
+backup remains Completed, the test resources are absent and all production
+claims remain Bound. Do not delete remote backups or force finalizers. The
+31 October and 10 November test environments were retired on 13 December 2026;
+see [#2499](https://github.com/RovxBot/homelab-infra/issues/2499).
 
 For a real recovery, freeze scheduled sync, preserve damaged volumes and restore
 to new PVCs first. Restore the database with the same PostgreSQL major version

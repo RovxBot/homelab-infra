@@ -1,0 +1,19 @@
+# JSON patch for the existing monitoring/gatus HelmRelease.
+- op: add
+  path: /spec/values/config/endpoints/-
+  value:
+    name: stackrox-central
+    group: internal
+    url: tcp://central.stackrox.svc.cluster.local:443
+    interval: 1m
+    conditions: ["[CONNECTED] == true"]
+    alerts: [{type: github}]
+- op: add
+  path: /spec/values/config/endpoints/-
+  value:
+    name: stackrox-sensor
+    group: internal
+    url: tcp://sensor.stackrox.svc.cluster.local:443
+    interval: 1m
+    conditions: ["[CONNECTED] == true"]
+    alerts: [{type: github}]

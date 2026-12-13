@@ -1,0 +1,67 @@
+# PSA cannot admit a single privileged DaemonSet by name. Keep admission
+# closed to direct Pods, other controllers and additional host access.
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedValidatingPolicy
+metadata:
+  name: stackrox-pods
+  namespace: stackrox
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  validations:
+    - message: Host namespaces, host ports and ephemeral containers are forbidden.
+      expression: >-
+        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) &&
+        !object.spec.?hostIPC.orValue(false) && object.spec.?ephemeralContainers.orValue([]).size() == 0 &&
+        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+        c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
+    - message: Only the pinned collector DaemonSet may use privilege or read-only host paths.
+      expression: >-
+        object.spec.serviceAccountName == 'collector' ?
+        ((request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:kube-system:daemon-set-controller') &&
+         object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'DaemonSet' && o.name == 'collector') &&
+         object.metadata.labels.app == 'collector' &&
+         object.spec.?initContainers.orValue([]).size() == 0 && object.spec.containers.size() == 2 &&
+         object.spec.containers.exists(c, c.name == 'collector' &&
+           c.image == 'quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3' &&
+           c.securityContext.privileged && !has(c.command) && !has(c.args)) &&
+         object.spec.containers.exists(c, c.name == 'compliance' &&
+           c.image == 'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05' &&
+           !c.securityContext.?privileged.orValue(false) && c.command == ['stackrox/compliance'] && !has(c.args)) &&
+         object.spec.containers.all(c, c.securityContext.readOnlyRootFilesystem) &&
+         object.spec.volumes.all(v, !has(v.hostPath) ||
+           (v.hostPath.path in ['/proc','/etc','/usr/lib','/sys/','/dev','/'] &&
+            object.spec.containers.all(c, c.volumeMounts.all(m, m.name != v.name ||
+              (m.readOnly && m.mountPropagation == 'HostToContainer')))))) :
+        ((request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:kube-system:replicaset-controller') &&
+         object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'ReplicaSet' &&
+           o.name.startsWith(object.metadata.labels.app + '-')) &&
+         object.metadata.labels.app in ['central','central-db','central-worker','config-controller',
+           'scanner-v4-db','scanner-v4-indexer','scanner-v4-matcher','sensor','admission-control'] &&
+         object.spec.serviceAccountName == (object.metadata.labels.app.startsWith('scanner-v4-') ?
+           'scanner-v4' : object.metadata.labels.app) &&
+         object.spec.volumes.all(v, has(v.secret) || has(v.projected) || has(v.configMap) ||
+           has(v.emptyDir) || has(v.persistentVolumeClaim) || has(v.downwardAPI)) &&
+         object.spec.securityContext.runAsNonRoot && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+         (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
+           c.image.matches('^quay[.]io/stackrox-io/(main|central-db|scanner-v4|scanner-v4-db)@sha256:[a-f0-9]{64}$') &&
+           !c.securityContext.?privileged.orValue(false) && !c.securityContext.allowPrivilegeEscalation &&
+           c.securityContext.?runAsNonRoot.orValue(true) && c.securityContext.?runAsUser.orValue(-1) != 0 &&
+           c.securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+           'ALL' in c.securityContext.capabilities.drop && c.securityContext.capabilities.?add.orValue([]).size() == 0))

@@ -1,0 +1,231 @@
+# Backend ports after Service translation. No policy selects an existing
+# caller outside these namespaces. The local API identity can be host.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: stackrox-operator
+  namespace: stackrox-operator
+spec:
+  endpointSelector:
+    matchLabels:
+      app: stackrox-operator
+      io.cilium.k8s.policy.serviceaccount: stackrox-operator-controller-manager
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+  egress:
+    - toEntities: [kube-apiserver, host]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: stackrox
+  namespace: stackrox
+specs:
+  # Isolate both directions for the entire dedicated namespace, including
+  # any unexpected endpoints. Allows below are additive.
+  - endpointSelector: {}
+    ingress:
+      - fromEntities: [none]
+    egress:
+      - toEntities: [none]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [central, central-worker, config-controller, scanner-v4-indexer, scanner-v4-matcher, sensor, admission-control, collector]
+    egress:
+      - toEndpoints:
+          - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+        toPorts:
+          - ports: [{port: "53", protocol: ANY}]
+            rules:
+              dns:
+                # Permit service discovery and search-domain lookups. The
+                # FQDN and TLS rules below separately constrain connections.
+                - matchPattern: "*"
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [central, config-controller, sensor, admission-control]
+    egress:
+      - toEntities: [kube-apiserver, host]
+        toPorts:
+          - ports: [{port: "6443", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: central}
+    ingress:
+      - fromEndpoints:
+          - matchExpressions:
+              - key: app
+                operator: In
+                values: [config-controller, sensor, scanner-v4-indexer, scanner-v4-matcher, central-worker]
+          - matchLabels: {io.kubernetes.pod.namespace: monitoring, app.kubernetes.io/name: gatus, app.kubernetes.io/instance: gatus}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+      - fromEntities: [host]
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: scanner-v4-indexer}
+          - matchLabels: {app: scanner-v4-matcher}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+      - toFQDNs:
+          - matchName: definitions.stackrox.io
+          - matchName: login.microsoftonline.com
+        toPorts:
+          - ports: [{port: "443", protocol: TCP}]
+            serverNames: [definitions.stackrox.io, login.microsoftonline.com]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [central, central-worker]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: central-db}
+        toPorts:
+          - ports: [{port: "5432", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: central-db}
+    ingress:
+      - fromEndpoints:
+          - matchLabels: {app: central}
+          - matchLabels: {app: central-worker}
+        toPorts:
+          - ports: [{port: "5432", protocol: TCP}]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [central-worker, config-controller, sensor, scanner-v4-indexer, scanner-v4-matcher]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: central}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: central-worker}
+    ingress:
+      - fromEntities: [host]
+        toPorts:
+          - ports: [{port: "8082", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: config-controller}
+    ingress:
+      - fromEntities: [host]
+        toPorts:
+          - ports: [{port: "8081", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: scanner-v4-db}
+    ingress:
+      - fromEndpoints:
+          - matchLabels: {app: scanner-v4-indexer}
+          - matchLabels: {app: scanner-v4-matcher}
+        toPorts:
+          - ports: [{port: "5432", protocol: TCP}]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [scanner-v4-indexer, scanner-v4-matcher]
+    ingress:
+      - fromEntities: [host]
+        toPorts:
+          - ports: [{port: "9443", protocol: TCP}]
+      - fromEndpoints:
+          - matchLabels: {app: central}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: scanner-v4-db}
+        toPorts:
+          - ports: [{port: "5432", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: scanner-v4-indexer}
+    ingress:
+      - fromEndpoints:
+          - matchLabels: {app: sensor}
+          - matchLabels: {app: scanner-v4-matcher}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [sensor, scanner-v4-matcher]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: scanner-v4-indexer}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+  # Registry metadata, token exchanges and blob downloads. Review new
+  # redirect targets individually. Node image pulls are outside pod policy.
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [central, scanner-v4-indexer, sensor]
+    egress:
+      - toFQDNs:
+          - matchName: git.cooked.beer
+          - matchName: ghcr.io
+          - matchName: pkg-containers.githubusercontent.com
+          - matchName: quay.io
+          - matchName: cdn01.quay.io
+          - matchName: cdn02.quay.io
+          - matchName: cdn03.quay.io
+          - matchName: registry-1.docker.io
+          - matchName: auth.docker.io
+          - matchName: production.cloudflare.docker.com
+          - matchName: registry.k8s.io
+          - matchName: us-west1-docker.pkg.dev
+          - matchName: us-central1-docker.pkg.dev
+          - matchName: asia-southeast1-docker.pkg.dev
+          - matchName: australia-southeast1-docker.pkg.dev
+        toPorts:
+          - ports: [{port: "443", protocol: TCP}]
+            serverNames: [git.cooked.beer, ghcr.io, pkg-containers.githubusercontent.com, quay.io,
+                          cdn01.quay.io, cdn02.quay.io, cdn03.quay.io, registry-1.docker.io,
+                          auth.docker.io, production.cloudflare.docker.com, registry.k8s.io,
+                          us-west1-docker.pkg.dev, us-central1-docker.pkg.dev, asia-southeast1-docker.pkg.dev,
+                          australia-southeast1-docker.pkg.dev]
+  - endpointSelector:
+      matchLabels: {app: sensor}
+    ingress:
+      - fromEndpoints:
+          - matchLabels: {app: collector, io.cilium.k8s.policy.serviceaccount: collector}
+          - matchLabels: {app: admission-control}
+          - matchLabels: {io.kubernetes.pod.namespace: monitoring, app.kubernetes.io/name: gatus, app.kubernetes.io/instance: gatus}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+      - fromEntities: [host, kube-apiserver]
+        toPorts:
+          - ports: [{port: "9443", protocol: TCP}]
+  - endpointSelector:
+      matchExpressions:
+        - key: app
+          operator: In
+          values: [collector, admission-control]
+    egress:
+      - toEndpoints:
+          - matchLabels: {app: sensor}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+  - endpointSelector:
+      matchLabels: {app: admission-control}
+    ingress:
+      - fromEntities: [host, kube-apiserver]
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
