@@ -86,14 +86,7 @@ class QualificationLayoutTests(unittest.TestCase):
             path = ROOT/row['path']
             if row['path'] in archived:
                 self.assertFalse(path.exists(), row['path'])
-                self.assertRegex(row['original_sha256'], r'^[0-9a-f]{64}            if row['path'].startswith('docs/kyverno/evidence/'):
-                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), row['original_sha256'], row['path'])
-        self.assertFalse((ROOT/'migration').exists())
-
-
-if __name__ == '__main__':
-    unittest.main()
-)
+                self.assertRegex(row['original_sha256'], r'^[0-9a-f]{64}$')
                 continue
             self.assertTrue(path.is_file(), row['path'])
             if row['path'].startswith('docs/kyverno/evidence/'):
