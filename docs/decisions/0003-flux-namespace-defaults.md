@@ -6,7 +6,7 @@ Status: accepted by the platform owner in Task 20, 22 November 2026. Implementat
 Repeated isolated Kyverno generator restart recovery failed on both releases,
 with fresh generators as well as adopted/upgraded resources. The quota remained
 at injected pods=21 within the unchanged 75-second recovery bound. Preserve
-[Task 17 evidence](../../docs/kyverno/evidence/task17/findings.md); do not
+[Task 17 evidence](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task17/findings.md); do not
 resume that investigation or treat a namespace event as automatic recovery.
 
 Production inventory remains empty: no opted-in namespaces, matching bootstrap
