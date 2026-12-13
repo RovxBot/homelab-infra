@@ -68,7 +68,7 @@ class WotLKMaintenanceTests(unittest.TestCase):
         self.assertEqual(cronjobs["wotlk-weekly-restart"]["schedule"], "30 23 * * 2")
         self.assertEqual(cronjobs["wotlk-weekly-restart"]["timeZone"], "Australia/Adelaide")
 
-    def test_longhorn_backup_schedules_stay_suspended(self):
+    def test_longhorn_capture_resumed_without_remote_retention(self):
         path = Path("infra/longhorn")
         bundle, = documents(path / "kustomization.yaml")
         for filename, name in (
@@ -79,4 +79,6 @@ class WotLKMaintenanceTests(unittest.TestCase):
                 self.assertIn(filename, bundle["resources"])
                 cronjob, = (doc for doc in documents(path / filename) if doc["kind"] == "CronJob")
                 self.assertEqual(cronjob["metadata"]["name"], name)
-                self.assertIs(cronjob["spec"]["suspend"], True)
+                self.assertIs(cronjob["spec"]["suspend"], name == "longhorn-latest-backup-retention")
+                if name == "longhorn-weekly-system-backup":
+                    self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
