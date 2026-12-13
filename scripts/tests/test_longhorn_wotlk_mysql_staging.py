@@ -44,17 +44,10 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             self.assertEqual(parameters[key], value, key)
         self.assertFalse(parameters.get("fromBackup"))
 
-    def test_source_claim_stays_in_production_for_rollback(self):
-        source, = documents(f"{APP}/mariadb-pvc.yaml")
-        self.assertEqual(source["metadata"]["annotations"][PRUNE], "disabled")
-        self.assertEqual(source["spec"], {
-            "accessModes": ["ReadWriteOnce"],
-            "resources": {"requests": {"storage": "80Gi"}},
-            "storageClassName": "longhorn",
-        })
-        self.assertEqual(source["metadata"]["name"], "wotlk-mariadb-data")
+    def test_retired_source_claim_is_not_in_production(self):
+        self.assertFalse((ROOT / APP / "mariadb-pvc.yaml").exists())
         layout, = documents(f"{APP}/kustomization.yaml")
-        self.assertIn("mariadb-pvc.yaml", layout["resources"])
+        self.assertNotIn("mariadb-pvc.yaml", layout["resources"])
 
     def test_production_mounts_only_the_restored_mysql_directory(self):
         mysql, = documents(f"{APP}/mariadb-statefulset.yaml")
@@ -71,14 +64,12 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertEqual(mysql["spec"]["serviceName"], "wotlk-mariadb")
         self.assertEqual(mysql["spec"]["selector"]["matchLabels"], {"app": "wotlk-mariadb"})
 
-    def test_source_pv_manifest_only_manages_retention(self):
-        pv, = documents(f"{STAGING}/source-pv-retention.yaml")
-        self.assertEqual(pv["kind"], "PersistentVolume")
-        self.assertEqual(pv["metadata"]["name"], "pvc-dbd384d3-426c-462c-bcba-4f6065a9ff9e")
-        self.assertEqual(pv["metadata"]["annotations"], {PRUNE: "disabled", SSA: "Merge"})
-        self.assertEqual(pv["spec"], {"persistentVolumeReclaimPolicy": "Retain"})
+    def test_retired_source_pv_is_not_managed_by_staging(self):
+        self.assertFalse((ROOT / STAGING / "source-pv-retention.yaml").exists())
+        layout, = documents(f"{STAGING}/kustomization.yaml")
+        self.assertNotIn("source-pv-retention.yaml", layout["resources"])
 
-    def test_staging_waits_for_source_claim_protection_and_disk_tags(self):
+    def test_staging_waits_for_production_and_disk_tags(self):
         root, = documents("clusters/home/kustomization.yaml")
         self.assertIn(STAGING_FLUX, root["resources"])
         staging, = documents(f"clusters/home/{STAGING_FLUX}")
@@ -90,7 +81,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         resources, = documents(f"{STAGING}/kustomization.yaml")
         self.assertEqual(resources["namespace"], "wotlk")
         self.assertCountEqual(resources["resources"], [
-            "source-pv-retention.yaml", "storage.yaml", "mysql.yaml", "networkpolicy.yaml",
+            "storage.yaml", "mysql.yaml", "networkpolicy.yaml",
         ])
 
     def test_restore_deployment_is_scaled_down_and_retains_only_the_replacement_claim(self):
