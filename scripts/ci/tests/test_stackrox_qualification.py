@@ -73,6 +73,18 @@ class StackRoxTest(unittest.TestCase):
             self.assertEqual(stages['stackrox-' + stage]['decryption'],
                              {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
 
+    def test_api_issuer_egress_is_exact(self):
+        policy = next(d for d in self.objects if d['kind'] == 'CiliumNetworkPolicy'
+                      and d['metadata']['name'] == 'stackrox')
+        cidr_rules = [s for s in policy['specs']
+                      if any('toCIDR' in e or 'toCIDRSet' in e for e in s.get('egress', []))]
+        self.assertEqual(cidr_rules, [{
+            'endpointSelector': {'matchLabels': {
+                'app': 'central', 'io.cilium.k8s.policy.serviceaccount': 'central'}},
+            'egress': [{'toCIDR': ['192.168.1.199/32'],
+                        'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
+        }])
+
     def test_detection_only(self):
         c, s = self.central['spec'], self.secured['spec']
         self.assertEqual(self.central['metadata']['namespace'], self.secured['metadata']['namespace'])
