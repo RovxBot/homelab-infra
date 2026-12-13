@@ -1,73 +1,102 @@
-"""Offline budget/guardrail checks for deliberately inert StackRox qualification fixtures."""
-import json
+"""Regression checks on the inactive StackRox delivery inputs, without a cluster."""
 from pathlib import Path
+import sys
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
-FIXTURE = ROOT / "ops/stackrox/qualification"
+sys.path.insert(0, str(ROOT / 'scripts/ci'))
+from check_production_graph import validate_cilium_policy_order
+from kyverno_gate import render_kustomization
 
-def read(name):
-    return json.loads((FIXTURE / name).read_text())
 
-def quantity(value, suffix):
-    if not value.endswith(suffix):
-        raise ValueError(value)
-    return int(value[:-len(suffix)])
+class StackRoxTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        stages = render_kustomization(ROOT, 'infra/stackrox/flux')
+        cls.entries = [(ks, render_kustomization(ROOT, ks['spec']['path'])) for ks in stages]
+        cls.objects = [doc for _, docs in cls.entries for doc in docs]
+        cls.central = next(d for d in cls.objects if d['kind'] == 'Central')
+        cls.secured = next(d for d in cls.objects if d['kind'] == 'SecuredCluster')
+        cls.release = next(d['spec'] for d in cls.objects if d['kind'] == 'HelmRelease')
 
-def memory_mi(value):
-    return quantity(value, "Gi") * 1024 if value.endswith("Gi") else quantity(value, "Mi")
+    def test_staged_delivery(self):
+        for path in (ROOT / 'clusters/home').rglob('*.yaml'):
+            self.assertNotIn('stackrox', path.read_text().lower(), str(path))
+        self.assertFalse(any(d['kind'] == 'Secret' for d in self.objects))
+        self.assertEqual(validate_cilium_policy_order(self.entries), [])
+        stages = {ks['metadata']['name']: ks['spec'] for ks, _ in self.entries}
+        self.assertEqual(stages['stackrox-secured-cluster']['dependsOn'], [{'name': 'stackrox-central'}])
+        self.assertEqual({d['name'] for d in stages['stackrox-central']['dependsOn']},
+                         {'stackrox-operator', 'stackrox-certificates'})
+        for spec in stages.values():
+            self.assertFalse(spec['prune'])
+            self.assertTrue(spec['healthChecks'])
+        for stage in ('certificates', 'central', 'secured-cluster'):
+            self.assertEqual(stages['stackrox-' + stage]['decryption'],
+                             {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
 
-class StackRoxQualificationTest(unittest.TestCase):
-    def setUp(self):
-        self.central = read("central.json")["spec"]
-        self.secured = read("secured-cluster.json")["spec"]
-        self.contract = read("contract.json")
+    def test_detection_only(self):
+        c, s = self.central['spec'], self.secured['spec']
+        self.assertEqual(self.central['metadata']['namespace'], self.secured['metadata']['namespace'])
+        self.assertTrue(all(not x['enabled'] for x in c['central']['exposure'].values()))
+        self.assertEqual(s['admissionControl']['enforcement'], 'Disabled')
+        self.assertEqual(s['admissionControl']['failurePolicy'], 'Ignore')
+        self.assertEqual(s['scannerV4'], {'scannerComponent': 'AutoSense'})
+        self.assertEqual(s['perNode']['collector']['collection'], 'CORE_BPF')
+        self.assertEqual(s['perNode']['fileActivityMonitoring']['mode'], 'Disabled')
+        for spec in (c, s):
+            self.assertEqual(spec['network']['policies'], 'Disabled')
+        roles = {o['name']: yaml.safe_load(o['patches'][0]['value'])
+                 for o in s['overlays'] if o['kind'] == 'ClusterRole'}
+        for name in ('edit-workloads', 'edit-compliance', 'update-namespaces'):
+            self.assertEqual(roles['stackrox:' + name], [])
+        self.assertEqual(roles['stackrox:network-policies'][0]['verbs'], ['get', 'list', 'watch'])
 
-    def test_inert_and_not_approved(self):
-        self.assertEqual(self.contract["status"], "qualification-only")
-        self.assertTrue(all(v is False for v in self.contract["gates"].values()))
-        self.assertFalse((FIXTURE / "kustomization.yaml").exists())
-        self.assertFalse((ROOT / "ops/stackrox/kustomization.yaml").exists())
-        for path in (ROOT / "clusters").rglob("*.yaml"):
-            self.assertNotIn("ops/stackrox", path.read_text(), str(path))
-        for path in (ROOT / "infra").rglob("kustomization.yaml"):
-            self.assertNotIn("ops/stackrox", path.read_text(), str(path))
+    def test_pins_and_exceptions(self):
+        self.assertEqual(self.release['chart']['spec']['version'], '5.0.1')
+        manager = self.release['values']['manager']
+        images = [v for k, v in manager['envOverrides'].items() if k.startswith('RELATED_IMAGE_')]
+        self.assertEqual(len(images), 5)
+        for image in images + [manager['image']['repository']]:
+            self.assertRegex(image, r'^quay\.io/stackrox-io/[a-z0-9-]+@sha256:[a-f0-9]{64}$')
+        patch = self.release['postRenderers'][0]['kustomize']['patches'][0]
+        self.assertEqual(patch['target']['name'], 'stackrox-operator-manager-role')
+        rules = yaml.safe_load(patch['patch'])[1]['value']
+        for rule in rules:
+            self.assertFalse(set(rule['verbs']) & {'*', 'bind', 'escalate'})
+            self.assertNotIn('*', rule['resources'])
+        exceptions = [d['spec'] for d in self.objects if d['kind'] == 'PolicyException']
+        self.assertEqual({r['name'] for e in exceptions for r in e['policyRefs']},
+                         {'platform-pod-standards-require-probes', 'platform-pod-standards-require-runtime-hardening'})
+        for e in exceptions:
+            self.assertIn("request.namespace == 'stackrox'", e['matchConditions'][0]['expression'])
+        guard = next(d['spec'] for d in self.objects if d['kind'] == 'NamespacedValidatingPolicy')
+        self.assertEqual(guard['validationActions'], ['Deny'])
+        for image in ('MAIN', 'COLLECTOR'):
+            self.assertIn(manager['envOverrides']['RELATED_IMAGE_' + image], str(guard['validations']))
 
-    def test_no_exposure_or_admission_enforcement(self):
-        self.assertTrue(all(v["enabled"] is False for v in self.central["central"]["exposure"].values()))
-        self.assertEqual(self.secured["admissionControl"]["enforcement"], "Disabled")
-        self.assertEqual(self.secured["admissionControl"]["failurePolicy"], "Ignore")
-        self.assertEqual(self.secured["scannerV4"]["scannerComponent"], "AutoSense")
-        self.assertEqual(self.secured["perNode"]["collector"]["collection"], "CORE_BPF")
-        self.assertEqual(self.secured["perNode"]["fileActivityMonitoring"]["mode"], "Disabled")
-
-    def test_budget(self):
-        c, s = self.central, self.secured
-        parts = [c["central"], c["central"]["db"], c["centralWorker"], c["configAsCode"],
-                 c["scannerV4"]["indexer"], c["scannerV4"]["matcher"], c["scannerV4"]["db"],
-                 s["sensor"], s["admissionControl"]]
-        for name in ("indexer", "matcher"):
-            self.assertEqual(c["scannerV4"][name]["scaling"], {"autoScaling": "Disabled", "replicas": 1})
-        self.assertEqual(s["admissionControl"]["replicas"], 1)
-        for _ in range(self.contract["capacitySnapshot"]["nodeCount"]):
-            parts.extend(s["perNode"][name] for name in ("collector", "compliance", "nodeInventory"))
-        cpu, mem = self.contract["operatorReserve"]["cpuMillis"], self.contract["operatorReserve"]["memoryMi"]
-        for part in parts:
-            requests, limits = part["resources"]["requests"], part["resources"]["limits"]
-            cores = quantity(requests["cpu"], "m")
-            ram = memory_mi(requests["memory"])
-            self.assertGreater(cores, 0)
-            self.assertGreater(ram, 0)
-            self.assertLessEqual(cores, quantity(limits["cpu"], "m"))
-            self.assertLessEqual(ram, memory_mi(limits["memory"]))
-            cpu += cores
-            mem += ram
-        self.assertEqual(cpu, self.contract["expected"]["cpuMillis"])
-        self.assertEqual(mem, self.contract["expected"]["memoryMi"])
-        self.assertLess(cpu, self.contract["capacitySnapshot"]["conservativeN1AvailableCpuMillis"])
-        self.assertLess(mem, self.contract["capacitySnapshot"]["conservativeN1AvailableMemoryMi"])
-        sizes = [c["central"]["db"]["persistence"]["persistentVolumeClaim"],
-                 c["scannerV4"]["db"]["persistence"]["persistentVolumeClaim"]]
-        self.assertEqual(sum(quantity(p["size"], "Gi") for p in sizes), self.contract["expected"]["logicalStorageGi"])
-        self.assertTrue(all(p["storageClassName"] == "longhorn" for p in sizes))
-        self.assertEqual(self.contract["expected"]["nominalReplicaStorageGi"], 3 * self.contract["expected"]["logicalStorageGi"])
+    def test_eight_node_render_budget(self):
+        c, s = self.central['spec'], self.secured['spec']
+        for name in ('indexer', 'matcher'):
+            self.assertEqual(c['scannerV4'][name]['scaling'], {'autoScaling': 'Disabled', 'replicas': 1})
+        self.assertEqual(s['admissionControl']['replicas'], 1)
+        parts = [self.release['values']['manager'], c['central'], c['central']['db'], c['centralWorker'],
+                 c['configAsCode'], c['scannerV4']['indexer'], c['scannerV4']['matcher'], c['scannerV4']['db'],
+                 s['sensor'], s['admissionControl']]
+        # 5.0.1 renders no separate node-inventory container. Init containers
+        # fit within their pod's regular sum. Both databases add cert-watcher.
+        parts.extend([s['perNode']['collector'], s['perNode']['compliance']] * 8)
+        for mode, cpu, memory, expected in [('requests', 10, 16, (5950, 18408)),
+                                            ('limits', 250, 32, (23700, 44864))]:
+            totals = [2 * cpu, 2 * memory]
+            for part in parts:
+                r = part['resources'][mode]
+                totals[0] += int(r['cpu'].removesuffix('m'))
+                totals[1] += int(r['memory'][:-2]) * (1024 if r['memory'].endswith('Gi') else 1)
+            self.assertEqual(tuple(totals), expected)
+        db, scanner = [x['db']['persistence']['persistentVolumeClaim'] for x in (c['central'], c['scannerV4'])]
+        self.assertEqual([db['storageClassName'], scanner['storageClassName']], ['longhorn'] * 2)
+        # The operator also creates central-db-backup at twice the main size.
+        self.assertEqual(3 * int(db['size'].removesuffix('Gi')) + int(scanner['size'].removesuffix('Gi')), 350)

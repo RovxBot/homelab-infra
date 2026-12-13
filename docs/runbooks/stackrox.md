@@ -1,0 +1,125 @@
+# StackRox detection and recovery
+
+Proposed Wiki page **StackRox detection and recovery** · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
+
+**Status — implemented, inactive, awaiting independent review.** [Draft PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). No deployment, live admission, capacity, restore or access acceptance is recorded here. Keep all stages out of production during snapshot cleanup.
+
+## What the 2026-12-13 offline render established
+
+The [5.0.1 source](https://github.com/stackrox/stackrox/tree/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal) has an unsigned release tag. The [operator chart](https://raw.githubusercontent.com/stackrox/helm-charts/7423ec42c6f0fe0751045d84300c7a0b326df277/opensource/stackrox-operator-5.0.1.tgz) SHA256 is `e3dcf364c24709fb90b8d32ad873771b01d145d49e1ed16d26451f9ec57654e6`. Flux uses that fixed repository revision and chart version. The manager and five related image references pin Quay manifest digests with linux/amd64 entries. Review all six together on upgrade, including the Collector admission pins.
+
+Helm 3.19 rendered the operator and the corresponding 500.0.1 service charts for Kubernetes 1.34.1. The offline simulation used the pinned operator base values, translated CR settings, operator install mode, no legacy PSP API, a public CA for rendering only, and the upstream overlay library at 13b5b47fd812. It did not run the operator. Both CRs validated against the chart CRDs. The final simulation excluded the Helm-only effective-name Secret. All 81 native resources passed strict kubeconform validation. Flux, cert-manager, Cilium and Kyverno schemas passed. A static RBAC comparison covered chart object creation, reads, updates, patches and delegated rules. All 129 CEL evaluations matched expectations. The Kubernetes 1.34.1 Pod Security evaluator accepted the ten Deployment templates at restricted and rejected only the Collector DaemonSet. Repeat the render and admission review on any change to pins, overlays or resources.
+
+| Regular containers per pod | Pods | CPU request / limit (m) | Memory request / limit (MiB) |
+| --- | ---: | ---: | ---: |
+| Operator manager | 1 | 100 / 200 | 200 / 1024 |
+| Central | 1 | 1000 / 2000 | 3072 / 6144 |
+| Central DB + cert-watcher | 1 | 1510 / 3250 | 4112 / 8224 |
+| Central worker | 1 | 250 / 1000 | 1024 / 2048 |
+| Config controller | 1 | 50 / 250 | 128 / 256 |
+| Scanner V4 indexer | 1 | 750 / 2000 | 1024 / 3072 |
+| Scanner V4 matcher | 1 | 500 / 1000 | 1536 / 3072 |
+| Scanner V4 DB + cert-watcher | 1 | 510 / 1750 | 2064 / 4128 |
+| Sensor | 1 | 750 / 2000 | 2048 / 4096 |
+| Admission control | 1 | 50 / 250 | 128 / 512 |
+| Collector + compliance per node | 8 | 60 / 1250 | 384 / 1536 |
+| **Steady total** | **18** | **5950 / 23700** | **18408 / 44864** |
+
+Each watcher adds 10m/16Mi with 250m/32Mi limits. Each DB init uses its main container's budget. Sensor's CRS init requests 400m/200Mi and allows 1000m/1Gi. The regular sums dominate each sequential init. Collector requests 50m/320Mi and compliance 10m/64Mi. The CR retains the proposed nodeInventory settings, but 5.0.1 emits no separate container. FAM is disabled. Stop on additional containers, replicas or HPAs.
+
+Requests fall by 210m and 792Mi from the estimate. Applying that delta to the supplied conservative N-1 remainder gives about 4.458 CPU and 9.52 GiB before discretionary builds. The supplied baseline plus this render is 23.192 CPU and about 55.55 GiB. These are aggregate requests. Prove actual placement, taints, transient update overlap, peak scanner imports and build reserve before acceptance. Keep build quotas unchanged.
+
+**Storage exceeds the proposal by 200 GiB.** The [operator PVC reconciler](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/central/extensions/reconcile_pvc.go) derives `central-db-backup` at twice the size of `central-db`. Expect 100 + 200 + 50 GiB including `scanner-v4-db`, all RWO on `longhorn`. Reserve **350 GiB logical, 1,050 GiB nominal replicated**, plus snapshots, expansion and rebuild headroom. The local backup claim provides no independent recovery guarantee.
+
+## Owner gates and Flux sequence
+
+Each step requires a separately reviewed Git change against main after the owner releases the hold. From the repository root, add one resource at a time to [clusters/home/kustomization.yaml](https://github.com/RovxBot/homelab-infra/blob/main/clusters/home/kustomization.yaml) using `../../infra/stackrox/flux/<stage>.yaml`. The aggregate flux directory is an offline render. Wait for the corresponding Flux Kustomization to report Ready at the reviewed revision and check its named health dependencies before continuing. Stop on any unexpected grant, pending volume, denial, restart or unhealthy dependency.
+
+1. Confirm snapshot cleanup completion and storage owner approval under #2341. Require three healthy replicas on different nodes per volume after provisioning, no degraded creation, hard node anti-affinity, at least 25% free, 100% overprovisioning and rebuild concurrency one. Check eligible disks under one-node failure with the larger budget. Confirm normal default B2 group and target coverage, retention and recovery capacity. Leave suspended maintenance alone.
+2. Enrol `foundation`. In that same PR add `["NamespacedValidatingPolicy","stackrox","stackrox-pods","Deny"]` to `EXPECTED` and both `stackrox-readiness` and `stackrox-collector-runtime` to `EXCEPTIONS` in [policy assurance](https://github.com/RovxBot/homelab-infra/blob/main/infra/kyverno/automation/policy-assurance.yaml). Keep the exact inventory check. Verify healthy admission, monitored expiry (review before 2027-02-28), ownership and Cilium policy realization. Both namespaces start restricted. Keep operator PSA restricted permanently.
+3. Enrol `operator`. Verify manager Ready, all three CRDs Established and the post-rendered RBAC. Reject the original wildcard manager role. Check six immutable image references and the two CR selectors. Operator writes for workloads are scoped to stackrox. Its cache and Sensor informers still need **cluster-wide Secret reads**. Kubernetes cannot name-limit create on cluster roles, bindings or validating webhooks. Review these residual privileges explicitly. Check anti-escalation, CR finalizers, watches and certificate refresh. Stop on forbidden operations and review the specific missing permission.
+4. Enrol `certificates` with the encrypted DNS credential below. Delegate only the ACME challenge through the existing Cloudflare DNS-01 CNAME design. Verify Issuer, Certificate, hostname chain and renewal readiness. Keep the private origin free of public address records.
+5. Enrol `central` with the encrypted administrator input. Verify all seven Deployments, exactly three Bound claims, replica placement and inclusion in normal B2 backups. Check Central serves the origin certificate and responds at `/v1/ping`. Record the first completed recovery points privately. Before registration, check policies for runtime response actions and leave monitoring only.
+6. Confirm `stackrox-pods` is Ready and fails closed for direct Pods, extra controllers, host namespaces, writable host mounts and unapproved privilege. Verify the Talos controller identities match the guard. Only then enable the commented Collector PSA patch in the foundation Kustomization through a separate review. PSA is namespace-wide, so this changes enforce to privileged only for `stackrox` while restricted audit/warn and the Pod guard remain. The only runtime exception is the pinned two-container DaemonSet. The seven named servers retain readiness probes. Keep the namespace closed to interactive workload writers.
+7. Generate a single-cluster CRS and enrol `secured-cluster`. Keep both CRs in stackrox and retain the sibling Central. [AutoSense](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/securedcluster/scanner/auto_sense.go) enables Sensor local scanning while suppressing duplicate scanner resources. Confirm one connected cluster named `home`, one indexer, one matcher and one scanner DB. Verify all eight Collector pods Ready and current CORE_BPF events on both kernel cohorts. BTF availability alone cannot establish collection.
+
+## Credentials on the owner's trusted workstation
+
+Use existing age recipients and the Flux `sops-age` key. Use a private shell without tracing or history capture. Set `DNS_TOKEN_FILE` and `ADMIN_PASSWORD_FILE` to owner-only files outside the checkout containing the scoped DNS token and a unique generated password. Keep break-glass access in the owner's vault. These commands only construct encrypted Git inputs. Use a new output path for rotation and review before replacement.
+
+```bash
+set -euo pipefail
+set +x
+umask 077
+set -C
+seal_stackrox_secret() {
+  sops encrypt --filename-override "$1" --input-type yaml --output-type yaml > "$1"
+  sops filestatus "$1" | jq -e '.encrypted == true' >/dev/null
+}
+kubectl create secret generic stackrox-dns01 -n stackrox --dry-run=client -o yaml \
+  --from-file=api-token="${DNS_TOKEN_FILE:?}" | seal_stackrox_secret secrets/stackrox-dns01.enc.yaml
+kubectl create secret generic stackrox-admin -n stackrox --dry-run=client -o yaml \
+  --from-file=password="${ADMIN_PASSWORD_FILE:?}" | seal_stackrox_secret secrets/stackrox-admin.enc.yaml
+```
+
+Uncomment only the matching resource under certificates or central at its gate. All three secret-bearing stages use SOPS. Never store decrypted output or log Secret contents. A failed pipeline can leave an incomplete file. Inspect encryption status before staging.
+
+After Central is healthy, use an approved owner-only loopback forward to `service/central` port 443 on local port 18443. Verify SNI and trust with `curl --fail --resolve stackrox.internal.cooked.beer:18443:127.0.0.1 https://stackrox.internal.cooked.beer:18443/v1/ping`. Obtain a short-lived authorized Central token privately and point `ROX_API_TOKEN_FILE` at its protected file. In the same shell use matching roxctl 5.0.1. Its [CRS output](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/clusterinit/backend/render.go) is already a Kubernetes Secret. Preserve the encoded key.
+
+```bash
+export ROX_API_TOKEN_FILE="${ROX_API_TOKEN_FILE:?}"
+roxctl -e 127.0.0.1:18443 --server-name stackrox.internal.cooked.beer \
+  central crs generate "home-$(date -u +%Y%m%d%H%M%S)" --max-clusters 1 --valid-for 24h --output - |
+  python3 -c 'import sys,yaml
+try: d=yaml.safe_load(sys.stdin)
+except yaml.YAMLError: sys.exit("Invalid CRS document")
+if not isinstance(d,dict) or d.get("kind")!="Secret" or d["metadata"]["name"]!="cluster-registration-secret" or not d["data"].get("crs"):
+    sys.exit("Unexpected registration input")
+d["metadata"]["namespace"]="stackrox"
+yaml.safe_dump(d,sys.stdout)' |
+  seal_stackrox_secret secrets/stackrox-registration.enc.yaml
+```
+
+Uncomment its resource in the SecuredCluster Kustomization. Revoke the temporary API token and close the forward. Check registration consumption and runtime `tls-cert-*` refresh. The operator still reads the CRS for its CA during reconciliation. Retain the encrypted input and verify reconciliation after expiry. Issue a fresh bounded CRS for an approved rebootstrap. Check affected registered clusters before revocation. Keep registry credentials in Central with read-only package scope and rotate independently.
+
+## Admission, network and availability acceptance
+
+The rendered cluster configuration sets both `dynamicConfig.admissionControllerConfig.enabled` and `enforceOnUpdates` to false, with `admissionControllerFailOnError: false`. Static listener flags can remain true. The only rendered validating hook was `k8sevents.stackrox.io` at `/events`, CONNECT on pods, exec, portforward and attach, with Ignore. Verify effective Central cluster settings and this read-only projection through the approved owner path after reconciliation and restart. Check other hooks targeting the namespace too.
+
+```bash
+kubectl get validatingwebhookconfiguration stackrox -o json |
+  jq '[.webhooks[] | {name, failurePolicy, path: .clientConfig.service.path, rules}]'
+```
+
+Reject policy evaluation on CREATE/UPDATE, unexpected mutating hooks, blocking failure behaviour or runtime kill/scale/network remediation grants. Confirm Kyverno and PSA denials still work and normal admitted operations and CONNECT remain unaffected during an approved outage check. Never edit operator-managed hooks. Use existing workload evidence and approved read-only diagnostics. Keep sensitive findings private.
+
+The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforcement and L7 proxy enabled. Verify both directions using observed identities after translation, including local host and remote control planes on 6443, admission 8443 and Sensor 9443. If traffic appears as remote-node, stop and qualify the precise control-plane source under [#2350](https://github.com/RovxBot/homelab-infra/issues/2350). Check DNS TCP/UDP 53, Central 443 to 8443, Sensor 443 to 8443, scanner 8443, PostgreSQL 5432, kubelet probes and TLS refresh. Require fresh definitions via Central, successful authenticated private and public image scans, and denials for unrelated clients, databases, API consumers and HTTPS destinations. Review any missing token or redirect hostname individually. Do not allow unrestricted web egress.
+
+* **Console** — proposed hostname `stackrox.cooked.beer`. Configure a default-deny Cloudflare Access application first, limited to the owner's Entra group with MFA and no bypass. Configure Central's separate tenant-specific OIDC authorization-code provider using the exact callback shown by Central, assigned groups and no default access. Store its client credential privately. Verify denied users and the Access challenge before adding the tunnel DNS mapping and inserting [the route](https://github.com/RovxBot/homelab-infra/blob/qualification/2344-stackrox-5-0-1/infra/stackrox/access/ingress.yaml) before the final 404 in `infra/cloudflared/config.yaml`. Enable the commented origin policy in foundation only after these gates. Check SNI, login, logout, role separation, unassigned-user rejection, renewal and direct-origin denial. Preserve the existing MCP connector and tiers.
+* **Gatus** — after both listeners are healthy, append the patch below to `infra/observability/kustomization.yaml`. Confirm healthy TCP checks and the existing failure/recovery routing. Keep diagnostics and scan contents out of alerts. TCP does not prove freshness.
+* **Zabbix** — use existing Deployment discovery, Flux health, certificate and Longhorn coverage. After eight-node acceptance, generate the optional Collector coverage check with the commands below. Review the import diff against the installed profile and import only the approved change through the existing owner workflow. Verify the number-ready series, missing-data alarm and recovery. Keep unrelated template changes out.
+
+```yaml
+patches:
+  - path: ../stackrox/monitoring/gatus.yaml
+    target:
+      group: helm.toolkit.fluxcd.io
+      kind: HelmRelease
+      name: gatus
+      namespace: monitoring
+```
+
+```bash
+work=$(mktemp -d)
+gzip -dc scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz > "$work/source.yaml"
+python3 scripts/zabbix/build_kubernetes_profile.py --stackrox --source "$work/source.yaml" \
+  --output "$work/profile.yaml" --report "$work/changes.json"
+```
+
+## Rollback and recovery
+
+1. Freeze promotion on any failed gate. For exposure failures deny at Access first, withdraw the route and origin allow through their Git owners, then verify denial. Withdraw Gatus checks and disable only the optional Zabbix item if intentionally taking the service offline.
+2. Revert the affected CR, RBAC, policy or release input to a reviewed compatible revision. Flux pruning is off and deletion orphans resources. Removing a Flux entry or suspending it leaves the operator and workloads running. If necessary, use a reviewed `stackrox.io/pause-reconcile: "true"` CR annotation to contain operator changes. This does not stop running pods or hooks. Keep the operator, guard and connectivity available for repair. Never delete Central while SecuredCluster can fall back to a local scanner. Do not assume a chart downgrade reverses database migrations.
+3. For data loss, stop writes using the approved incident plan. Inventory claim-to-PV-to-Longhorn mappings, exact completed B2 IDs and timestamps, Central application backup and matching CA, signing, database and integration material in protected storage. Never regenerate Central identity over existing data. If keys or a consistent recovery point are unavailable, stop for owner recovery review.
+4. Under separate restore approval, follow [Longhorn recovery gates](https://github.com/RovxBot/homelab-infra/issues/2341) to restore to distinct targets, preserve originals and verify three healthy distinct replicas. Use a compatible StackRox release and the matching Central application restore procedure. For externally restored Central claims use the operator's claim-name-only mode, including its derived backup name. Do not specify size or storage class on unowned claims. Review Scanner DB ownership and recovery separately before switching. Verify identity, policies, registry access, scanner freshness, connected Sensor, admission behaviour, eight Collectors and monitoring before reopening Access.
+5. Retirement requires explicit approval and a verified restore. Plan SecuredCluster before Central, then operator and finally namespace resources. Review webhook/finalizer removal and PVC ownership first. Longhorn uses Delete reclaim. Never delete claims, remove finalizers, bulk-clean snapshots or resume maintenance as a rollback shortcut. Preserve failed evidence privately and inventory any orphaned resources before cleanup.

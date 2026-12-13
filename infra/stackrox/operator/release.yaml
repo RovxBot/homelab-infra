@@ -1,0 +1,134 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: stackrox
+  namespace: flux-system
+spec:
+  interval: 12h
+  url: https://raw.githubusercontent.com/stackrox/helm-charts/7423ec42c6f0fe0751045d84300c7a0b326df277/opensource/
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: stackrox-operator
+  namespace: stackrox-operator
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  interval: 30m
+  timeout: 10m
+  releaseName: stackrox-operator
+  chart:
+    spec:
+      chart: stackrox-operator
+      version: 5.0.1
+      sourceRef:
+        kind: HelmRepository
+        name: stackrox
+        namespace: flux-system
+  values:
+    crd:
+      enabled: true
+      keep: true
+    manager:
+      image:
+        repository: quay.io/stackrox-io/stackrox-operator@sha256:c934a8d88170bc77d840fb7416019ccad88e09ccd99c63cbde4919944a5a7c24
+      pod:
+        labels:
+          homelab.cooked.beer/owner: platform
+      podSecurityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests: {cpu: 100m, memory: 200Mi}
+        limits: {cpu: 200m, memory: 1Gi}
+      envOverrides:
+        CENTRAL_LABEL_SELECTOR: homelab.cooked.beer/stackrox=home
+        SECURED_CLUSTER_LABEL_SELECTOR: homelab.cooked.beer/stackrox=home
+        RELATED_IMAGE_MAIN: quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05
+        RELATED_IMAGE_CENTRAL_DB: quay.io/stackrox-io/central-db@sha256:65bd68a02e0553a9b176d5c5c50e45ca85dead7c74320b32249e7ee9efc6ffcc
+        RELATED_IMAGE_SCANNER_V4: quay.io/stackrox-io/scanner-v4@sha256:97261890e9804848e7aa128b883fccef8db50dcd4a9da28204e22ebb9f46cb99
+        RELATED_IMAGE_SCANNER_V4_DB: quay.io/stackrox-io/scanner-v4-db@sha256:9ad8699604e29c2fd2f8fa05b8098efa666cf849661768df1080f248db832906
+        RELATED_IMAGE_COLLECTOR: quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3
+  # Replace the upstream wildcard ClusterRole. The controller caches resources
+  # across namespaces. Ordinary Helm writes are bound separately in stackrox.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              group: rbac.authorization.k8s.io
+              kind: ClusterRole
+              name: stackrox-operator-manager-role
+            patch: |-
+              - op: test
+                path: /rules/0
+                value: {apiGroups: ['*'], resources: ['*'], verbs: ['*']}
+              - op: replace
+                path: /rules
+                value:
+                  - apiGroups: [platform.stackrox.io]
+                    resources: [centrals, securedclusters]
+                    verbs: [get, list, watch]
+                  - apiGroups: [""]
+                    resources: [pods, nodes, namespaces, replicationcontrollers, services, serviceaccounts, secrets, configmaps, persistentvolumeclaims]
+                    verbs: [get, list, watch]
+                  - apiGroups: [apps]
+                    resources: [daemonsets, deployments, replicasets, statefulsets]
+                    verbs: [get, list, watch]
+                  - apiGroups: [batch]
+                    resources: [jobs, cronjobs]
+                    verbs: [get, list, watch]
+                  - apiGroups: [networking.k8s.io]
+                    resources: [networkpolicies]
+                    verbs: [get, list, watch]
+                  - apiGroups: [apiextensions.k8s.io]
+                    resources: [customresourcedefinitions]
+                    verbs: [get, list, watch]
+                  - apiGroups: [storage.k8s.io]
+                    resources: [storageclasses]
+                    verbs: [get, list, watch]
+                  - apiGroups: [""]
+                    resources: [events]
+                    verbs: [create, patch, list]
+                  - apiGroups: [rbac.authorization.k8s.io]
+                    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+                    verbs: [get, list, watch]
+                  # Kubernetes checks rule escalation and binding on creation.
+                  # Never grant escalate, bind or wildcard permissions.
+                  - apiGroups: [rbac.authorization.k8s.io]
+                    resources: [clusterroles, clusterrolebindings]
+                    verbs: [create]
+                  - apiGroups: [rbac.authorization.k8s.io]
+                    resources: [clusterroles]
+                    resourceNames:
+                      - stackrox:view-cluster
+                      - stackrox:edit-workloads
+                      - stackrox:edit-compliance
+                      - stackrox:network-policies
+                      - stackrox:update-namespaces
+                      - stackrox:create-events
+                      - stackrox:review-tokens
+                      - stackrox:review-access
+                      - stackrox:vsock-access
+                    verbs: [update, patch, delete]
+                  - apiGroups: [rbac.authorization.k8s.io]
+                    resources: [clusterrolebindings]
+                    resourceNames:
+                      - stackrox:monitor-cluster
+                      - stackrox:enforce-policies
+                      - stackrox:manage-compliance
+                      - stackrox:network-policies-binding
+                      - stackrox:update-namespaces-binding
+                      - stackrox:create-events-binding
+                      - stackrox:review-tokens-binding
+                      - stackrox:review-access-binding
+                      - stackrox:vsock-access-binding
+                    verbs: [update, patch, delete]
+                  - apiGroups: [admissionregistration.k8s.io]
+                    resources: [validatingwebhookconfigurations]
+                    verbs: [create]
+                  - apiGroups: [admissionregistration.k8s.io]
+                    resources: [validatingwebhookconfigurations]
+                    resourceNames: [stackrox]
+                    verbs: [get, update, patch, delete]

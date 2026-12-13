@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Offline render only. Enrol individual files through clusters/home.
+resources:
+  - foundation.yaml
+  - operator.yaml
+  - certificates.yaml
+  - central.yaml
+  - secured-cluster.yaml

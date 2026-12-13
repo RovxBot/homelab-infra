@@ -104,6 +104,22 @@ class NativeTemplateContract(unittest.TestCase):
         cls.cluster, cls.node = cls.data['zabbix_export']['templates']
         cls.items = {i['key']: i for i in cls.cluster['items']}
 
+    def test_stackrox_is_opt_in_and_uses_existing_state_source(self):
+        key = 'kube.stackrox.collector.ready'
+        self.assertNotIn(key, self.items)
+        data, _ = profile.build(self.raw, stackrox=True)
+        cluster, node = yaml.safe_load(profile.serialize(data))['zabbix_export']['templates']
+        self.assertEqual(node, self.node)
+        item = cluster['items'].pop()
+        self.assertEqual(cluster, self.cluster)
+        self.assertEqual(item['key'], key)
+        self.assertEqual(item['master_item'], {'key': 'kube.state.metrics'})
+        self.assertEqual(item['preprocessing'][0]['parameters'][0],
+                         'kube_daemonset_status_number_ready{namespace="stackrox",daemonset="collector"}')
+        path = '/' + cluster['template'] + '/' + key
+        self.assertIn(f'nodata({path},5m)=1', item['triggers'][0]['expression'])
+        self.assertIn(f'max({path},5m)<8', item['triggers'][0]['expression'])
+
     def test_byte_exact_source_and_deterministic_native_export(self):
         provenance = json.loads((ROOT / 'scripts/tests/fixtures/zabbix/SOURCE.json').read_text())
         self.assertEqual(provenance['source'], profile.SOURCE)
