@@ -1,4 +1,5 @@
 """Offline renderer for #2498. No cluster access. Keep all output private."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,58 @@ exec mysqld --user=mysql --datadir=/var/lib/mysql --socket=/tmp/verify.sock \\
 """
 
 
-def render(run, backup, snapshot, backup_uid, snapshot_uid):
+def utc_timestamp(value):
+    stamp = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|\+00:00)",
+        value if isinstance(value, str) else "",
+    )
+    if not stamp:
+        raise ValueError("expected a UTC timestamp")
+    seconds, fraction = stamp.groups()
+    # Keep all nine fractional digits for exact comparisons with Go timestamps.
+    return datetime.fromisoformat(seconds).replace(tzinfo=timezone.utc), (fraction or "").ljust(9, "0")
+
+
+def validate_capture(backup, status, snapshot, engines, capture):
+    name = capture.get("snapshotName")
+    if (not isinstance(name, str) or not name or name == "volume-head"
+            or capture.get("sourceVolume") != NEW
+            or backup.get("spec", {}).get("snapshotName") != name
+            or backup["spec"].get("backupMode") != "full"
+            or status.get("snapshotName") != name or snapshot["metadata"]["name"] != name
+            or snapshot["spec"]["volume"] != NEW
+            or snapshot["status"]["readyToUse"] is not True or snapshot["status"].get("markRemoved")
+            or int(status["volumeSize"]) != 20 << 30):
+        raise ValueError("invalid capture identity or snapshot state")
+
+    active = [engine for engine in engines.get("items", [])
+              if engine["spec"].get("active") is True and engine["spec"].get("volumeName") == NEW]
+    if (len(active) != 1 or active[0]["metadata"]["namespace"] != "longhorn-system"
+            or active[0]["metadata"].get("deletionTimestamp")
+            or active[0]["status"].get("currentState") != "running"):
+        raise ValueError("expected one running active source engine")
+    engine_status = active[0]["status"]
+    if sorted((engine_status.get("replicaModeMap") or {}).values()) != ["RW", "RW", "RW"]:
+        raise ValueError("expected three RW source replicas")
+    engine_snapshot = (engine_status.get("snapshots") or {}).get(name, {})
+    if engine_snapshot.get("name") != name or engine_snapshot.get("removed") is not False:
+        raise ValueError("expected the named engine snapshot")
+
+    captured = utc_timestamp(capture.get("captureTime"))
+    if (utc_timestamp(snapshot["status"].get("creationTime")) != captured
+            or utc_timestamp(engine_snapshot.get("created")) != captured):
+        raise ValueError("capture timestamp mismatch")
+    locked = utc_timestamp(capture.get("lockAcquiredAt"))
+    released = utc_timestamp(capture.get("lockReleasedAt"))
+    if not locked <= captured < released:
+        raise ValueError("capture outside the quiescence window")
+    initialized = utc_timestamp(status.get("snapshotCreatedAt"))
+    completed = utc_timestamp(status.get("backupCreatedAt"))
+    if not captured <= initialized <= completed:
+        raise ValueError("invalid backup timestamp order")
+
+
+def render(run, backup, snapshot, backup_uid, snapshot_uid, engines, capture):
     if not re.fullmatch(r"wotlk-b2-2498-[0-9]{8}t[0-9]{6}z-[a-f0-9]{12}", run):
         raise ValueError("invalid run")
     status = complete_backup(backup, NEW)
@@ -29,11 +81,7 @@ def render(run, backup, snapshot, backup_uid, snapshot_uid):
         meta = obj["metadata"]
         if not uid or meta["uid"] != uid or meta.get("deletionTimestamp") or meta["namespace"] != "longhorn-system":
             raise ValueError("identity mismatch")
-    if (snapshot["metadata"]["name"] != status["snapshotName"] or snapshot["spec"]["volume"] != NEW
-            or snapshot["status"]["readyToUse"] is not True or snapshot["status"].get("markRemoved")
-            or snapshot["status"]["creationTime"] != status["snapshotCreatedAt"]
-            or int(status["volumeSize"]) != 20 << 30):
-        raise ValueError("invalid capture")
+    validate_capture(backup, status, snapshot, engines, capture)
     labels = {"homelab.cooked.beer/b2-run": run}
     policy = yaml.safe_load((STAGING / "networkpolicy.yaml").read_text())
     policy["spec"]["endpointSelector"]["matchLabels"] = labels
@@ -70,8 +118,11 @@ if __name__ == "__main__":
     try:
         directory, run, backup_uid, snapshot_uid = sys.argv[1:]
         root = Path(directory)
-        objects = render(run, *(json.loads((root / f"{key}.json").read_text())
-                                for key in ("backup", "snapshot")), backup_uid, snapshot_uid)
+        backup, snapshot, engines, capture = (
+            json.loads((root / name).read_text())
+            for name in ("backup.json", "snapshot.json", "engines", "capture.json")
+        )
+        objects = render(run, backup, snapshot, backup_uid, snapshot_uid, engines, capture)
         for key, obj in objects.items():
             with (root / f"{key}.json").open("x") as output:
                 json.dump(obj, output)
