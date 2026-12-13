@@ -262,7 +262,8 @@ class ComponentSelectionTests(unittest.TestCase):
     SOURCE_STEMS = {
         'zabbix': (
             'zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile',
-            'zabbix/build_kyverno_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
+            'zabbix/build_kyverno_profile', 'zabbix/build_kyverno_assurance_profile',
+            'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
             'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
@@ -276,7 +277,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': {
             'test_zabbix_kubernetes', 'test_zabbix_access',
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
-            'test_zabbix_kyverno',
+            'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -331,6 +332,9 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'scripts/zabbix/kyverno_discovery.js',
                 'scripts/zabbix/kyverno_snapshot.js',
                 'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
+                'scripts/zabbix/kyverno_assurance_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance.py',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance_cilium.sh',
             })
             paths.add('scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz')
             paths.add('scripts/tests/fixtures/zabbix/SOURCE.json')
@@ -393,6 +397,13 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                         expected = flag == 'shell' and path.endswith('.sh')
                         self.assertEqual(checks[flag], str(expected).lower(), flag)
                     self.assertEqual(json.loads(checks['terraform_matrix']), {'stack': []})
+
+    def test_staged_kyverno_assurance_selects_its_contract(self):
+        for path in ('infra/kyverno/assurance-zabbix/connectivity.yaml',
+                     'infra/kyverno/assurance-zabbix/publish.py'):
+            selection = json.loads(detect.classify_changes([path])['script_tests'])
+            self.assertIn('test_zabbix_kyverno_assurance.py', selection)
+            self.assertNotIn('test_*.py', selection)
 
     def test_canary_probe_and_each_manifest_select_tests_without_root_discovery(self):
         # Independent exact paths: a probe-only or manifest-only PR must select
