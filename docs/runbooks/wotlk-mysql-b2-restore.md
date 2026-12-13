@@ -26,16 +26,23 @@ Independent recovery acceptance on 12 December 2026 at 20:41 ACDT verified 527 t
 
 ### Prepare the private evidence
 
-The capture did **not** emit a per-schema inventory. Obtain the replacement UUID independently from the accepted cutover record and compare it with the current source below. Reconcile the current sorted list with the retained migration inventory (exclude views) and the accepted 527 total. Require continuous evidence covering the snapshot through this read, such as complete binary or audit logs covering DDL including renames, drops and creates, with logging coverage verified. Review deployment and migration history as corroboration. Record the interval, evidence references and per-schema counts privately. Equal totals or unchanged Git alone cannot prove unchanged DDL. If coverage or identity is uncertain, qualification remains blocked. Do not recapture automatically.
+The capture receipt omitted the schema inventory. Establish the capture-era inventory from the post-upgrade replacement server. The [AzerothCore upgrade applied 106 SQL queries](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7662382737) after cutover, so the earlier migration inventory is historical. Obtain the replacement UUID independently from the accepted cutover record and compare it with the source read below.
 
-From the reviewed checkout use Bash, Python with PyYAML, jq and kubectl. Load CTX, BACKUP, SNAPSHOT, BACKUP_UID, SNAPSHOT_UID and EXPECTED (independent UUID) privately from the reviewed receipt and records. Disable tracing and session logging. Keep the directory outside Git on encrypted local storage. The [steps](../../scripts/wotlk-b2-steps.sh) use the pinned context. Review all private files locally, including errors on failure. Run each gate separately and stop on any error.
+Use a private Bash session on the host with the encrypted vault. From the reviewed checkout use Python with PyYAML, jq and kubectl. Load CTX, BACKUP, SNAPSHOT, BACKUP_UID, SNAPSHOT_UID and EXPECTED (independent UUID) privately from the reviewed receipt and records. Disable tracing and session logging. The [steps](../../scripts/wotlk-b2-steps.sh) use the pinned context. Review all private files locally, including errors on failure. Run each gate separately and stop on any error.
+
+Before creating files, confirm that `/mnt/wotlk-backup` is the approved vault on this host and match its mounted block device to the expected encrypted mapping. The commands require the vault itself to be mounted on a device of type `crypt`. Stop if the mount or mapping cannot be verified. Keep all restore evidence in the resulting private directory outside Git.
 
 ```bash
 source scripts/wotlk-b2-steps.sh
-D=$(mktemp -d)
+[[ $(realpath -e /mnt/wotlk-backup) == /mnt/wotlk-backup ]]
+vault_device=$(findmnt --mountpoint /mnt/wotlk-backup --noheadings --raw --output MAJ:MIN)
+[[ $(lsblk --nodeps --noheadings --raw --output TYPE "/dev/block/$vault_device") == crypt ]]
+D=$(mktemp -d -- /mnt/wotlk-backup/wotlk-b2-2498.XXXXXXXX)
+[[ $(stat -c %a -- "$D") == 700 ]]
 RUN=wotlk-b2-2498-$(date -u +%Y%m%dt%H%M%Sz)-$(openssl rand -hex 6)
 preflight
 python3 scripts/wotlk_b2_restore.py "$D" "$RUN" "$BACKUP_UID" "$SNAPSHOT_UID"
+date -u +%FT%TZ >"$D/source-read-start"
 k -n wotlk exec -i wotlk-mariadb-0 -c mysql -- bash -ec '
   MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket -uroot -BN --raw
 ' >"$D/source" <<'SQL'
@@ -44,11 +51,19 @@ SELECT CONCAT(TABLE_SCHEMA,".",TABLE_NAME) FROM information_schema.tables
 WHERE TABLE_SCHEMA IN ("acore_auth","acore_characters","acore_playerbots","acore_world")
 AND TABLE_TYPE="BASE TABLE" ORDER BY BINARY TABLE_SCHEMA,BINARY TABLE_NAME;
 SQL
+date -u +%FT%TZ >"$D/source-read-end"
 [[ $(head -1 "$D/source") == "$EXPECTED" ]]
 tail -n +2 "$D/source" >"$D/baseline"
-[[ $(wc -l <"$D/baseline") == 527 ]]
-cut -d. -f1 "$D/baseline" | uniq -c >"$D/counts"
+LC_ALL=C sort -cu "$D/baseline" 2>>"$D/errors"
+for db in acore_auth acore_characters acore_playerbots acore_world; do
+  count=$(grep -c "^${db}[.]" "$D/baseline")
+  printf '%s %s\n' "$db" "$count"
+done >"$D/counts"
 ```
+
+Have an independent reviewer verify the exact sorted base-table list and counts, the independently recorded UUID, and that the application upgrade completed before the named snapshot. Establish continuous DDL coverage from that snapshot's UTC creation time through the recorded end of the source inventory read. Use complete binary or audit logs with verified coverage for all four schemas and all DDL paths, including creates, drops, alters and renames. Verify logging configuration, filters and retention across the interval and confirm that no DDL changed any of the four schemas. Use deployment and migration history as corroboration. Record the snapshot identity, interval, reviewed inventory and dynamic counts, and evidence references privately before seeking separate execution approval.
+
+If the timeline, identity or continuous DDL coverage cannot be established, record the limitation and stop qualification. Agree on a fresh bounded capture with an inventory recorded during quiescence and independently reviewed. Any fresh capture requires separate approval and must wait until the current upload finishes.
 
 ### Build and review one isolated run
 
@@ -116,7 +131,7 @@ k -n wotlk exec "$RUN" -- bash -ec '
 
 ### Validate over the socket
 
-Save the next block as `$D/check.sh`. It chooses the first verified base table in each schema, reads it under the application account and suppresses all row output. Require exact baseline agreement and one native OK per base table.
+Save the next block as `$D/check.sh`. It chooses the first base table in each restored schema, reads it under the application account and suppresses all row output. Require one native OK per base table and an exact match between the list of checked tables and the independently verified baseline. Report the per-schema counts from `$D/counts` after the match succeeds.
 
 ```bash
 set +x
@@ -140,17 +155,14 @@ for db in acore_auth acore_characters acore_playerbots acore_world; do
   [[ $first =~ ^[a-zA-Z0-9_$]+$ ]]
   MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
     -e "SELECT * FROM \`$first\` LIMIT 1" >/dev/null
-  count=0
   while IFS= read -r name; do
     [[ $name =~ ^[a-zA-Z0-9_$]+$ ]]
     result=$(root_sql "CHECK TABLE \`$db\`.\`$name\`")
     [[ $result == "$db.$name"$'\tcheck\tstatus\tOK' ]]
     printf '%s.%s\n' "$db" "$name"
-    ((++count))
   done <<< "$tables"
   after=$(root_sql "$query")
   [[ $after == "$tables" ]]
-  printf '%s checked=%d\n' "$db" "$count"
 done
 ```
 
@@ -160,8 +172,7 @@ Run only after all endpoint, engine and recovery gates pass.
 [[ $(k -n wotlk get pod "$RUN" -o jsonpath='{.metadata.uid}') == "$(jq -er .metadata.uid "$D/verifier.created")" ]]
 { printf 'set -- %q\n' "$EXPECTED"; cat "$D/check.sh"; } |
   k -n wotlk exec -i "$RUN" -- bash -s >"$D/results"
-grep -F . "$D/results" >"$D/checked"
-cmp -s "$D/baseline" "$D/checked"
+cmp -s "$D/baseline" "$D/results"
 ```
 
 ### Guard cleanup
