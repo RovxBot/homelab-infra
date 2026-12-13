@@ -70,7 +70,33 @@ def collection_trigger(item, name, http_status=False):
     }
 
 
-def build(raw):
+def stackrox_collector():
+    """Opt in only after SecuredCluster activation on the eight-node fleet."""
+    key = 'kube.stackrox.collector.ready'
+    path = '/Kubernetes Cluster by HTTP/' + key
+    return {
+        'uuid': 'stackrox-collector-ready', 'key': key, 'type': 'DEPENDENT',
+        'name': 'StackRox Collector ready nodes', 'history': '7d',
+        'master_item': {'key': 'kube.state.metrics'},
+        'preprocessing': [{
+            'type': 'PROMETHEUS_PATTERN',
+            'parameters': ['kube_daemonset_status_number_ready{namespace="stackrox",daemonset="collector"}',
+                           'value', ''],
+            'error_handler': 'DISCARD_VALUE',
+        }],
+        'triggers': [{
+            'uuid': 'stackrox-collector-coverage',
+            'name': 'StackRox Collector coverage incomplete or stale',
+            'expression': f'nodata({path},5m)=1 or (count({path},5m)>=3 and max({path},5m)<8)',
+            'recovery_mode': 'RECOVERY_EXPRESSION',
+            'recovery_expression': f'count({path},3m,"ge",8)>=3 and nodata({path},90s)=0',
+            'priority': 'AVERAGE',
+            'tags': [{'tag': 'scope', 'value': 'availability'}],
+        }],
+    }
+
+
+def build(raw, *, stackrox=False):
     if hashlib.sha256(raw).hexdigest() != SHA256:
         raise ValueError('Input is not the qualified Zabbix 8.0.0 export')
     data = yaml.safe_load(raw)
@@ -160,6 +186,10 @@ def build(raw):
                 for trigger in discovery.get('trigger_prototypes', []):
                     trigger['status'] = 'DISABLED'
         if not node:
+            if stackrox:
+                collector = stackrox_collector()
+                template['items'].append(collector)
+                changes.append({'key': collector['key'], 'source': 'kube.state.metrics'})
             template['macros'] = [m for m in template['macros'] if m['macro'] != '{$KUBE.API.TOKEN}']
             template['valuemaps'].append({
                 'uuid': uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-http-health-status').hex,
@@ -208,8 +238,9 @@ def main():
     parser.add_argument('--source', type=Path, required=True, help=SOURCE)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--stackrox', action='store_true', help='Monitor eight activated Collector pods')
     args = parser.parse_args()
-    data, changes = build(args.source.read_bytes())
+    data, changes = build(args.source.read_bytes(), stackrox=args.stackrox)
     args.output.write_text(serialize(data))
     args.report.write_text(json.dumps({'source': SOURCE, 'sha256': SHA256, 'changes': changes}, indent=2) + '\n')
     print(f'Native profile written; {len(changes)} explicit item changes; no API calls')
