@@ -36,6 +36,8 @@ class Cluster(FakeClient):
                                  csi=dict(driver="driver.longhorn.io", volumeHandle=VOLUME)))
         self.remote = dict(metadata={}, spec=dict(suspend=True), status={})
         self.system["metadata"]["labels"] = {job.backup.WEEKLY_CAPTURE_LABEL: "true"}
+        self.system["metadata"]["creationTimestamp"] = (
+            job.instant(self.system["metadata"]["creationTimestamp"]) - job.dt.timedelta(minutes=15)).isoformat()
         self.system["status"]["version"] = "v1.13.0"
         self.nodes = []
         ready = [{"type": "Ready", "status": "True"}]
@@ -51,8 +53,10 @@ class Cluster(FakeClient):
             b["spec"] = {"snapshotName": point}
             b["metadata"]["name"] = b["status"]["snapshotName"] = point
             b["status"]["url"] = job.backup.DESTINATION + "?backup=" + point + "&volume=" + VOLUME
-            created = b["status"]["snapshotCreatedAt"]
-            self.tree[point] = dict(created=created, usercreated=True, removed=False)
+            initialized = job.instant(b["status"]["snapshotCreatedAt"])
+            created = (initialized - job.dt.timedelta(minutes=5)).isoformat()
+            b["status"]["backupCreatedAt"] = (initialized + job.dt.timedelta(minutes=2)).isoformat()
+            self.tree[point] = dict(name=point, created=created.replace("+00:00", "Z"), usercreated=True, removed=False)
             self.snapshots.append({
                 "metadata": dict(name=point, uid=point, resourceVersion="9",
                                  labels={"longhornvolume": VOLUME}, ownerReferences=[{"uid": "vol"}]),
@@ -135,6 +139,7 @@ class CleanupTests(unittest.TestCase):
             lambda c: c.engine["status"].update(rebuildStatus={"r0": {"isRebuilding": True}}),
             lambda c: c.nodes[1]["status"]["diskStatus"]["data"].update(storageAvailable=359),
             lambda c: c.tree[OLD].update(removed=True),
+            lambda c: c.tree[OLD].update(name=NEW),
             lambda c: c.tree.update(extra={}),
             lambda c: c.contents.append({"status": {"snapshotHandle": f"snap://{VOLUME}/{OLD}"}}),
             lambda c: c.contents.append({"spec": {"driver": "driver.longhorn.io",
@@ -171,13 +176,60 @@ class CleanupTests(unittest.TestCase):
         snap["status"]["creationTime"] = previous.isoformat()
         c.backups.append(b)
         c.snapshots.append(snap)
-        c.tree[third] = dict(created=previous.isoformat(), usercreated=True, removed=False)
+        c.tree[third] = dict(name=third, created=previous.isoformat(), usercreated=True, removed=False)
         c.tree["volume-head"]["parent"] = third
         c.volume["status"]["lastBackup"] = c.backup_volume["status"]["lastBackupName"] = third
         job.run(c, True)
         self.assertEqual([d["uid"] for d in c.deleted], [OLD, NEW])
         self.assertEqual(set(c.tree), {third, "volume-head"})
         self.assertEqual([job.name(b) for b in c.backups], [NEW, third])
+
+    def test_capture_and_backup_timestamps_are_exact_to_nanoseconds(self, report):
+        c = Cluster()
+        capture = job.instant(c.tree[NEW]["created"]).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%S")
+        c.snapshots[-1]["status"]["creationTime"] = capture + ".123456780+00:00"
+        c.tree[NEW]["created"] = capture + ".12345678Z"
+        c.backups[-1]["status"].update(snapshotCreatedAt=capture + ".123456780Z",
+                                       backupCreatedAt=capture + ".123456780Z")
+        _, _, targets = job.plan(c, job.inventory(c), c.volume)
+        self.assertEqual(job.name(targets[0][0]), OLD)
+
+        for key, bad in (("engine", capture + ".123456781Z"),
+                         ("snapshotCreatedAt", capture + ".123456779Z"),
+                         ("backupCreatedAt", capture + ".123456779Z")):
+            with self.subTest(key=key):
+                invalid = deepcopy(c)
+                field = invalid.tree[NEW] if key == "engine" else invalid.backups[-1]["status"]
+                field["created" if key == "engine" else key] = bad
+                report.reset_mock()
+                with self.assertRaisesRegex(job.local.UnsafeCleanup, "incomplete coverage"):
+                    job.run(invalid, True)
+                reason = ("unsafe snapshot tree" if key == "engine" else
+                          "invalid capture, backup initialization or completion order")
+                report.assert_any_call("blocked", volume=VOLUME, reason=reason)
+                self.assertFalse(invalid.deleted)
+
+    def test_fresh_initialization_cannot_override_capture_before_archive(self, report):
+        c = Cluster()
+        stale = (job.instant(c.system["metadata"]["creationTimestamp"]) - job.dt.timedelta(seconds=1)).isoformat()
+        c.snapshots[-1]["status"]["creationTime"] = c.tree[NEW]["created"] = stale
+        with self.assertRaisesRegex(job.local.UnsafeCleanup, "stale or outside the archive"):
+            job.plan(c, job.inventory(c), c.volume)
+        self.assertFalse(c.deleted)
+
+    def test_old_pair_with_invalid_or_missing_timestamps_blocks_cleanup(self, report):
+        for change in (
+            lambda c: c.backups[0]["status"].update(snapshotCreatedAt="2020-01-01T00:00:00Z"),
+            lambda c: c.backups[0]["status"].update(backupCreatedAt=c.tree[OLD]["created"]),
+            lambda c: c.backups[0]["status"].update(snapshotCreatedAt="2020-02-30T00:00:00Z"),
+            lambda c: c.snapshots[0]["status"].pop("creationTime"),
+        ):
+            c = Cluster()
+            change(c)
+            with self.subTest(line=change.__code__.co_firstlineno):
+                with self.assertRaises(job.local.UnsafeCleanup):
+                    job.run(c, True)
+                self.assertFalse(c.deleted)
 
     def test_exclusions_are_visible_but_recovery_and_policy_still_required(self, report):
         for protected in (True, False):
@@ -221,6 +273,23 @@ class CleanupTests(unittest.TestCase):
         with self.assertRaisesRegex(job.local.UnsafeCleanup, "plan changed"):
             job.retire(c, VOLUME, identity, points, targets[0])
         self.assertFalse(c.deleted)
+
+    def test_retained_backup_timestamps_are_rechecked_before_delete(self, report):
+        c = Cluster()
+        identity, points, targets = job.plan(c, job.inventory(c), c.volume)
+        original = job.refresh
+
+        def change_completion(client, key):
+            result = original(client, key)
+            latest = client.backups[-1]["status"]
+            latest["backupCreatedAt"] = latest["snapshotCreatedAt"]
+            return result
+
+        with patch.object(job, "refresh", side_effect=change_completion):
+            with self.assertRaisesRegex(job.local.UnsafeCleanup, "retained backup evidence changed"):
+                job.retire(c, VOLUME, identity, points, targets[0])
+        self.assertFalse(c.deleted)
+        self.assertTrue(c.lease["spec"]["holderIdentity"])
 
     def test_protected_or_unpaired_history_survives(self, report):
         for change in (lambda c: c.snapshots[0]["metadata"].update(annotations={"hold": "true"}),

@@ -46,6 +46,32 @@ def instant(value):
     return dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def utc_timestamp(value):
+    stamp = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|\+00:00)",
+        value if isinstance(value, str) else "",
+    )
+    require(stamp, "expected a UTC capture or backup timestamp")
+    seconds, fraction = stamp.groups()
+    try:
+        second = dt.datetime.fromisoformat(seconds).replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        raise local.UnsafeCleanup("invalid capture or backup timestamp") from None
+    # Keep all nine fractional digits for exact comparisons with Go timestamps.
+    return second, (fraction or "").ljust(9, "0")
+
+
+def capture_evidence(obj, captured):
+    status = obj["status"]
+    require(obj.get("spec", {}).get("snapshotName") == name(obj) == status.get("snapshotName"),
+            "backup source identity mismatch")
+    # For the completed v1.13 Backup, snapshotCreatedAt comes from the backup store.
+    initialized = utc_timestamp(status.get("snapshotCreatedAt"))
+    completed = utc_timestamp(status.get("backupCreatedAt"))
+    require(captured <= initialized <= completed, "invalid capture, backup initialization or completion order")
+    return captured, initialized, completed
+
+
 def report(event, **fields):
     print(json.dumps(dict(event=event, **fields)), flush=True)
 
@@ -62,7 +88,7 @@ def archive(client):
     require(latest["metadata"].get("labels", {}).get(backup.WEEKLY_CAPTURE_LABEL) == "true"
             and latest["spec"]["volumeBackupPolicy"] == "always"
             and latest["status"]["version"] == "v1.13.0", "expected weekly V1.13 archive")
-    return latest["metadata"]["uid"], instant(latest["metadata"]["creationTimestamp"])
+    return latest["metadata"]["uid"], utc_timestamp(latest["metadata"]["creationTimestamp"])
 
 
 def idle(engine):
@@ -188,30 +214,37 @@ def plan(client, state, volume):
     require(len(archives) == 1, "ambiguous backup volume")
     latest, older = backup.retention_plan([b for b in items if b["kind"] == "Backup"],
                                           archives[0], status["lastBackup"])
-    source = latest["status"]
-    when = instant(source["snapshotCreatedAt"])
+    keeper = name(latest)
     points = {name(s): s for s in snapshots if s["spec"]["volume"] == key}
     tree = engine["status"]["snapshots"]
-    report("coverage", volume=key, snapshots=len(points), margin_bytes=margin,
-           backup_age_seconds=int((dt.datetime.now(dt.timezone.utc) - when).total_seconds()))
-    require(margin >= 0, "disk floor or coalescing allowance breached")
-    require(when >= started and source["snapshotName"] == name(latest) in points
-            and latest["spec"]["snapshotName"] == name(latest)
-            and re.fullmatch("system-backup-[0-9a-f]{16}", name(latest)), "unmatched weekly source")
+    require(keeper in points and re.fullmatch("system-backup-[0-9a-f]{16}", keeper), "unmatched weekly source")
     require(local.physical_compaction_complete(engine, points), "physical chain differs from CRs")
     # Purge can sweep unrelated removed/system layers. Never start on such a tree.
+    captures = {}
     for point, obj in points.items():
         info, physical = obj["status"], tree[point]
-        require(info["readyToUse"] and info["userCreated"] and not info.get("error")
-                and physical["usercreated"] and not physical["removed"]
-                and instant(info["creationTime"]) == instant(physical["created"]), "unsafe snapshot tree")
-    require(instant(points[name(latest)]["status"]["creationTime"]) == when
-            and tree["volume-head"]["parent"] == name(latest), "latest source is not head parent")
+        captured = utc_timestamp(info.get("creationTime"))
+        require(info["readyToUse"] and info["userCreated"] and not info.get("error") and not info.get("markRemoved")
+                and physical.get("name") == point and physical["usercreated"] and physical.get("removed") is False
+                and captured == utc_timestamp(physical.get("created")), "unsafe snapshot tree")
+        captures[point] = captured
+    source = points[keeper]
+    require(source["spec"].get("createSnapshot")
+            and [ref["uid"] for ref in source["metadata"].get("ownerReferences", [])] == [volume["metadata"]["uid"]],
+            "weekly source ownership mismatch")
+    evidence = capture_evidence(latest, captures[keeper])
+    now = dt.datetime.now(dt.timezone.utc)
+    report("coverage", volume=key, snapshots=len(points), margin_bytes=margin,
+           backup_age_seconds=int((now - instant(source["status"]["creationTime"])).total_seconds()))
+    require(margin >= 0, "disk floor or coalescing allowance breached")
+    require(max(started, utc_timestamp((now - dt.timedelta(hours=24)).isoformat()))
+            <= captures[keeper] <= utc_timestamp(now.isoformat()), "weekly capture is stale or outside the archive cycle")
+    require(tree["volume-head"]["parent"] == keeper, "latest source is not head parent")
     contents = client.csi_snapshot_contents()
     targets = []
     paired = {name(b) for b in older}
     unmatched = sum(bool(re.fullmatch("system-backup-[0-9a-f]{16}", p))
-                    for p in points if p != name(latest) and p not in paired)
+                    for p in points if p != keeper and p not in paired)
     if unmatched:
         report("unpaired_history", volume=key, count=unmatched)
     for old in older:
@@ -226,17 +259,17 @@ def plan(client, state, volume):
                 or any(b is not old and (b.get("spec", {}).get("snapshotName") == point
                        or b["status"].get("snapshotName") == point) for b in older)
                 or not obj["spec"].get("createSnapshot")
-                or instant(old["status"]["snapshotCreatedAt"]) != instant(obj["status"]["creationTime"])
-                or instant(obj["status"]["creationTime"]) >= when
+                or captures[point] >= captures[keeper]
                 or meta.get("annotations") or meta.get("labels") != {"longhornvolume": key}
                 or [ref["uid"] for ref in meta.get("ownerReferences", [])] != [volume["metadata"]["uid"]]
                 or any(layer.get("labels") for layer in (obj["spec"], obj["status"], tree[point]))):
             continue
+        capture_evidence(old, captures[point])
         backup.guard_backup_references([old], contents)
         local.guard_snapshot_references([obj], contents)
-        targets.append((obj, backup_identity(old)))
-    identity = (archive_uid, volume["metadata"]["uid"], latest["metadata"]["uid"], name(latest),
-                when, points[name(latest)]["metadata"]["uid"], owner, status["state"])
+        targets.append((obj, backup_identity(old), captures[point]))
+    identity = (archive_uid, volume["metadata"]["uid"], latest["metadata"]["uid"], keeper,
+                evidence, source["metadata"]["uid"], owner, status["state"])
     return identity, {p: s["metadata"]["uid"] for p, s in points.items()}, targets
 
 
@@ -254,31 +287,36 @@ def refresh(client, key):
 
 
 def retire(client, key, identity, points, target):
-    target, provenance = target
+    target, provenance, capture = target
+    archive_uid, volume_uid, keeper_uid, keeper_name, keeper_times, _, owner, initial_state = identity
     token = str(uuid.uuid4())
     lock(client, "", token)
     # An uncertain write or failed verification leaves the lock held for review.
     current, present, candidates = refresh(client, key)
     require(current == identity and present == points and candidates, "plan changed")
-    candidate, evidence_id = candidates[0]
+    candidate, evidence_id, current_capture = candidates[0]
     require(candidate["metadata"]["uid"] == target["metadata"]["uid"]
-            and evidence_id == provenance, "candidate or provenance changed")
+            and evidence_id == provenance and current_capture == capture, "candidate or provenance changed")
     # Recheck global writers after the disk, archive and CSI reads.
-    require(archive(client)[0] == identity[0], "weekly archive changed")
+    require(archive(client)[0] == archive_uid, "weekly archive changed")
     quiet_window(client)
     evidence = client.get("backups")["items"]
     require(any(name(b) == name(target) and b["status"].get("volumeName") == key
                 and backup_identity(b) == provenance for b in evidence),
             "remote provenance disappeared")
+    keeper = next((b for b in evidence if name(b) == keeper_name), None)
+    require(keeper and keeper["metadata"]["uid"] == keeper_uid, "retained backup replaced")
+    backup.complete_backup(keeper, key)
+    require(capture_evidence(keeper, keeper_times[0]) == keeper_times, "retained backup evidence changed")
     for b in evidence:
         require(b["status"]["state"] == "Completed" and not b["metadata"].get("deletionTimestamp"),
                 "backup operation started")
     current_volume = next(v for v in client.get("volumes")["items"] if name(v) == key)
-    require(current_volume["metadata"]["uid"] == identity[1] and binding(client, current_volume) == identity[-2],
-            "binding changed before deletion")
+    require(current_volume["metadata"]["uid"] == volume_uid and binding(client, current_volume) == owner
+            and current_volume["status"].get("lastBackup") == keeper_name, "binding or backup changed before deletion")
     path = backup.BASE + "snapshots/" + name(target)
     require(client.request(LOCK)["spec"].get("holderIdentity") == token, "cleanup lease lost")
-    report("retiring", volume=key, target=name(target), retained=identity[3])
+    report("retiring", volume=key, target=name(target), retained=keeper_name)
     client.request(path, backup.delete_options(candidate), method="DELETE")
     expected = dict(points)
     del expected[name(target)]
@@ -286,16 +324,16 @@ def retire(client, key, identity, points, target):
     while time.monotonic() < deadline:
         time.sleep(10)
         health = [o for resource in ("volumes", "replicas", "engines") for o in client.get(resource)["items"]]
-        require(any(o["kind"] == "Volume" and o["metadata"]["uid"] == identity[1]
-                    and o["status"]["lastBackup"] == identity[3] for o in health),
+        require(any(o["kind"] == "Volume" and o["metadata"]["uid"] == volume_uid
+                    and o["status"]["lastBackup"] == keeper_name for o in health),
                 "source volume or backup changed during purge")
-        if not local.snapshot_health_stable(health, key, identity[-1] == "detached"):
+        if not local.snapshot_health_stable(health, key, initial_state == "detached"):
             continue
         engines = [e for e in health if e["kind"] == "Engine" and e["spec"]["volumeName"] == key]
         require(len(engines) == 1, "engine changed during purge")
         purge = engines[0]["status"].get("purgeStatus") or {}
         require(not any(p.get("error") for p in purge.values()), "purge failed")
-        if identity[-1] == "detached" and engines[0]["status"]["currentState"] != "stopped":
+        if initial_state == "detached" and engines[0]["status"]["currentState"] != "stopped":
             continue
         if local.physical_compaction_complete(engines[0], expected) and client.request(path, missing_ok=True) is None:
             result = refresh(client, key)

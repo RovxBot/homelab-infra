@@ -26,16 +26,25 @@ For a reported binding use named GETs on the Bound PVC and PV. Require matching
 namespace, claim name and UID, PV name, Longhorn CSI driver and handle. Pin both
 object UIDs and the Longhorn Volume UID through replanning and convergence.
 The summary separates planned, excluded and blocked volumes. An exclusion
-does not demonstrate cleanup coverage. Keep the WotLK exclusion
-until [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) has independent
-restore acceptance and a reviewed change removes it.
+does not demonstrate cleanup coverage. [#2498](https://github.com/RovxBot/homelab-infra/issues/2498)
+completed with a verified B2 recovery and [#2522](https://github.com/RovxBot/homelab-infra/pull/2522)
+retired the original database claim. The WotLK exclusion stays in effect until
+a separate reviewed change removes it.
 
 For a normal chain retain the newest verified weekly source directly under the
 head. Keep every manual, maintenance, labelled, annotated or unpaired point too.
 No new maintenance snapshot is necessary for this path. Only earlier native
-system-backup pairs with matching snapshot name, owner, timestamp and Completed
-remote evidence qualify. CSI references, pending removal, hidden physical layers
-or ambiguous identities block work. Extra protected history can exceed the
+system-backup pairs with matching snapshot name, owner and Completed remote
+evidence qualify. For each pair, the ready Snapshot CR's `status.creationTime`
+must match `created` on the named engine snapshot exactly, including fractional
+seconds. On the completed Longhorn v1.13 backup, `status.snapshotCreatedAt`
+records backup initialization and `status.backupCreatedAt` records completion
+as established in [#2521](https://github.com/RovxBot/homelab-infra/pull/2521).
+Require capture ≤ initialization ≤ completion. The retained source must be
+the head's parent and its actual capture must fall within 24 hours and at or
+after creation of the Ready weekly archive. The global freshness and health
+gates still apply. CSI references, pending removal, hidden physical layers or
+ambiguous identities block work. Extra protected history can exceed the
 one-source target. Investigate growth without relaxing provenance checks.
 
 Longhorn v1.13 [recurring snapshot-delete and cleanup](https://longhorn.io/docs/1.13.0/snapshots-and-backups/scheduling-backups-and-snapshots/)
@@ -85,56 +94,90 @@ before considering another proposal. Never feed this inventory to the weekly
 worker or run a bulk historical plan. Lost provenance cannot be reconstructed
 from a name.
 
-## Proposed qualification sequence
+## Read-only inventory and disposable canary
 
-1. Require owner approval, a verified isolated recovery, storage and N−1
-   headroom and a quiet maintenance window. Respect [#2432](https://github.com/RovxBot/homelab-infra/issues/2432)
-   and [#2341](https://github.com/RovxBot/homelab-infra/issues/2341). Keep
-   StackRox, weekly capture, remote retention and local cleanup suspended.
-   Wait for #2498 activity to finish. Never start a fleet capture for a canary
-   without separate authorization. Use a disposable isolated qualification
-   environment for the first exercise.
-2. Provision an unlabelled disposable V1 PVC with known checksummed data.
-   Record the bound claim and CSI handle, Volume UID, three RW replica nodes,
-   per-disk physical free bytes, snapshot identities and B2 inventory privately.
-   Exercise the reviewed weekly capture path twice with different data and a
-   manual point between captures. Require the latest labelled Ready archive
-   and exact Completed 100% default B2 backups, no errors and source time
-   within 24 hours and at or after archive creation. Restore the exact latest
-   backup separately and verify data before allowing any deletion. Status
-   checks alone cannot demonstrate recoverability.
-3. Review the rendered CronJob and a one-off Job derived from it. Restrict
-   the command to the exact disposable handle. Run the following in the
-   reviewed Job container for a dry run, substituting the recorded handle.
+The suspended production worker requires a real, fresh weekly cycle to plan
+production cleanup. An independent reviewer can use existing recovery points
+for read-only inventory once the worker is available for review. Run with a
+read-only identity and omit `--apply`. A stale archive or incomplete cycle
+can still yield monitor output, but planning must stop at the write gates.
+Record the actual capture, initialization and completion separately for
+any inspected Snapshot/Engine/Backup pair. Keep #2498 recovery points intact.
+
+```sh
+python3 scripts/longhorn-local-cleanup.py --volume "$REVIEWED_HANDLE"
+```
+
+The proposed canary qualifies native single-Snapshot purge on Longhorn v1.13.
+Use an isolated qualification cluster with no production workloads or credentials,
+three distinct storage nodes, and a separate backup target and credentials scoped
+to a disposable B2 bucket or prefix. Keep capture, local cleanup and remote
+retention suspended. Production-worker planning, write gating and Lease behavior
+are covered by the simulated worker tests. End-to-end production qualification
+requires a later, naturally scheduled and separately approved real weekly cycle.
+
+1. After approval for the isolated trial, provision a disposable, unlabelled
+   V1 PVC and write known checksummed data. Record the context, PVC/PV UIDs,
+   Longhorn volume handle and UID, engine, replica nodes and initial disk free
+   bytes. Verify three healthy active copies on distinct nodes, idle controllers
+   and a quiet maintenance window. Require the production floor of 25% physical
+   free space plus 110% of logical volume size on each replica disk.
+2. Create two distinct manual Longhorn snapshots of only that canary volume
+   and request a native on-demand volume backup of each, changing and
+   checksumming the data between points. Create a separate local hold snapshot
+   between the two backed-up points. Use ordinary canary names and leave all
+   weekly metadata untouched. Require both exact backups in the isolated
+   target to be Completed at 100% without errors. Record their UIDs, URLs,
+   snapshot identities and ordered timestamps. Restore the exact retained
+   backup to a separate isolated PVC and compare its checksum. Leave both
+   remote backups available through the exercise.
+3. Use an isolated trial identity with read access and Kubernetes Snapshot
+   `delete` limited by RBAC `resourceNames` to the single old canary Snapshot
+   CR in `longhorn-system`. Give it no delete-collection, backup, SystemBackup,
+   PVC or volume mutation rights and no production access. Verify the permission
+   boundary before use. For the target and retain set, check the Snapshot CRs
+   against the named engine layers, including exact capture identity. Verify
+   the latest point is the head's parent, both the old Snapshot and Backup
+   have no CSI references, and no unexpected or already removed layers exist.
+   Record the old Snapshot UID and resource version after these checks.
+4. Under the single-writer window, submit a server-side dry run with the
+   recorded preconditions. After specific approval for that target, recheck
+   the evidence and submit the same request without `dryRun` in the body. Run the
+   command only with the isolated, resource-scoped trial credentials. The
+   controller performs physical purge after the real deletion request.
 
    ```sh
-   python3 /policy/longhorn-local-cleanup.py --volume "$CANARY_HANDLE"
+   : "${ISOLATED_CONTEXT:?}" "${OLD_CANARY_SNAPSHOT:?}" "${OLD_UID:?}" "${OLD_RESOURCE_VERSION:?}"
+   snapshot_api="/apis/longhorn.io/v1beta2/namespaces/longhorn-system/snapshots"
+   jq -n --arg uid "$OLD_UID" --arg rv "$OLD_RESOURCE_VERSION" \
+     '{apiVersion:"v1",kind:"DeleteOptions",dryRun:["All"],preconditions:{uid:$uid,resourceVersion:$rv}}' |
+     kubectl --context "$ISOLATED_CONTEXT" delete --raw "${snapshot_api}/${OLD_CANARY_SNAPSHOT}" -f -
    ```
 
-   Verify Kyverno admission, non-root execution, DNS and API connectivity,
-   denial of backup mutations, secret reads, exec and volume writes. The
-   candidate Cilium policy is isolated. Prove translated API identities and
-   denied paths before considering activation. Verify only the old pair is
-   eligible. Per disk require free bytes at least 25% of capacity plus a
-   whole additional volume and 10% growth. Confirm independent filesystem
-   readings agree with Longhorn. Stop for stale data, drift or pressure.
-4. After explicit approval for that single target, append `--apply` to the
-   one-off command. Confirm a competing worker stops, the old CR and physical
-   layer disappear, purge is idle and error-free, retained UIDs and backup
-   identity match, three replicas stay healthy and checksums still match.
-   Recheck every backup and independent B2 inventory. Repeat without changes
-   and require zero deletions. Exercise a detached PVC separately with three
-   healthy retained copies and a complete engine tree. Require native attachment
-   to settle back to detached. Missing physical evidence blocks acceptance.
-5. Simulate stale backup, CSI reference, low space, rebuild, restore, lock
-   contention and lost confirmation in tests. Check failure reporting and
-   recovery before serial one-volume trials on approved existing claims.
-   Record dated evidence, reviewed Git SHA, data verification, disk minima,
-   retained counts, backup continuity and exceptions in #2499. Qualify a new
-   app without labels. Validate unattended runs separately. Before enabling
-   remote retention, review its earlier schedule and prove it cannot race
-   cleanup or remove the evidence needed to identify older pairs. Never
-   delete remote history to qualify this worker.
+5. Require the old CR and physical layer to disappear, purge to be idle
+   and error-free, and the head parent, hold snapshot, retained UIDs and
+   both remote backup identities to stay intact. Verify three healthy
+   replicas, disk headroom and unchanged data checksums. Repeat with a
+   distinct disposable PVC initially detached, with three healthy retained
+   copies and a complete engine tree. Require native attachment to settle
+   back to detached. A missing stopped-engine tree or uncertain result blocks
+   acceptance. Stop on any failure and follow the recovery checks below.
+
+## Production qualification after the canary
+
+Require independent review of the canary, isolated restore, alert delivery and
+storage and N−1 headroom before considering activation. Respect
+[#2432](https://github.com/RovxBot/homelab-infra/issues/2432) and
+[#2341](https://github.com/RovxBot/homelab-infra/issues/2341).
+In a separately approved qualification window after a real weekly cycle,
+review the rendered Job for the exact approved handle, with `--volume` and
+without `--apply` first. Verify Kyverno admission, DNS and translated API
+identities, and denials for backup mutation, secret access, exec and volume
+writes. Require proven coverage and the competing-worker Lease check before
+serial existing-volume trials. Repeating a successful trial must plan zero
+deletions. Review unattended operation and shared exclusion separately from
+the serial trials. Record dated evidence, reviewed Git SHA, data verification,
+disk minima, retained counts, backup continuity and exceptions in #2499.
 
 ## Monitoring and recovery
 
