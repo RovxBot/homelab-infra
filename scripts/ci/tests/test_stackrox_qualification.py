@@ -99,5 +99,5 @@ class StackRoxTest(unittest.TestCase):
         db, scanner = [x['db']['persistence']['persistentVolumeClaim'] for x in (c['central'], c['scannerV4'])]
         self.assertEqual([db['storageClassName'], scanner['storageClassName']], ['longhorn'] * 2)
         # The operator also creates central-db-backup at twice the main size.
-        self.assertEqual([db['size'], scanner['size']], ['50Gi', '50Gi'])
+        self.assertEqual([db['size'], scanner['size']], ['20Gi', '50Gi'])
         self.assertEqual(3 * int(db['size'].removesuffix('Gi')) + int(scanner['size'].removesuffix('Gi')), 200)
