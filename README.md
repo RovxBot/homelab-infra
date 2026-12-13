@@ -2,7 +2,7 @@
 
 [![Repo Checks](https://github.com/RovxBot/homelab-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/RovxBot/homelab-infra/actions/workflows/ci.yml)
 
-GitOps source for `cooked-k8s`, a personal eight-node Talos Kubernetes homelab. Flux reconciles reviewed changes from `main`. This repository contains desired state, automation and qualification evidence; the **[GitHub Wiki](https://github.com/RovxBot/homelab-infra/wiki)** is the maintained guide to architecture, applications and operations.
+GitOps source for `cooked-k8s`, a personal eight-node Talos Kubernetes homelab. Flux reconciles reviewed changes from `main`. This repository contains desired state, automation, active-project documentation and qualification evidence; the **[GitHub Wiki](https://github.com/RovxBot/homelab-infra/wiki)** is the published guide to accepted architecture, applications and operations. Active-project documentation is reviewed in this repository and consolidated into the Wiki at project completion (see [AGENTS.md](AGENTS.md)).
 
 This is an opinionated homelab, with environment-specific hosts, domains and recovery dependencies. It requires adaptation before use elsewhere.
 
@@ -12,12 +12,12 @@ This is an opinionated homelab, with environment-specific hosts, domains and rec
 | --- | --- |
 | Platform | Talos Linux; three control-plane nodes and five workers |
 | Delivery | GitHub pull requests, CI, manual merge and Flux reconciliation |
-| Networking | Cilium Geneve with kube-proxy; `policyEnforcementMode: never` |
-| Storage | Longhorn, generally three replicas; independent off-site backups in Backblaze B2 |
+| Networking | Cilium Geneve with kube-proxy; `policyEnforcementMode: default`; scoped policy qualification ongoing |
+| Storage | Longhorn; approved standard is three replicas on distinct nodes and independent off-site backups in Backblaze B2; bounded local snapshot cleanup qualification ongoing |
 | Identity and secrets | Entra OIDC, Kubernetes RBAC and SOPS-encrypted Secrets |
 | Workload controls | PSA and Kyverno, with explicit reviewed exceptions |
 | Exposure | Cloudflare Tunnel and the OCI WireGuard edge; intentional trusted-LAN access |
-| Health | Gatus, external Upptime, Metrics Server, logs and events |
+| Health | Gatus, external Upptime, Zabbix, Metrics Server, logs and events |
 
 See [Cluster Architecture](https://github.com/RovxBot/homelab-infra/wiki/Cluster-Architecture), [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture) and [Architecture Decisions](https://github.com/RovxBot/homelab-infra/wiki/Architecture-Decisions) for design and safety boundaries.
 
@@ -44,7 +44,7 @@ Flux owns Kubernetes desired state. Talos configuration, application data and Te
 | [.github/](.github/) | GitHub Actions, CI policy and test fixtures |
 | [terraform/](terraform/) | Independent OCI edge and Matrix roots |
 | [docs/decisions/](docs/decisions/) | Accepted architecture decision records |
-| [docs/](docs/) | Retained specialised procedures and dated evidence pending verified Wiki coverage |
+| [docs/](docs/) | Active-project procedures, decisions and dated evidence; Wiki-ready documentation pending project completion |
 | [scripts/ci/kyverno/](scripts/ci/kyverno/) | Active isolated qualification, trust tooling and fixtures |
 | [infra/kyverno-policies/](infra/kyverno-policies/) | Production CEL policies, exceptions and generated policy map |
 | [docs/kyverno/](docs/kyverno/) | Historical migration evidence, activation and exception decisions |
