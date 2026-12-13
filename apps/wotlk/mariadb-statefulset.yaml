@@ -75,10 +75,11 @@ spec:
               readOnly: true
             - name: data
               mountPath: /var/lib/mysql
+              subPath: mysql
       volumes:
         - name: config
           configMap:
             name: wotlk-mariadb-config
         - name: data
           persistentVolumeClaim:
-            claimName: wotlk-mariadb-data
+            claimName: wotlk-mysql-data
