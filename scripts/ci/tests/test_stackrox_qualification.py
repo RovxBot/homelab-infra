@@ -25,7 +25,8 @@ class StackRoxTest(unittest.TestCase):
         root = ROOT / 'clusters/home'
         enrolled = yaml.safe_load((root / 'kustomization.yaml').read_text())['resources']
         self.assertEqual([r for r in enrolled if 'stackrox' in r],
-                         ['../../infra/stackrox/flux/foundation.yaml'])
+                         ['../../infra/stackrox/flux/foundation.yaml',
+                          '../../infra/stackrox/flux/operator.yaml'])
         for path in root.rglob('*.yaml'):
             if path != root / 'kustomization.yaml':
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
@@ -44,6 +45,7 @@ class StackRoxTest(unittest.TestCase):
         self.assertFalse(any(d['kind'] == 'Secret' for d in self.objects))
         self.assertEqual(validate_cilium_policy_order(self.entries), [])
         stages = {ks['metadata']['name']: ks['spec'] for ks, _ in self.entries}
+        self.assertEqual(stages['stackrox-operator']['dependsOn'], [{'name': 'stackrox-foundation'}])
         self.assertEqual(stages['stackrox-secured-cluster']['dependsOn'], [{'name': 'stackrox-central'}])
         self.assertEqual({d['name'] for d in stages['stackrox-central']['dependsOn']},
                          {'stackrox-operator', 'stackrox-certificates'})
