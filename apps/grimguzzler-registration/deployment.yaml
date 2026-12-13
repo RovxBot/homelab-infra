@@ -22,7 +22,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: grimguzzler-registration
-          image: ghcr.io/rovxbot/grimguzzler-registration:master-8be33323302ee524fdec1930c8f8b2abb9b4efcb@sha256:6108e330dd5018b8a04f48cdce2b637cc26d09f373e405f2136a5d8b73f914b4
+          image: ghcr.io/rovxbot/grimguzzler-registration:master-ffe12ad1371e6395016a2bec175abd11680ca5c5@sha256:f90ff9f150f4bd3bcda36c038c14eab7d3930d925e44a75f04fb142c9f55281c
           imagePullPolicy: Always
           startupProbe:
             httpGet:
