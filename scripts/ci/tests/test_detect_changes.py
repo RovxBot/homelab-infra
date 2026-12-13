@@ -277,6 +277,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_longhorn_repair_empty_disk', 'test_longhorn_resume_idle_snapshot_purge',
             'test_longhorn_retire_backup_history', 'test_longhorn_retire_retired_volumes',
             'test_longhorn_upgrade_engines',
+            'test_longhorn_wotlk_mysql_staging',
         },
     }
 
@@ -340,9 +341,20 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         self.assertEqual(set().union(*(self.discovered[p] for p in patterns)), expected)
 
     def test_map_contains_only_reviewed_sources_tests_and_helper(self):
-        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, {
+        expected = {
             f'test_{owner}*.py': self.reviewed_paths(owner) for owner in self.TEST_MODULES
-        })
+        }
+        expected['test_wotlk_maintenance.py'] = {
+            'apps/grimguzzler-registration/deployment.yaml',
+            'apps/wotlk/authserver-deployment.yaml',
+            'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/restart-cronjob.yaml',
+            'scripts/tests/test_wotlk_maintenance.py',
+        }
+        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)
+        for path in expected['test_wotlk_maintenance.py']:
+            patterns = json.loads(detect.classify_changes([path])['script_tests'])
+            self.assertIn('test_wotlk_maintenance.py', patterns)
         for owner in self.TEST_MODULES:
             for path in self.reviewed_paths(owner):
                 self.assertTrue((SCRIPT.parents[2] / path).is_file(), path)
@@ -421,6 +433,12 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         step = next(s for s in workflow['jobs']['manifest-validation']['steps']
                     if s.get('name') == 'Test Python helpers on their proposed images')
         self.assertIn('python3 scripts/ci/check_python_helpers.py', step['run'])
+
+    def test_wotlk_mysql_storage_selects_longhorn_and_application_guards(self):
+        checks = detect.classify_changes(['apps/wotlk/mysql-staging/storage.yaml'])
+        self.assert_ids(checks, self.owner_ids['longhorn'] |
+                        self.discovered['test_application_network_policy.py'])
+        self.assertEqual(checks['manifests'], 'true')
 
     def test_unknown_new_and_fixture_script_paths_keep_full_fallback(self):
         for path in (

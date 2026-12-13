@@ -96,6 +96,13 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_koito_export_lastfm.py',
         'scripts/tests/test_koito_prepare_lastfm_import.py',
     },
+    'test_wotlk_maintenance.py': {
+        'apps/grimguzzler-registration/deployment.yaml',
+        'apps/wotlk/authserver-deployment.yaml',
+        'apps/wotlk/worldserver-deployment.yaml',
+        'apps/wotlk/restart-cronjob.yaml',
+        'scripts/tests/test_wotlk_maintenance.py',
+    },
     'test_longhorn*.py': {
         'scripts/longhorn-b2-object-lifecycle.py',
         'scripts/longhorn-prune-snapshots.py',
@@ -115,6 +122,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_longhorn_retire_backup_history.py',
         'scripts/tests/test_longhorn_retire_retired_volumes.py',
         'scripts/tests/test_longhorn_upgrade_engines.py',
+        'scripts/tests/test_longhorn_wotlk_mysql_staging.py',
         'scripts/tests/helpers/longhorn_retention.py',
     },
 }
@@ -171,6 +179,10 @@ def script_test_patterns(paths: list[str], *, full: bool,
             ['test_cloudflared_policy.py'],
         ('infra/kubescape/', 'ops/kubescape/'): ['test_kubescape*.py', 'test_gatus_alert_config.py'],
         ('infra/longhorn/', 'infra/longhorn-node-disks/', 'ops/longhorn/'):
+            ['test_longhorn*.py'],
+        ('apps/wotlk/mysql-staging/', 'apps/wotlk/mariadb-pvc.yaml',
+         'apps/wotlk/mariadb-statefulset.yaml', 'clusters/home/apps/wotlk-mysql-staging-kustomization.yaml',
+         'clusters/home/kustomization.yaml'):
             ['test_longhorn*.py'],
         KYVERNO_PATHS:
             ['test_kyverno*.py', 'test_kubescape_status_guardrail.py'],

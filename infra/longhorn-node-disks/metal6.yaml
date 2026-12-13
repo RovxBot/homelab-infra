@@ -16,3 +16,5 @@ spec:
       diskType: filesystem
       path: /var/lib/longhorn/extra
       storageReserved: 21474836480
+      tags:
+        - wotlk-mysql
