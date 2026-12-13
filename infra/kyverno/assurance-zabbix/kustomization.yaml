@@ -1,0 +1,12 @@
+# Candidate only. Replace the automation base reference in a reviewed activation PR.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../automation
+  - connectivity.yaml
+configMapGenerator:
+  - name: kyverno-policy-assurance-export
+    namespace: kyverno
+    files: [publish.py, send.sh]
+patches:
+  - path: cronjob.yaml

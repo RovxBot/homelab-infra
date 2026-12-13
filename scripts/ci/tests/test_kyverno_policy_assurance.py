@@ -58,7 +58,7 @@ class PolicyAssuranceTest(unittest.TestCase):
     def deadline(days):
         return (NOW.date() + timedelta(days=days)).isoformat()
 
-    def run_assurance(self, collection_failure=False):
+    def run_assurance(self, collection_failure=False, now=NOW):
         inventory = {**self.policies, "policyexceptions": self.exceptions}
 
         def open_list(request, *, timeout):
@@ -69,12 +69,15 @@ class PolicyAssuranceTest(unittest.TestCase):
 
         stdout = io.StringIO()
         opener = SimpleNamespace(open=open_list)
+        utc_clock = Mock(now=Mock(return_value=now))
         with (patch.object(Path, "read_text", return_value="test-token"),
               patch("ssl.create_default_context"),
               patch("urllib.request.build_opener", return_value=opener),
-              patch.dict(self.assurance, {"datetime": Mock(now=Mock(return_value=NOW))}),
+              patch.dict(self.assurance, {"datetime": utc_clock}),
               redirect_stdout(stdout)):
             exit_code = self.assurance["main"]()
+        if not collection_failure:
+            utc_clock.now.assert_called_once_with(timezone.utc)
         return exit_code, json.loads(stdout.getvalue())
 
     def assert_result(self, exit_code, status, **counts):
@@ -89,6 +92,26 @@ class PolicyAssuranceTest(unittest.TestCase):
         self.annotations["kyverno.cooked.beer/expires-at"] = self.deadline(14)
         self.exceptions[1]["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"] = self.deadline(0)
         self.assert_result(0, "warning", exceptionDue=2)
+
+    def test_expiry_rolls_over_at_utc_midnight(self):
+        for exception in self.exceptions:
+            exception["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"] = self.deadline(16)
+        self.annotations["kyverno.cooked.beer/expires-at"] = NOW.date().isoformat()
+        for instant, expected in ((NOW + timedelta(hours=23, minutes=59), "warning"),
+                                  (NOW + timedelta(days=1), "failed")):
+            with self.subTest(instant=instant):
+                status, result = self.run_assurance(now=instant)
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(status, int(expected == "failed"))
+                self.assertEqual(result["exceptionDue"], int(expected == "warning"))
+                self.assertEqual(result["exceptionExpired"], int(expected == "failed"))
+
+    def test_exception_metadata_issue_reference_must_be_valid(self):
+        self.annotations.pop("github.cooked.beer/issue-create")
+        self.annotations["github.cooked.beer/issue-url"] = "https://example.invalid/issues/1"
+        self.assert_result(1, "failed", exceptionMetadata=1)
+        self.annotations["github.cooked.beer/issue-url"] = "https://github.com/synthetic/repo/issues/1"
+        self.assert_result(0, "ok")
 
     def test_expired_exception(self):
         self.annotations["kyverno.cooked.beer/expires-at"] = self.deadline(-1)
