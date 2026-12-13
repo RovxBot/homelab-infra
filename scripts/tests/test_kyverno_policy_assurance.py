@@ -17,6 +17,7 @@ POLICY_FILES = [
     "infra/kyverno-policies/policies/namespace.yaml",
     "infra/kyverno-policies/policies/flux.yaml",
     "infra/kyverno-policies/policies/runners.yaml",
+    "infra/stackrox/foundation/guard.yaml",
 ]
 
 
@@ -33,6 +34,8 @@ class PolicyAssuranceTests(unittest.TestCase):
                 self.objects[BASE+kind.lower().replace("policy","policies")].append(item)
         self.objects[BASE+"policyexceptions"] = list(yaml.safe_load_all(
             (ROOT/"infra/kyverno-policies/exceptions/exceptions.yaml").read_text()))
+        self.objects[BASE+"policyexceptions"].extend(yaml.safe_load_all(
+            (ROOT/"infra/stackrox/foundation/exceptions.yaml").read_text()))
         for item in self.objects[BASE+"policyexceptions"]:
             item["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"]="2027-01-01"
 
@@ -45,7 +48,7 @@ class PolicyAssuranceTests(unittest.TestCase):
         authored = {(p["kind"],p["metadata"].get("namespace",""),p["metadata"]["name"],",".join(sorted(p["spec"]["validationActions"])))
                     for key in ("validatingpolicies","namespacedvalidatingpolicies") for p in self.objects[BASE+key]}
         self.assertEqual(expected, authored)
-        self.assertEqual(len(expected),24)
+        self.assertEqual(len(expected),25)
         self.assertEqual(ASSURANCE["EXCEPTIONS"], {p["metadata"]["name"] for p in self.objects[BASE+"policyexceptions"]})
 
     def test_weekly_restart_image_satisfies_digest_and_latest_policy(self):
@@ -70,7 +73,8 @@ class PolicyAssuranceTests(unittest.TestCase):
         self.assertNotIn("private-namespace",json.dumps(result))
 
     def test_retired_exception_is_absent_and_reintroduction_is_drift(self):
-        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 5)
+        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 6)
+        self.assertNotIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
         self.assertNotIn("wotlk-latest-tag", ASSURANCE["EXCEPTIONS"])
         items = self.objects[BASE+"policyexceptions"]
         retired = copy.deepcopy(items[0])

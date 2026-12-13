@@ -23,31 +23,3 @@ spec:
         object.spec.template.spec.serviceAccountName ==
         (object.metadata.name.startsWith('scanner-v4-') ? 'scanner-v4' : object.metadata.name) &&
         object.spec.template.spec.containers.all(c, c.?ports.orValue([]).size() == 0 || has(c.readinessProbe))
----
-apiVersion: policies.kyverno.io/v1
-kind: PolicyException
-metadata:
-  name: stackrox-collector-runtime
-  namespace: kyverno
-  labels:
-    homelab.cooked.beer/owner: platform
-  annotations:
-    kyverno.cooked.beer/reason: CORE_BPF Collector requires privilege and the compliance container reads host state as UID 0.
-    kyverno.cooked.beer/expires-at: '2027-02-28'
-    github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2344
-spec:
-  policyRefs:
-    - name: platform-pod-standards-require-runtime-hardening
-      kind: ValidatingPolicy
-  matchConditions:
-    - name: operator-collector
-      expression: >-
-        request.namespace == 'stackrox' && object.kind == 'DaemonSet' &&
-        object.metadata.name == 'collector' && object.spec.template.metadata.labels.app == 'collector' &&
-        object.spec.template.spec.serviceAccountName == 'collector' &&
-        object.spec.template.spec.?initContainers.orValue([]).size() == 0 &&
-        object.spec.template.spec.containers.size() == 2 &&
-        object.spec.template.spec.containers.exists(c, c.name == 'collector' &&
-        c.image == 'quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3') &&
-        object.spec.template.spec.containers.exists(c, c.name == 'compliance' &&
-        c.image == 'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05')
