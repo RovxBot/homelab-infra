@@ -13,15 +13,19 @@ spec:
   policyRefs:
     - name: platform-pod-standards-require-runtime-hardening
       kind: ValidatingPolicy
+  # Keep this independently scoped to the same defaulted DaemonSet spec as
+  # stackrox-pods. The offline qualification evaluates both policies together.
   matchConditions:
-    - name: operator-collector
+    - name: exact-operator-collector
       expression: >-
-        request.namespace == 'stackrox' && object.kind == 'DaemonSet' &&
-        object.metadata.name == 'collector' && object.spec.template.metadata.labels.app == 'collector' &&
-        object.spec.template.spec.serviceAccountName == 'collector' &&
-        object.spec.template.spec.?initContainers.orValue([]).size() == 0 &&
-        object.spec.template.spec.containers.size() == 2 &&
-        object.spec.template.spec.containers.exists(c, c.name == 'collector' &&
-        c.image == 'quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3') &&
-        object.spec.template.spec.containers.exists(c, c.name == 'compliance' &&
-        c.image == 'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05')
+        request.namespace == 'stackrox' && request.resource.group == 'apps' &&
+        request.resource.resource == 'daemonsets' && request.?subResource.orValue('') == '' &&
+        request.operation in ['CREATE', 'UPDATE'] &&
+        request.userInfo.username == 'system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager' &&
+        object.metadata.name == 'collector' &&
+        !('deprecated.daemonset.template.generation' in object.metadata.?annotations.orValue({})) &&
+        cel.bind(caHash, object.spec.template.metadata.?annotations.orValue({})[?'app.stackrox.io/config-hash'].orValue(''),
+          caHash.matches('^[a-f0-9]{64}$') &&
+          hash.sha256(json.marshal(object.spec).replace(
+             '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)) ==
+            '0c422f67fb065ba6077878808519f76338a160766ed2f5d36becded42c8ee47e')
