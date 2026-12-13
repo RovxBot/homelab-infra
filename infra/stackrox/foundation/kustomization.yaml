@@ -7,6 +7,7 @@ resources:
   - network.yaml
   # Console stage only, after verifying the edge and origin.
   # - ../access/origin-policy.yaml
-# SecuredCluster stage only, after verifying the fail-closed Pod policy.
+# SecuredCluster stage only, after verifying the fail-closed Pod policy and owner approval.
+# Add collector-exception.yaml to resources and update the assurance inventory at that gate.
 # patches:
 #   - path: collector-psa.patch.yaml

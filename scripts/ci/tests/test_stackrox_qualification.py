@@ -1,4 +1,4 @@
-"""Regression checks on the inactive StackRox delivery inputs, without a cluster."""
+"""Regression checks on the staged StackRox delivery inputs, without a cluster."""
 from pathlib import Path
 import sys
 import unittest
@@ -22,8 +22,25 @@ class StackRoxTest(unittest.TestCase):
         cls.release = next(d['spec'] for d in cls.objects if d['kind'] == 'HelmRelease')
 
     def test_staged_delivery(self):
-        for path in (ROOT / 'clusters/home').rglob('*.yaml'):
-            self.assertNotIn('stackrox', path.read_text().lower(), str(path))
+        root = ROOT / 'clusters/home'
+        enrolled = yaml.safe_load((root / 'kustomization.yaml').read_text())['resources']
+        self.assertEqual([r for r in enrolled if 'stackrox' in r],
+                         ['../../infra/stackrox/flux/foundation.yaml'])
+        for path in root.rglob('*.yaml'):
+            if path != root / 'kustomization.yaml':
+                self.assertNotIn('stackrox', path.read_text().lower(), str(path))
+        foundation = next(docs for ks, docs in self.entries
+                          if ks['metadata']['name'] == 'stackrox-foundation')
+        self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'Namespace'},
+                         {'stackrox', 'stackrox-operator'})
+        for doc in foundation:
+            if doc['kind'] == 'Namespace':
+                self.assertEqual(doc['metadata']['labels']['pod-security.kubernetes.io/enforce'], 'restricted')
+        self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'PolicyException'},
+                         {'stackrox-readiness'})
+        self.assertEqual({d['kind'] for d in foundation},
+                         {'Namespace', 'NamespacedValidatingPolicy', 'PolicyException', 'CiliumNetworkPolicy'})
+        self.assertFalse(any(d['metadata']['name'] == 'stackrox-collector-runtime' for d in self.objects))
         self.assertFalse(any(d['kind'] == 'Secret' for d in self.objects))
         self.assertEqual(validate_cilium_policy_order(self.entries), [])
         stages = {ks['metadata']['name']: ks['spec'] for ks, _ in self.entries}
@@ -67,7 +84,10 @@ class StackRoxTest(unittest.TestCase):
         for rule in rules:
             self.assertFalse(set(rule['verbs']) & {'*', 'bind', 'escalate'})
             self.assertNotIn('*', rule['resources'])
-        exceptions = [d['spec'] for d in self.objects if d['kind'] == 'PolicyException']
+        # Preserve offline checks of the separately gated Collector exception.
+        collector = yaml.safe_load((ROOT / 'infra/stackrox/foundation/collector-exception.yaml').read_text())
+        self.assertEqual(collector['metadata']['name'], 'stackrox-collector-runtime')
+        exceptions = [d['spec'] for d in self.objects if d['kind'] == 'PolicyException'] + [collector['spec']]
         self.assertEqual({r['name'] for e in exceptions for r in e['policyRefs']},
                          {'platform-pod-standards-require-probes', 'platform-pod-standards-require-runtime-hardening'})
         for e in exceptions:
