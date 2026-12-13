@@ -158,9 +158,13 @@ and deleted upstream branches will block publication again.
 
 Machine-readable evidence is committed in `validation-results.json`. The first
 906 MiB cold snapshot took about twelve minutes, including the off-site upload;
-the isolated restore test completed in four minutes. The retained test PVC
-`gitea-restore-test-20261031072825` holds recovery evidence and is not production
-application storage.
+the isolated restore test completed in four minutes. Both completed restore-test
+environments (31 October and 10 November 2026) were retired on 13 December
+with owner approval under [#2499](https://github.com/RovxBot/homelab-infra/issues/2499).
+The owner preserved verification logs privately; the test Jobs, Pods, PVCs,
+retained PVs and underlying Longhorn volumes were removed. Their latest remote
+backups remained Completed after deletion. The four production Gitea claims
+remain Bound. Historical machine-readable evidence is retained.
 
 Earlier failed/cancelled CI attempts are retained. They exposed real platform
 constraints rather than being reported as passing. Final acceptance must use
