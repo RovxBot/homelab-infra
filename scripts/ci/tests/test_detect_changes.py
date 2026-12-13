@@ -155,6 +155,14 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(checks['unit_tests'], 'true')
                 self.assertEqual(json.loads(checks['script_tests']), ['test_zabbix*.py'])
 
+    def test_zabbix_kyverno_sources_select_profile_contracts(self):
+        for path in ('infra/cilium/helmrelease.yaml', 'infra/kyverno/helmrelease.yaml',
+                     'infra/kyverno/automation/policy-assurance.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertIn('test_zabbix_kyverno.py', json.loads(checks['script_tests']))
+                self.assertEqual(checks['manifests'], 'true')
+
     def test_kyverno_old_and_new_paths_keep_regression_and_manifest_checks(self):
         for path in ['migration/kyverno/policies/workloads.yaml',
                      'migration/kyverno/namespace-example/namespace/kustomization.yaml',
@@ -252,7 +260,9 @@ class ComponentSelectionTests(unittest.TestCase):
     # Independent reviewed inventory: do not derive expected ownership from the
     # selector's map or compare only counts (equal counts can hide missing IDs).
     SOURCE_STEMS = {
-        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
+        'zabbix': (
+            'zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile',
+            'zabbix/build_kyverno_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
             'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
@@ -266,6 +276,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': {
             'test_zabbix_kubernetes', 'test_zabbix_access',
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
+            'test_zabbix_kyverno',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -317,6 +328,9 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'ops/kubelet-serving-trust/canary/kustomization.yaml',
                 'ops/kubelet-serving-trust/canary/probe.py',
                 'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
+                'scripts/zabbix/kyverno_discovery.js',
+                'scripts/zabbix/kyverno_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
             })
             paths.add('scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz')
             paths.add('scripts/tests/fixtures/zabbix/SOURCE.json')
