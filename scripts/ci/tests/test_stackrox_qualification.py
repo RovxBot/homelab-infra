@@ -26,7 +26,8 @@ class StackRoxTest(unittest.TestCase):
         enrolled = yaml.safe_load((root / 'kustomization.yaml').read_text())['resources']
         self.assertEqual([r for r in enrolled if 'stackrox' in r],
                          ['../../infra/stackrox/flux/foundation.yaml',
-                          '../../infra/stackrox/flux/operator.yaml'])
+                          '../../infra/stackrox/flux/operator.yaml',
+                          '../../infra/stackrox/flux/certificates.yaml'])
         for path in root.rglob('*.yaml'):
             if path != root / 'kustomization.yaml':
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
@@ -42,7 +43,18 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual({d['kind'] for d in foundation},
                          {'Namespace', 'NamespacedValidatingPolicy', 'PolicyException', 'CiliumNetworkPolicy'})
         self.assertFalse(any(d['metadata']['name'] == 'stackrox-collector-runtime' for d in self.objects))
-        self.assertFalse(any(d['kind'] == 'Secret' for d in self.objects))
+        secrets = [d for d in self.objects if d['kind'] == 'Secret']
+        self.assertEqual([(d['metadata']['namespace'], d['metadata']['name']) for d in secrets],
+                         [('stackrox', 'stackrox-dns01')])
+        secret = secrets[0]
+        self.assertEqual(set(secret.get('data', {})), {'api-token'})
+        self.assertFalse(secret.get('stringData'))
+        self.assertTrue(secret['data']['api-token'].startswith('ENC[AES256_GCM,'),
+                        'DNS01 token must be SOPS encrypted')
+        self.assertTrue(secret.get('sops', {}).get('age'), 'SOPS age metadata required')
+        certificate_docs = next(docs for ks, docs in self.entries
+                                if ks['metadata']['name'] == 'stackrox-certificates')
+        self.assertEqual({d['kind'] for d in certificate_docs}, {'Secret', 'Issuer', 'Certificate'})
         self.assertEqual(validate_cilium_policy_order(self.entries), [])
         stages = {ks['metadata']['name']: ks['spec'] for ks, _ in self.entries}
         self.assertEqual(stages['stackrox-operator']['dependsOn'], [{'name': 'stackrox-foundation'}])

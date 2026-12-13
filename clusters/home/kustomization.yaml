@@ -36,6 +36,7 @@ resources:
   - infrastructure/gitea-mcp-readonly-kustomizations.yaml
   - ../../infra/stackrox/flux/foundation.yaml
   - ../../infra/stackrox/flux/operator.yaml
+  - ../../infra/stackrox/flux/certificates.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.
