@@ -8,7 +8,7 @@ spec:
   # This job starts at 23:30 Tuesday so it can announce for 30 minutes.
   schedule: "30 23 * * 2"
   timeZone: Australia/Adelaide
-  suspend: false
+  suspend: true
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1

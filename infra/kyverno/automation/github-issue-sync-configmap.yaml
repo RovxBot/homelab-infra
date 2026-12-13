@@ -152,7 +152,7 @@ data:
         rule = result.get("rule") or ""
         source = result.get("source", "")
         mapped = POLICY_IDENTITIES.get(policy)
-        # This independently deployed CEL policy is not a migration alias.
+        # Historical identity only: retained to parse pre-retirement evidence.
         if policy == "kubescape-runtime-boundary" and source in {"KyvernoValidatingPolicy", "kyverno"}:
             if rule in {"", "validation", "exception", policy}:
                 return policy, "validation"
@@ -185,6 +185,9 @@ data:
                 if scope.get("kind") in IGNORED_SCOPE_KINDS:
                     continue
                 for result in report.get("results", []):
+                    # Retired policy reports cannot create or resolve incidents.
+                    if result.get("policy") == "kubescape-runtime-boundary":
+                        continue
                     policy, rule = canonical_identity(result)
                     if policy in IGNORED_POLICIES:
                         continue

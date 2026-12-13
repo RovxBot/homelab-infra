@@ -58,7 +58,7 @@ class RootDiscoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing or external'):
             inputs.discover_roots(self.root)
         subprocess.run(['git', 'rm', '--cached', 'apps/tracked/kustomization.yaml'], cwd=self.root, check=True, capture_output=True)
-        (self.root/'secrets/kustomization.yaml').unlink()
+        (self.root/'clusters/home/kustomization.yaml').unlink()
         with self.assertRaises(ValueError):
             inputs.discover_roots(self.root)
 
@@ -69,13 +69,13 @@ class RootDiscoveryTests(unittest.TestCase):
         with patch.object(inputs.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'git')):
             with self.assertRaises(subprocess.CalledProcessError):
                 inputs.discover_roots(self.root)
-        self.add_root('secrets', 'Kustomization')
+        self.add_root('clusters/home', 'Kustomization')
         with self.assertRaisesRegex(ValueError, 'Multiple Kustomize'):
             inputs.discover_roots(self.root)
 
     def test_external_symlink_root_is_not_rendered(self):
-        (self.root/'secrets/kustomization.yaml').unlink()
-        (self.root/'secrets/kustomization.yaml').symlink_to('/etc/hosts')
+        (self.root/'clusters/home/kustomization.yaml').unlink()
+        (self.root/'clusters/home/kustomization.yaml').symlink_to('/etc/hosts')
         with self.assertRaisesRegex(ValueError, 'external'):
             inputs.discover_roots(self.root)
 
@@ -90,7 +90,7 @@ class RootDiscoveryTests(unittest.TestCase):
     def test_missing_resource_input_is_a_real_render_failure(self):
         # Uses the installed renderer, without any cluster API access.
         with self.assertRaisesRegex(RuntimeError, 'Failed to render'):
-            gate.render_kustomization(self.root, 'secrets')
+            gate.render_kustomization(self.root, 'clusters/home')
 
     def test_supported_filenames_render_and_invalid_source_fails(self):
         for index, filename in enumerate(sorted(inputs.FILENAMES)):
@@ -142,7 +142,7 @@ class ProductionDiscoveryTests(unittest.TestCase):
     def graph(self):
         return {'clusters/home': [ks('flux-system', 'clusters/home'), ks('parent', 'production')],
                 'production': [ks('child', 'child')], 'child': [MARKER],
-                'ops/security-collector/acceptance': [{'kind': 'DeliberatelyInvalidFixture'}]}
+                'ops/kubelet-serving-trust/canary': [{'kind': 'DeliberatelyInvalidFixture'}]}
 
     def test_bootstrap_and_recursive_owners_retained_acceptance_is_isolated(self):
         graph = self.graph()
@@ -183,25 +183,25 @@ class ProductionDiscoveryTests(unittest.TestCase):
 
 
 class RetainedInputSelectionTests(unittest.TestCase):
-    def test_retained_acceptance_paths_select_manifests_and_kubescape(self):
-        workflow = yaml.safe_load((ROOT/'.github/workflows/kubescape-checks.yml').read_text())
-        paths = workflow['on' if 'on' in workflow else True]['pull_request']['paths']
-        self.assertIn('ops/security-collector/acceptance/**', paths)
-        for path in ['ops/security-collector/acceptance/kustomization.yaml',
-                     'ops/security-collector/acceptance/base/deployment.yaml',
-                     'ops/security-collector/acceptance/trigger/Kustomization']:
-            checks = detect.classify_changes([path])
-            self.assertEqual(checks['manifests'], 'true')
-        self.assertEqual(detect.classify_changes(['ops/security-collector/README.md'])['manifests'], 'false')
+    def test_retained_kubelet_canary_paths_select_manifests(self):
+        for path in ['ops/kubelet-serving-trust/canary/kustomization.yaml',
+                     'ops/kubelet-serving-trust/canary/deployment.yaml']:
+            self.assertEqual(detect.classify_changes([path])['manifests'], 'true')
+        self.assertEqual(detect.classify_changes(['ops/kubelet-serving-trust/README.md'])['manifests'], 'false')
 
-    def test_new_helpers_and_tests_force_full_selection_and_wake_kubescape(self):
-        workflow = yaml.safe_load((ROOT/'.github/workflows/kubescape-checks.yml').read_text())
-        paths = workflow[True]['pull_request']['paths']
+    def test_helpers_and_tests_force_full_selection_and_run_retirement_gate(self):
+        workflow = yaml.safe_load((ROOT/'.github/workflows/ci.yml').read_text())
+        job = workflow['jobs']['manifest-validation']
+        self.assertEqual(job['if'], "needs.changes.outputs.manifests == 'true'")
+        guard = next(step for step in job['steps']
+                     if step.get('name') == 'Verify Kubescape retirement and independent reporting')
+        self.assertIn('python3 scripts/ci/check_kubescape_retirement.py', guard['run'])
+        self.assertIn('test_kubescape_retirement.py', guard['run'])
         for path in ['scripts/ci/kustomize_inputs.py', 'scripts/ci/check_production_graph.py',
                      'scripts/ci/tests/test_kustomize_inputs.py', 'scripts/ci/tests/test_production_graph.py',
-                     'scripts/ci/tests/test_secret_refs.py']:
+                     'scripts/ci/tests/test_secret_refs.py', 'scripts/ci/check_kubescape_retirement.py',
+                     'scripts/ci/tests/test_kubescape_retirement.py']:
             self.assertEqual(detect.classify_changes([path]), detect.classify_changes([], full=True))
-            self.assertIn(path, paths)
 
     def test_acceptance_changed_only_on_base_does_not_select_manifests(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -216,7 +216,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
             (root/'README.md').write_text('documentation change\n')
             git('add', '.'); git('commit', '-m', 'docs'); head = git('rev-parse', 'HEAD')
             git('checkout', 'main')
-            fixture = root/'ops/security-collector/acceptance/base/input.yaml'
+            fixture = root/'ops/kubelet-serving-trust/canary/input.yaml'
             fixture.parent.mkdir(parents=True); fixture.write_text('base-only fixture\n')
             git('add', '.'); git('commit', '-m', 'base-only'); base = git('rev-parse', 'HEAD')
             invoke = subprocess.run
@@ -234,7 +234,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
                     return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
 
                 git('init', '-b', 'main'); git('config', 'user.name', 'CI test'); git('config', 'user.email', 'ci@example.invalid')
-                tracked = root/'ops/security-collector/acceptance/base/input.yaml'
+                tracked = root/'ops/kubelet-serving-trust/canary/input.yaml'
                 tracked.parent.mkdir(parents=True); tracked.write_text('fixture\n')
                 git('add', '.'); git('commit', '-m', 'baseline'); git('checkout', '-b', 'change')
                 if operation == 'add':
@@ -251,7 +251,7 @@ class RetainedInputSelectionTests(unittest.TestCase):
                     paths = detect.changed_paths(base, head)
                 self.assertNotIn('renovate.json', paths)
                 if operation in ['delete', 'rename']:
-                    self.assertIn('ops/security-collector/acceptance/base/input.yaml', paths)
+                    self.assertIn('ops/kubelet-serving-trust/canary/input.yaml', paths)
                 self.assertEqual(detect.classify_changes(paths)['manifests'], 'true')
                 self.assertEqual(detect.classify_changes(paths)['renovate'], 'false')
 

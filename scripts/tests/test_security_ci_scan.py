@@ -76,20 +76,22 @@ class ScanContractTests(unittest.TestCase):
         self.assertFalse((root/".github/workflows/security-collector-image.yml").exists())
         self.assertNotIn("ghcr.io/rovxbot/security-collector@", S.ALLOWED_IMAGES)
 
-    def test_scanner_image_workflow_is_read_only_and_attributed(self):
+    def test_retired_images_absent_and_mcp_scan_contract_preserved(self):
+        import yaml
         root = Path(__file__).resolve().parents[2]
-        workflow = (root/".github/workflows/kubescape-scanner-image.yml").read_text()
-        scan = workflow.split("\n  scan:\n",1)[1]
-        self.assertIn("needs: test-build",scan)
-        self.assertIn("SCAN_IMAGE_REPOSITORY: ghcr.io/rovxbot/kubevuln@",scan)
-        self.assertIn("needs.test-build.outputs.digest",scan)
-        self.assertIn("needs.test-build.outputs.source",scan)
-        self.assertIn("contents: read",scan)
-        self.assertNotIn("packages: write",scan)
-        self.assertNotIn("GHCR_TOKEN",scan)
-        self.assertIn("path: .work/image-scan/provenance.json",scan)
-        self.assertIn('evidence["image"] == image',workflow)
-        self.assertIn('evidence["sourceCommit"]',workflow)
+        for filename in ("kubescape-scanner-image.yml", "security-receiver-image.yml"):
+            self.assertFalse((root / ".github/workflows" / filename).exists())
+        self.assertEqual(S.ALLOWED_IMAGES, frozenset({"ghcr.io/rovxbot/kubernetes-mcp@"}))
+        for image in ("ghcr.io/rovxbot/security-receiver@", "ghcr.io/rovxbot/kubevuln@"):
+            report = self.report()
+            report["source"]["target"]["userInput"] = image + DIGEST
+            with self.assertRaises(ValueError):
+                S.provenance(report, DIGEST, SHA, ASSET, NOW, image=image)
+        workflow = yaml.safe_load((root / ".github/workflows/kubernetes-mcp.yml").read_text())
+        scan = workflow["jobs"]["scan"]
+        self.assertTrue(any("test_security_ci_scan.py" in s.get("run", "") for s in scan["steps"]))
+        self.assertTrue(any("python3 scripts/ci/scan_image.py" in s.get("run", "") for s in scan["steps"]))
+        self.assertTrue(any(s.get("env", {}).get("SCAN_IMAGE_REPOSITORY") == S.IMAGE for s in scan["steps"]))
 
     def serious(self, version="1", severity="High", fix="fixed"):
         return {"vulnerability":{"namespace":"PRIVATE-NS","id":"PRIVATE-CVE","severity":severity,

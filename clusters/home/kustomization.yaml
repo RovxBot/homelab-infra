@@ -6,8 +6,6 @@ resources:
   - infrastructure/kyverno-policies-kustomization.yaml
   - infrastructure/cert-manager-kustomization.yaml
   - infrastructure/namespace-policy-check-kustomizations.yaml
-  - infrastructure/kubescape-kustomization.yaml
-  - infrastructure/kubescape-runtime-bindings-kustomization.yaml
   - infrastructure/gpu-operator-kustomization.yaml
   - infrastructure/cilium-kustomization.yaml
   - apps/apps-kustomization.yaml
@@ -16,6 +14,7 @@ resources:
   - apps/grimguzzler-registration-kustomization.yaml
   - apps/invoiceninja-kustomization.yaml
   - apps/wotlk-kustomization.yaml
+  - apps/wotlk-mysql-staging-kustomization.yaml
   - infrastructure/longhorn-node-disks-kustomization.yaml
   - apps/memos-kustomization.yaml
   - apps/wger-kustomization.yaml

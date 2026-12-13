@@ -124,15 +124,14 @@ class RequiredChecksContractTests(unittest.TestCase):
                 self.assertIn(message, summary.read_text())
 
     def test_pyyaml_is_installed_once_per_relevant_job_before_trust(self):
-        for path, name in (('ci.yml', 'manifest-validation'), ('kubescape-checks.yml', 'qualify-release')):
+        for path, name in (('ci.yml', 'manifest-validation'),):
             workflow = yaml.safe_load((ROOT / '.github/workflows' / path).read_text())
             commands = '\n'.join(step.get('run', '') for step in workflow['jobs'][name]['steps'])
             installs = [line for line in commands.splitlines() if 'pip install' in line and 'pyyaml' in line.lower()]
             self.assertEqual(len(installs), 1)
             self.assertIn('PyYAML==6.0.3', installs[0])
             self.assertLess(commands.index(installs[0]), commands.index('TRUST_SCOPE=cli'))
-            if path == 'kubescape-checks.yml':
-                self.assertIn('zstandard==0.25.0', installs[0])
+            self.assertNotIn('zstandard==0.25.0', installs[0])
 
 
 if __name__ == '__main__':

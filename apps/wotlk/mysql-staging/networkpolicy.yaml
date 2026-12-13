@@ -1,0 +1,12 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: wotlk-mysql-staging-deny-all
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab.cooked.beer/wotlk-mysql-staging: restore
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]

@@ -1,4 +1,3 @@
-import json
 import unittest
 from pathlib import Path
 
@@ -24,12 +23,9 @@ class KoitoRetirementTests(unittest.TestCase):
         self.assertEqual(names['NetworkPolicy'], {'koito-ingress'})
         self.assertEqual(names['PersistentVolumeClaim'], {'koito-data', 'koito-lastfm-bridge-data'})
 
-    def test_bridge_is_not_monitored_or_assessed(self):
+    def test_bridge_is_not_monitored_and_legacy_assessor_is_absent(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
         endpoints = {entry['name'] for entry in release['spec']['values']['config']['endpoints']}
         self.assertIn('koito', endpoints)
         self.assertNotIn('koito-lastfm-bridge', endpoints)
-        config = json.loads((ROOT / 'infra/kubescape/recurring/config.json').read_text())
-        self.assertNotIn('koito/deployment-koito-lastfm-bridge', config['postureWorkloads'])
-        self.assertNotIn('koito/Deployment/koito-lastfm-bridge/multi-scrobbler',
-                         {entry['identity'] for entry in config['targets']})
+        self.assertFalse((ROOT / "infra/kubescape").exists())

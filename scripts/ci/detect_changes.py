@@ -18,6 +18,8 @@ KUSTOMIZE_FILENAMES = {"kustomization.yaml", "kustomization.yml", "Kustomization
 FULL_CHECK_PATHS = {
     "scripts/ci/kustomize_inputs.py",
     "scripts/ci/check_production_graph.py",
+    "scripts/ci/check_kubescape_retirement.py",
+    "scripts/ci/tests/test_kubescape_retirement.py",
     "scripts/ci/tests/test_kustomize_inputs.py",
     "scripts/ci/tests/test_production_graph.py",
     "scripts/ci/tests/test_secret_refs.py",
@@ -94,6 +96,13 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_koito_export_lastfm.py',
         'scripts/tests/test_koito_prepare_lastfm_import.py',
     },
+    'test_wotlk_maintenance.py': {
+        'apps/grimguzzler-registration/deployment.yaml',
+        'apps/wotlk/authserver-deployment.yaml',
+        'apps/wotlk/worldserver-deployment.yaml',
+        'apps/wotlk/restart-cronjob.yaml',
+        'scripts/tests/test_wotlk_maintenance.py',
+    },
     'test_longhorn*.py': {
         'scripts/longhorn-b2-object-lifecycle.py',
         'scripts/longhorn-prune-snapshots.py',
@@ -113,6 +122,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_longhorn_retire_backup_history.py',
         'scripts/tests/test_longhorn_retire_retired_volumes.py',
         'scripts/tests/test_longhorn_upgrade_engines.py',
+        'scripts/tests/test_longhorn_wotlk_mysql_staging.py',
         'scripts/tests/helpers/longhorn_retention.py',
     },
 }
@@ -160,15 +170,19 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'clusters/home/apps/media/', 'clusters/home/apps/arr/', 'clusters/home/apps/arr-kustomization.yaml'):
             ['test_application_network_policy.py'],
         ('infra/observability/', 'infra/pod-report/'):
-            ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_native_publisher.py', 'test_security_admission_observer.py'],
+            ['test_gatus*.py', 'test_cluster_health.py', 'test_kubescape_health.py', 'test_security_policy_publisher.py', 'test_security_shared_publisher.py', 'test_security_admission_observer.py'],
         ('apps/gitea/', 'apps/homepage/', 'apps/koito/', 'clusters/home/'):
             ['test_gatus_alert_config.py'],
         ('infra/cloudflared/config.yaml', 'infra/cloudflared/networkpolicies.yaml', 'infra/cloudflared/policies/',
          'infra/cloudflared-mcp/Corefile', 'infra/cloudflared-mcp/networkpolicy.yaml',
          'infra/kubernetes-mcp/pilot/cloudflared-ingress.example.yaml'):
             ['test_cloudflared_policy.py'],
-        ('infra/kubescape/',): ['test_grype*.py', 'test_kubescape*.py', 'test_gatus_alert_config.py'],
+        ('infra/kubescape/', 'ops/kubescape/'): ['test_kubescape*.py', 'test_gatus_alert_config.py'],
         ('infra/longhorn/', 'infra/longhorn-node-disks/', 'ops/longhorn/'):
+            ['test_longhorn*.py'],
+        ('apps/wotlk/mysql-staging/', 'apps/wotlk/mariadb-pvc.yaml',
+         'apps/wotlk/mariadb-statefulset.yaml', 'clusters/home/apps/wotlk-mysql-staging-kustomization.yaml',
+         'clusters/home/kustomization.yaml'):
             ['test_longhorn*.py'],
         KYVERNO_PATHS:
             ['test_kyverno*.py', 'test_kubescape_status_guardrail.py'],
@@ -192,7 +206,7 @@ def classify_changes(paths: list[str], *, full: bool = False,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
         "manifests": full or any(
-            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/security-collector/acceptance/", "ops/kubelet-serving-trust/canary/"))
+            path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS
             or Path(path).name in KUSTOMIZE_FILENAMES

@@ -1,4 +1,4 @@
-"""Prove that the Kubescape runtime-status exception cannot widen Flux edit access."""
+"""Prevent reintroduction of the retired Kubescape runtime-status exception."""
 from pathlib import Path
 import unittest
 import yaml
@@ -9,26 +9,13 @@ NAME = "kubescape-assessment-status"
 
 
 class AssessmentStatusGuardrailTests(unittest.TestCase):
-    def test_cel_exception_requires_exact_operation_identity_and_resource(self):
+    def test_retired_status_writer_is_not_exempt(self):
         data = yaml.safe_load((ROOT / "infra/kyverno-policies/policies/flux.yaml").read_text())
         self.assertEqual(data["metadata"]["name"], "platform-flux-guardrails")
         self.assertEqual(data["spec"]["validationActions"], ["Audit", "Warn"])
         conditions = {c["name"]: c["expression"] for c in data["spec"]["matchConditions"]}
-        expr = conditions["kubescape-assessment-status-writer"]
-        expected = [
-            "request.operation == 'UPDATE'",
-            "request.resource.group == ''",
-            "request.resource.version == 'v1'",
-            "request.resource.resource == 'configmaps'",
-            "request.?namespace.orValue('') == 'kubescape'",
-            "request.name == 'kubescape-assessment-status'",
-            "request.userInfo.username == '" + ACTOR + "'",
-        ]
-        for clause in expected:
-            with self.subTest(clause=clause):
-                self.assertIn(clause, expr)
-        self.assertEqual(expr.count(" && "), len(expected)-1)
-        self.assertTrue(expr.startswith("!(") and expr.endswith(")"))
+        self.assertNotIn("kubescape-assessment-status-writer", conditions)
+        self.assertFalse(any(ACTOR in expression or NAME in expression for expression in conditions.values()))
         self.assertIn("has-flux-label", conditions)
         self.assertIn("longhorn-controller", conditions)
         self.assertIn("system:serviceaccount:flux-system:kustomize-controller",
@@ -46,9 +33,9 @@ class AssessmentStatusGuardrailTests(unittest.TestCase):
 
     def test_generator_is_source_of_truth(self):
         source = (ROOT / "scripts/ci/kyverno/build.py").read_text()
-        self.assertIn('name="kubescape-assessment-status-writer"', source)
-        self.assertIn("request.name == 'kubescape-assessment-status'", source)
-        self.assertIn(ACTOR, source)
+        self.assertNotIn('name="kubescape-assessment-status-writer"', source)
+        self.assertNotIn("request.name == 'kubescape-assessment-status'", source)
+        self.assertNotIn(ACTOR, source)
 
 
 if __name__ == "__main__":
