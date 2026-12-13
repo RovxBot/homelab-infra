@@ -1,0 +1,167 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+rules:
+- apiGroups:
+  - apps
+  resources:
+  - daemonsets
+  resourceNames:
+  - longhorn-manager
+  verbs:
+  - get
+- apiGroups:
+  - longhorn.io
+  resources:
+  - backuptargets
+  resourceNames:
+  - default
+  verbs:
+  - get
+- apiGroups:
+  - longhorn.io
+  resources:
+  - settings
+  resourceNames:
+  - default-engine-image
+  - auto-cleanup-when-delete-backup
+  - replica-soft-anti-affinity
+  - allow-volume-creation-with-degraded-availability
+  - storage-minimal-available-percentage
+  - storage-over-provisioning-percentage
+  - concurrent-replica-rebuild-per-node-limit
+  - auto-cleanup-snapshot-after-on-demand-backup-completed
+  - remove-snapshots-during-filesystem-trim
+  - disable-snapshot-purge
+  verbs: [get]
+- apiGroups: [longhorn.io]
+  resources: [volumes, engines, replicas, nodes, backupvolumes, backups, systembackups, systemrestores]
+  verbs: [list]
+- apiGroups: [longhorn.io]
+  resources: [snapshots]
+  verbs: [list, get, delete]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  resourceNames: [longhorn-local-cleanup]
+  verbs: [get, update]
+---
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata:
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+spec: {}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-local-cleanup
+subjects:
+- kind: ServiceAccount
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: longhorn-local-cleanup-csi
+rules:
+- apiGroups:
+  - snapshot.storage.k8s.io
+  resources:
+  - volumesnapshotcontents
+  verbs:
+  - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: longhorn-local-cleanup-csi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: longhorn-local-cleanup-csi
+subjects:
+- kind: ServiceAccount
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: longhorn-local-cleanup
+  namespace: longhorn-system
+spec:
+  # After the weekly 04:15 UTC capture. Overruns fail closed.
+  schedule: "0 23 * * 0"
+  timeZone: Etc/UTC
+  startingDeadlineSeconds: 600
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      ttlSecondsAfterFinished: 86400
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      template:
+        metadata:
+          labels:
+            homelab.cooked.beer/owner: sam
+        spec:
+          serviceAccountName: longhorn-local-cleanup
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: cleanup
+            image: python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+            command:
+            - python3
+            - /policy/longhorn-local-cleanup.py
+            - --apply
+            env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: '1'
+            - name: PYTHONUNBUFFERED
+              value: '1'
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            resources:
+              requests:
+                cpu: 100m
+                memory: 128Mi
+              limits:
+                cpu: '1'
+                memory: 512Mi
+            volumeMounts:
+            - name: policy
+              mountPath: /policy
+              readOnly: true
+          volumes:
+          - name: policy
+            configMap:
+              name: longhorn-local-cleanup-code

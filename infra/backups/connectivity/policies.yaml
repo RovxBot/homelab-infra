@@ -94,6 +94,30 @@ spec:
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
+  name: longhorn-local-cleanup-job-candidate
+  namespace: longhorn-system
+spec:
+  description: Local cleanup DNS and Kubernetes API transport pending local API qualification
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.policy.serviceaccount: longhorn-local-cleanup
+  enableDefaultDeny: {ingress: false, egress: false}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
   name: gitea-backup-repository-egress-candidate
   namespace: gitea
 spec:

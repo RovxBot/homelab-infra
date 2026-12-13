@@ -1,4 +1,118 @@
-# Keep two recent local Longhorn restore points
+# Longhorn local snapshot lifecycle
+
+**Draft** for [#2499](https://github.com/RovxBot/homelab-infra/issues/2499) · Intended Wiki destination [Longhorn Maintenance](https://github.com/RovxBot/homelab-infra/wiki/Longhorn-Maintenance)
+
+The proposed automation is suspended and has no live qualification. The historical
+two-point procedure below remains separate. Do not run it to prepare the canary.
+No part of this proposal authorizes retirement, scheduler activation or B2 changes.
+
+## Proposed policy and scope
+
+The chart default and the Gitea, Zabbix and WotLK retain classes request three
+replicas. The default and Gitea inherit hard node separation. Gitea also inherits
+the default backup target. Keep existing immutable classes intact. Check rendered
+Longhorn classes and direct Volume manifests in Repo Checks and audit effective
+Volume settings at runtime. Require three distinct nodes, no degraded creation,
+25% free space, 100% overprovisioning and one rebuild per node. Report and
+correct drift separately through review. Non-Longhorn storage needs independent
+recovery evidence.
+
+The existing weekly SystemBackup uses [the native always policy](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/system_backup_controller.go#L755-L792).
+It enumerates volumes without app labels, except standby and linked clones.
+The worker inventories every volume. It blocks unsupported states and excludes
+WotLK and unknown or released claims from deletion. Keep the WotLK exclusion
+until [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) has independent
+restore acceptance and a reviewed change removes it.
+
+For a normal chain retain the newest verified weekly source directly under the
+head. Keep every manual, maintenance, labelled, annotated or unpaired point too.
+No new maintenance snapshot is necessary for this path. Only earlier native
+system-backup pairs with matching snapshot name, owner, timestamp and Completed
+remote evidence qualify. CSI references, pending removal, hidden physical layers
+or ambiguous identities block work. Extra protected history can exceed the
+one-source target. Investigate growth without relaxing provenance checks.
+
+Longhorn v1.13 [recurring snapshot-delete and cleanup](https://longhorn.io/docs/1.13.0/snapshots-and-backups/scheduling-backups-and-snapshots/)
+cannot jointly enforce recovery identity, references and capacity. Count limits
+can halt capture. Rebuild cleanup handles system layers and recurring-job cleanup
+handles its own backup snapshots. Leave those [native settings](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/types/setting.go#L1231-L1251)
+alone. Require trim deletion, on-demand backup cleanup and backup-deletion
+cleanup off. Native purge must be enabled. Use the [Snapshot controller](https://github.com/longhorn/longhorn-manager/blob/v1.13.0/controller/snapshot_controller.go#L477-L500)
+for one preconditioned CR deletion at a time. Never edit replica files.
+
+## Proposed qualification sequence
+
+1. Require owner approval, a verified isolated recovery, storage and N−1
+   headroom and a quiet maintenance window. Respect [#2432](https://github.com/RovxBot/homelab-infra/issues/2432)
+   and [#2341](https://github.com/RovxBot/homelab-infra/issues/2341). Keep
+   StackRox, weekly capture, remote retention and local cleanup suspended.
+   Wait for #2498 activity to finish. Never start a fleet capture for a canary
+   without separate authorization. Use a disposable isolated qualification
+   environment for the first exercise.
+2. Provision an unlabelled disposable V1 PVC with known checksummed data.
+   Record the bound claim and CSI handle, Volume UID, three RW replica nodes,
+   per-disk physical free bytes, snapshot identities and B2 inventory privately.
+   Exercise the reviewed weekly capture path twice with different data and a
+   manual point between captures. Require the latest labelled Ready archive
+   and exact Completed 100% default B2 backups, no errors and source time
+   within 24 hours and at or after archive creation. Restore the exact latest
+   backup separately and verify data before allowing any deletion. Status
+   checks alone cannot demonstrate recoverability.
+3. Review the rendered CronJob and a one-off Job derived from it. Restrict
+   the command to the exact disposable handle. Run the following in the
+   reviewed Job container for a dry run, substituting the recorded handle.
+
+   ```sh
+   python3 /policy/longhorn-local-cleanup.py --volume "$CANARY_HANDLE"
+   ```
+
+   Verify Kyverno admission, non-root execution, DNS and API connectivity,
+   denial of backup mutations, secret reads, exec and volume writes. The
+   candidate Cilium policy is isolated. Prove translated API identities and
+   denied paths before considering activation. Verify only the old pair is
+   eligible. Per disk require free bytes at least 25% of capacity plus a
+   whole additional volume and 10% growth. Confirm independent filesystem
+   readings agree with Longhorn. Stop for stale data, drift or pressure.
+4. After explicit approval for that single target, append `--apply` to the
+   one-off command. Confirm a competing worker stops, the old CR and physical
+   layer disappear, purge is idle and error-free, retained UIDs and backup
+   identity match, three replicas stay healthy and checksums still match.
+   Recheck every backup and independent B2 inventory. Repeat without changes
+   and require zero deletions. Exercise a detached PVC separately with three
+   healthy retained copies and a complete engine tree. Require native attachment
+   to settle back to detached. Missing physical evidence blocks acceptance.
+5. Simulate stale backup, CSI reference, low space, rebuild, restore, lock
+   contention and lost confirmation in tests. Check failure reporting and
+   recovery before serial one-volume trials on approved existing claims.
+   Record dated evidence, reviewed Git SHA, data verification, disk minima,
+   retained counts, backup continuity and exceptions in #2499. Qualify a new
+   app without labels. Validate unattended runs separately. Before enabling
+   remote retention, review its earlier schedule and prove it cannot race
+   cleanup or remove the evidence needed to identify older pairs. Never
+   delete remote history to qualify this worker.
+
+## Monitoring and recovery
+
+The suspended Sunday 23:00 UTC worker follows the 04:15 capture. A late or
+missing capture blocks cleanup. Inspect Job failures and JSON events for coverage,
+backup age, disk margins, protected counts and verified purges. Alert on failed
+or missing runs, incomplete coverage, stale recovery points, rising chains and
+disk pressure through existing monitoring before activation. Log output alone
+does not establish notification delivery. Export evidence before Job expiry.
+
+For a failed or interrupted run, keep the schedule suspended through Git.
+Do not force a second purge. A named Lease serializes deletes across Jobs and
+remains held on uncertain results. Confirm no worker is alive, check the exact
+target, controller events, physical tree, purge status, original attachment
+state, replica health, disk margins and unchanged backup and retained UIDs.
+Escalate unresolved purges for separate recovery review. Only after independent
+verification and approval, release the recorded holder with a resourceVersion
+and holder-checked update through the reviewed recovery process. Replan from
+current state in dry-run mode. Never replay an old deletion list. Suspending
+the Job cannot cancel native purge or recover a deleted snapshot. Recovery
+requires a verified backup on a separate volume.
+
+## Historical manual two-point procedure
 
 Local snapshots provide quick rollback. Completed volume backups store their
 data independently in B2, so retaining months of local history is unnecessary.
@@ -6,11 +120,11 @@ Radarr and Sonarr each had 34 local points from December 2025 onward, with
 snapshot chains consuming roughly 28 GiB and 27 GiB per replica. This contributes
 to disk pressure and lengthens maintenance.
 
-The local policy retains two recent snapshots per volume. Older local historical
+The historical manual policy retains two recent snapshots per volume. Older local historical
 versions are intentionally retired, including points without a retained B2
 backup. Do not archive those older versions. This procedure only retires local
 points; remote latest-only retention follows [the B2 policy](longhorn-b2-lifecycle.md).
-Apply this policy through the guarded one-volume-at-a-time procedure below.
+This historical procedure requires a separate review and explicit approval.
 Future cleanup requires the same backup, replica-health and CSI-reference gates.
 
 For the initial cleanup:
@@ -61,7 +175,7 @@ For the initial cleanup:
    reviewed native disk evacuation that builds replacements before removing
    source copies.
 
-After subsequent weekly backups complete, use the same reviewed procedure to
+Previously, operators used this reviewed procedure to
 keep local history bounded. Do not add an unattended global `snapshot-delete`
 job: it affects all snapshot kinds beyond its count, including manual and CSI
 snapshots, without this helper's safety gates. Maintenance that needs more than

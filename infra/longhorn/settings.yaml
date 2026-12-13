@@ -63,3 +63,11 @@ metadata:
   name: allow-volume-creation-with-degraded-availability
   namespace: longhorn-system
 value: "false"
+---
+# Existing classes that omit a per-volume override inherit hard node separation.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: replica-soft-anti-affinity
+  namespace: longhorn-system
+value: "false"

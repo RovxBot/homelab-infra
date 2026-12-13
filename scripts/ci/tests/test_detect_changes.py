@@ -255,7 +255,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
-            'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
+            'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots', 'longhorn-local-cleanup',
             'longhorn-refresh-share-manager', 'longhorn-remove-stale-attachment',
             'longhorn-repair-empty-disk', 'longhorn-resume-idle-snapshot-purge',
             'longhorn-retire-backup-history', 'longhorn-retire-retired-volumes',
@@ -272,7 +272,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_koito_export_lastfm', 'test_koito_prepare_lastfm_import',
         },
         'longhorn': {
-            'test_longhorn_b2_object_lifecycle', 'test_longhorn_prune_snapshots',
+            'test_longhorn_b2_object_lifecycle', 'test_longhorn_prune_snapshots', 'test_longhorn_local_cleanup',
             'test_longhorn_refresh_share_manager', 'test_longhorn_remove_stale_attachment',
             'test_longhorn_repair_empty_disk', 'test_longhorn_resume_idle_snapshot_purge',
             'test_longhorn_retire_backup_history', 'test_longhorn_retire_retired_volumes',
@@ -361,6 +361,8 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
 
     def test_every_reviewed_path_selects_exact_complete_owner_ids(self):
         manifest_inputs = {
+            'scripts/longhorn-local-cleanup.py', 'scripts/longhorn-prune-snapshots.py',
+            'scripts/tests/test_longhorn_local_cleanup.py',
             'scripts/longhorn-retire-backup-history.py', 'scripts/longhorn-upgrade-engines.py',
             'scripts/tests/test_longhorn_retire_backup_history.py',
             'scripts/tests/test_longhorn_upgrade_engines.py',

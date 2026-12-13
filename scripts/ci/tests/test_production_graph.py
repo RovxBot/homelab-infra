@@ -613,6 +613,19 @@ class CombinedGraphTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting resource scope'):
                 self.errors([owner('a', [self.crd('', 'Namespace', scope)])])
 
+    def test_future_longhorn_classes_cannot_override_storage_guards(self):
+        storage = resource('StorageClass', 'future', None, 'storage.k8s.io/v1',
+                           provisioner='driver.longhorn.io', parameters={'numberOfReplicas': '3'})
+        baseline = graph.longhorn_errors([])
+        self.assertEqual(graph.longhorn_errors([owner('future', [storage])]), baseline)
+        for key, value in [('numberOfReplicas', '2'), ('backupTargetName', 'other'),
+                           ('replicaSoftAntiAffinity', 'enabled'), ('dataLocality', 'strict-local'),
+                           ('unmapMarkSnapChainRemoved', 'enabled')]:
+            changed = copy.deepcopy(storage)
+            changed['parameters'][key] = value
+            self.assertIn('Unsafe Longhorn StorageClass future',
+                          graph.longhorn_errors([owner('future', [changed])]))
+
     def test_collection_failure_is_nonzero_and_payload_is_suppressed(self):
         with patch.object(graph, 'render_roots', side_effect=ValueError('PRIVATE-SENTINEL')), patch.object(sys, 'argv', ['check']), contextlib.redirect_stderr(io.StringIO()) as out:
             self.assertEqual(graph.main(), 1)

@@ -19,6 +19,7 @@ SCOPE_GROUPS = {
     ('', 'Namespaced'): 'ConfigMap Secret Service ServiceAccount Pod PersistentVolumeClaim LimitRange ResourceQuota ReplicationController Endpoints',
     ('apps', 'Namespaced'): 'Deployment StatefulSet DaemonSet ReplicaSet ControllerRevision',
     ('batch', 'Namespaced'): 'Job CronJob',
+    ('coordination.k8s.io', 'Namespaced'): 'Lease',
     ('rbac.authorization.k8s.io', 'Cluster'): 'ClusterRole ClusterRoleBinding',
     ('rbac.authorization.k8s.io', 'Namespaced'): 'Role RoleBinding',
     ('networking.k8s.io', 'Namespaced'): 'Ingress NetworkPolicy',
@@ -367,6 +368,48 @@ def validate(entries):
     return sorted(set(errors)), receipt
 
 
+def longhorn_errors(entries):
+    """Check all Flux-owned classes, including future application roots."""
+    errors = []
+    required = {
+        'storage-minimal-available-percentage': '25',
+        'storage-over-provisioning-percentage': '100',
+        'concurrent-replica-rebuild-per-node-limit': '1',
+        'allow-volume-creation-with-degraded-availability': 'false',
+        'replica-soft-anti-affinity': 'false',
+    }
+    for _, documents in entries:
+        for doc in documents:
+            kind, name = doc['kind'], doc['metadata']['name']
+            if kind == 'Setting' and doc['apiVersion'].startswith('longhorn.io/'):
+                if required.get(name) == doc.get('value') and name in required:
+                    del required[name]
+            if kind == 'StorageClass' and doc.get('provisioner') == 'driver.longhorn.io':
+                params = doc.get('parameters', {})
+                if (params.get('numberOfReplicas') != '3'
+                        or params.get('backupTargetName', 'default') != 'default'
+                        or params.get('replicaSoftAntiAffinity', 'ignored') not in ('disabled', 'ignored')
+                        or params.get('unmapMarkSnapChainRemoved', 'ignored') not in ('disabled', 'ignored')
+                        or params.get('dataEngine', 'v1') != 'v1'
+                        or params.get('dataLocality') == 'strict-local'):
+                    errors.append(f'Unsafe Longhorn StorageClass {name}')
+            if kind == 'HelmRelease' and name == 'longhorn':
+                params = doc['spec']['values']['persistence']
+                if (params.get('defaultClass') is not True or params.get('defaultClassReplicaCount') != 3
+                        or params.get('backupTargetName') != 'default' or params.get('dataEngine') != 'v1'
+                        or params.get('defaultDataLocality') != 'disabled'
+                        or params.get('unmapMarkSnapChainRemoved') != 'ignored'):
+                    errors.append('Unsafe Longhorn chart persistence defaults')
+            if kind == 'Volume' and doc['apiVersion'].startswith('longhorn.io/'):
+                spec = doc['spec']
+                if (spec.get('numberOfReplicas') != 3 or spec.get('backupTargetName', 'default') != 'default'
+                        or spec.get('replicaSoftAntiAffinity', 'ignored') not in ('disabled', 'ignored')
+                        or spec.get('unmapMarkSnapChainRemoved', 'ignored') not in ('disabled', 'ignored')
+                        or spec.get('dataEngine', 'v1') != 'v1'):
+                    errors.append(f'Unsafe Longhorn Volume {name}')
+    return errors + [f'Missing or unsafe Longhorn setting {key}' for key in required]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo-root', type=Path, default=Path(__file__).resolve().parents[2])
@@ -376,6 +419,7 @@ def main():
         entries = production_entries(args.repo_root.resolve(), rendered)
         errors, receipt = validate(entries)
         errors.extend(validate_isolation(rendered, entries))
+        errors.extend(longhorn_errors(entries))
         receipt['roots'] = list(rendered)
         receipt['rootCount'] = len(rendered)
         print(json.dumps(receipt, indent=2))  # identities/counts only; no resource payloads
