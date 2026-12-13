@@ -203,7 +203,7 @@ spec:
 
       containers:
         - name: home-assistant
-          image: ghcr.io/home-assistant/home-assistant:2026.11.3@sha256:fbbd521bd989893b6c350877d17e1eb1126b6a1bfb715c28e6945f1c82ae0093
+          image: ghcr.io/home-assistant/home-assistant:2026.12.2@sha256:43ce996bc9aa97a742da4b48b864875d2c8254cf2ff5836abbcb091ed9e629ac
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
