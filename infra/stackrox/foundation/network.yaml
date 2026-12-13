@@ -60,6 +60,16 @@ specs:
       - toEntities: [kube-apiserver, host]
         toPorts:
           - ports: [{port: "6443", protocol: TCP}]
+  # The service-account issuer is the API VIP, not an API EndpointSlice
+  # member. Central must discover its OIDC metadata over verified TLS.
+  - endpointSelector:
+      matchLabels:
+        app: central
+        io.cilium.k8s.policy.serviceaccount: central
+    egress:
+      - toCIDR: [192.168.1.199/32]
+        toPorts:
+          - ports: [{port: "6443", protocol: TCP}]
   - endpointSelector:
       matchLabels: {app: central}
     ingress:
