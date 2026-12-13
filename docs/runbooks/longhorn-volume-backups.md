@@ -76,10 +76,11 @@ Before engine upgrades, snapshot compaction or replica maintenance:
    before and after. Remove only the verification resources after success;
    never restore over an original claim.
 5. Keep current volume data, original claims, healthy replica copies and the
-   newest verified remote recovery points. Retire older historical snapshots
-   and backups only through the reviewed native retention helpers after their
-   health, freshness, identity and CSI-reference checks pass. Local policy
-   keeps two recent points without archiving older versions to B2.
+   newest verified remote recovery points. Local backup snapshots are temporary
+   and are removed by native Longhorn cleanup after successful capture under
+   the [local lifecycle policy](longhorn-snapshot-retention.md). Verify remote
+   recovery independently; the source Snapshot CR may no longer exist. Remote
+   retention remains a separate reviewed operation.
 
 Manual captures remain outside Flux reconciliation. Native backup controllers
 can temporarily attach an unused detached volume to capture it, then release
