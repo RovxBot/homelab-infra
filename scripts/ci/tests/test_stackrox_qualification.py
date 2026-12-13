@@ -125,8 +125,15 @@ class StackRoxTest(unittest.TestCase):
             self.assertIn("request.namespace == 'stackrox'", e['matchConditions'][0]['expression'])
         guard = next(d['spec'] for d in self.objects if d['kind'] == 'NamespacedValidatingPolicy')
         self.assertEqual(guard['validationActions'], ['Deny'])
-        for image in ('MAIN', 'COLLECTOR'):
+        self.assertEqual(guard['failurePolicy'], 'Fail')
+        self.assertEqual(guard['evaluation'], {
+            'admission': {'enabled': True}, 'background': {'enabled': False},
+        })
+        for image in ('MAIN', 'CENTRAL_DB', 'SCANNER_V4', 'SCANNER_V4_DB'):
             self.assertIn(manager['envOverrides']['RELATED_IMAGE_' + image], str(guard['validations']))
+        self.assertEqual(collector['spec']['policyRefs'], [{
+            'name': 'platform-pod-standards-require-runtime-hardening', 'kind': 'ValidatingPolicy',
+        }])
 
     def test_eight_node_render_budget(self):
         c, s = self.central['spec'], self.secured['spec']

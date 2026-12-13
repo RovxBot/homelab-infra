@@ -1,5 +1,5 @@
-# PSA cannot admit a single privileged DaemonSet by name. Keep admission
-# closed to direct Pods, other controllers and additional host access.
+# The Collector fingerprints are qualified offline against the pinned operator
+# render and Kubernetes 1.34 admission shape by scripts/ci/stackrox/qualify.py.
 apiVersion: policies.kyverno.io/v1
 kind: NamespacedValidatingPolicy
 metadata:
@@ -23,45 +23,126 @@ spec:
       - apiGroups: [""]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [pods, pods/ephemeralcontainers]
+        resources: [pods, pods/ephemeralcontainers, pods/resize, configmaps]
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [daemonsets]
+  variables:
+    - name: isPod
+      expression: request.resource.resource == 'pods'
+    - name: pod
+      expression: object.spec
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: collector
+      expression: variables.isPod && variables.pod.serviceAccountName == 'collector'
+    - name: containers
+      expression: variables.pod.containers + variables.pod.?initContainers.orValue([])
+    - name: podSecurity
+      expression: variables.pod.?securityContext.orValue({})
+    - name: tokenVolume
+      expression: variables.pod.volumes[variables.pod.volumes.size() - 1].name
   validations:
-    - message: Host namespaces, host ports and ephemeral containers are forbidden.
+    - message: Only the StackRox operator can write the approved Collector DaemonSet template.
       expression: >-
-        !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false) &&
-        !object.spec.?hostIPC.orValue(false) && object.spec.?ephemeralContainers.orValue([]).size() == 0 &&
-        (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
-        c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0))
-    - message: Only the pinned collector DaemonSet may use privilege or read-only host paths.
+        request.resource.resource != 'daemonsets' ||
+        (request.userInfo.username == 'system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager' &&
+         object.metadata.name == 'collector' &&
+         !('deprecated.daemonset.template.generation' in variables.annotations) &&
+         cel.bind(caHash, object.spec.template.metadata.?annotations.orValue({})[?'app.stackrox.io/config-hash'].orValue(''),
+           caHash.matches('^[a-f0-9]{64}$') &&
+           hash.sha256(json.marshal(object.spec).replace(
+             '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)) ==
+             '0c422f67fb065ba6077878808519f76338a160766ed2f5d36becded42c8ee47e'))
+    - message: Collector uses the pinned configuration and its operator-managed inputs.
       expression: >-
-        object.spec.serviceAccountName == 'collector' ?
-        ((request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:kube-system:daemon-set-controller') &&
-         object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'DaemonSet' && o.name == 'collector') &&
-         object.metadata.labels.app == 'collector' &&
-         object.spec.?initContainers.orValue([]).size() == 0 && object.spec.containers.size() == 2 &&
-         object.spec.containers.exists(c, c.name == 'collector' &&
-           c.image == 'quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3' &&
-           c.securityContext.privileged && !has(c.command) && !has(c.args)) &&
-         object.spec.containers.exists(c, c.name == 'compliance' &&
-           c.image == 'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05' &&
-           !c.securityContext.?privileged.orValue(false) && c.command == ['stackrox/compliance'] && !has(c.args)) &&
-         object.spec.containers.all(c, c.securityContext.readOnlyRootFilesystem) &&
-         object.spec.volumes.all(v, !has(v.hostPath) ||
-           (v.hostPath.path in ['/proc','/etc','/usr/lib','/sys/','/dev','/'] &&
-            object.spec.containers.all(c, c.volumeMounts.all(m, m.name != v.name ||
-              (m.readOnly && m.mountPropagation == 'HostToContainer')))))) :
-        ((request.operation != 'CREATE' || request.userInfo.username == 'system:serviceaccount:kube-system:replicaset-controller') &&
-         object.metadata.ownerReferences.exists(o, o.controller && o.kind == 'ReplicaSet' &&
-           o.name.startsWith(object.metadata.labels.app + '-')) &&
-         object.metadata.labels.app in ['central','central-db','central-worker','config-controller',
-           'scanner-v4-db','scanner-v4-indexer','scanner-v4-matcher','sensor','admission-control'] &&
-         object.spec.serviceAccountName == (object.metadata.labels.app.startsWith('scanner-v4-') ?
-           'scanner-v4' : object.metadata.labels.app) &&
-         object.spec.volumes.all(v, has(v.secret) || has(v.projected) || has(v.configMap) ||
-           has(v.emptyDir) || has(v.persistentVolumeClaim) || has(v.downwardAPI)) &&
-         object.spec.securityContext.runAsNonRoot && object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
-         (object.spec.containers + object.spec.?initContainers.orValue([])).all(c,
-           c.image.matches('^quay[.]io/stackrox-io/(main|central-db|scanner-v4|scanner-v4-db)@sha256:[a-f0-9]{64}$') &&
+        request.resource.resource != 'configmaps' ||
+        object.metadata.name != 'collector-config'
+    - message: StackRox Pods require the approved controller identity and a stable controller reference.
+      expression: >-
+        !variables.isPod ||
+        (variables.owners.size() == 1 &&
+         variables.owners.all(o,
+           o.apiVersion == 'apps/v1' && o.?controller.orValue(false) &&
+           o.?blockOwnerDeletion.orValue(false) && o.uid != '' &&
+           (variables.collector ?
+             o.kind == 'DaemonSet' && o.name == 'collector' :
+             o.kind == 'ReplicaSet' && o.name.startsWith(variables.labels.app + '-'))) &&
+         (request.operation == 'CREATE' ?
+           request.userInfo.username == (variables.collector ?
+             'system:serviceaccount:kube-system:daemon-set-controller' :
+             'system:serviceaccount:kube-system:replicaset-controller') :
+           request.operation == 'UPDATE' && oldObject != null &&
+           variables.owners == oldObject.metadata.?ownerReferences.orValue([]) &&
+           variables.labels.?app.orValue('') == oldObject.metadata.?labels.?app.orValue('')))
+    # Allow the upstream CA rollout annotation and controller-generated
+    # target node, revision label and token volume name.
+    - message: Collector Pods must match the approved 5.0.1 runtime and controller-generated fields.
+      expression: >-
+        !variables.collector ||
+        (request.?subResource.orValue('') == '' &&
+         object.metadata.generateName == 'collector-' &&
+         object.metadata.name.startsWith('collector-') &&
+         object.metadata.?finalizers.orValue([]).size() == 0 &&
+         variables.labels['controller-revision-hash'].matches('^[a-z0-9]{1,10}$') &&
+         variables.tokenVolume.matches('^kube-api-access-[a-z0-9]{5}$') &&
+         cel.bind(node, variables.pod.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0],
+           node.matches('^[a-z0-9][a-z0-9.-]*$') &&
+           variables.pod.affinity == {'nodeAffinity': {'requiredDuringSchedulingIgnoredDuringExecution': {
+             'nodeSelectorTerms': [{'matchFields': [{'key': dyn('metadata.name'), 'operator': dyn('In'), 'values': dyn([node])}]}]}}} &&
+           (request.operation == 'CREATE' ? variables.pod.?nodeName.orValue('') == '' :
+             variables.pod.?nodeName.orValue(node) == node &&
+             variables.pod == oldObject.spec &&
+             variables.labels == oldObject.metadata.labels &&
+             variables.annotations == oldObject.metadata.annotations)) &&
+         cel.bind(caHash, variables.annotations[?'app.stackrox.io/config-hash'].orValue(''),
+           caHash.matches('^[a-f0-9]{64}$') &&
+           hash.sha256(json.marshal([
+             dyn(variables.pod.filter(k, !(k in ['affinity', 'nodeName'])).sort().map(k, [k, variables.pod[k]])),
+             variables.annotations,
+             dyn(variables.labels.filter(k, k != 'controller-revision-hash').sort().map(k, [k, variables.labels[k]]))
+           ]).replace(
+             '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)
+             .replace(variables.tokenVolume, '#projected-token#')) ==
+             '8d1e4dbe38ed33ff9c918dcff394a207de10c7c9b32d97a79d95c8b15455ec4e'))
+    - message: Ordinary StackRox Pods must retain restricted Pod Security controls.
+      expression: >-
+        !variables.isPod || variables.collector ||
+        (variables.labels.app in ['central', 'central-db', 'central-worker', 'config-controller',
+           'scanner-v4-db', 'scanner-v4-indexer', 'scanner-v4-matcher', 'sensor', 'admission-control'] &&
+         variables.pod.serviceAccountName == (variables.labels.app.startsWith('scanner-v4-') ?
+           'scanner-v4' : variables.labels.app) &&
+         !variables.pod.?hostNetwork.orValue(false) && !variables.pod.?hostPID.orValue(false) &&
+         !variables.pod.?hostIPC.orValue(false) && variables.pod.?ephemeralContainers.orValue([]).size() == 0 &&
+         variables.pod.?os.?name.orValue('linux') == 'linux' &&
+         variables.pod.?volumes.orValue([]).all(v,
+           v.all(k, k in ['name', 'secret', 'projected', 'configMap', 'emptyDir', 'persistentVolumeClaim', 'downwardAPI'])) &&
+         variables.annotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') &&
+           !k.startsWith('container.seccomp.security.alpha.kubernetes.io/') && k != 'seccomp.security.alpha.kubernetes.io/pod') &&
+         variables.podSecurity.runAsNonRoot && variables.podSecurity.?runAsUser.orValue(-1) != 0 &&
+         variables.podSecurity.seccompProfile.type == 'RuntimeDefault' &&
+         variables.podSecurity.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+         !has(variables.podSecurity.seLinuxOptions) && !has(variables.podSecurity.windowsOptions) &&
+         variables.podSecurity.?sysctls.orValue([]).size() == 0 &&
+         variables.containers.all(c,
+           c.image in [
+             'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05',
+             'quay.io/stackrox-io/central-db@sha256:65bd68a02e0553a9b176d5c5c50e45ca85dead7c74320b32249e7ee9efc6ffcc',
+             'quay.io/stackrox-io/scanner-v4@sha256:97261890e9804848e7aa128b883fccef8db50dcd4a9da28204e22ebb9f46cb99',
+             'quay.io/stackrox-io/scanner-v4-db@sha256:9ad8699604e29c2fd2f8fa05b8098efa666cf849661768df1080f248db832906'] &&
+           c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
            !c.securityContext.?privileged.orValue(false) && !c.securityContext.allowPrivilegeEscalation &&
            c.securityContext.?runAsNonRoot.orValue(true) && c.securityContext.?runAsUser.orValue(-1) != 0 &&
            c.securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
-           'ALL' in c.securityContext.capabilities.drop && c.securityContext.capabilities.?add.orValue([]).size() == 0))
+           c.securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+           c.securityContext.?procMount.orValue('Default') == 'Default' &&
+           !has(c.securityContext.seLinuxOptions) && !has(c.securityContext.windowsOptions) &&
+           'ALL' in c.securityContext.capabilities.drop && c.securityContext.capabilities.?add.orValue([]).size() == 0 &&
+           [c.?livenessProbe.orValue({}), c.?readinessProbe.orValue({}), c.?startupProbe.orValue({}),
+            c.?lifecycle.?postStart.orValue({}), c.?lifecycle.?preStop.orValue({})].all(h,
+              h.?httpGet.?host.orValue('') == '' && h.?tcpSocket.?host.orValue('') == '')))
