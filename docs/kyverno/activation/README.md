@@ -17,10 +17,10 @@ The Renovate cap was released only after upgrade acceptance. No enforcement
 reduction or replacement generator was accepted.
 
 Preserve the [exception decisions](exception-review.md),
-[Task 17 failure record](../evidence/task17/findings.md),
-[Task 18 qualification](../evidence/task18/qualification.json),
-[historical render receipt](../evidence/task18/activation-renders.json) and
-[Task 20 onboarding receipt](../evidence/task20/namespace-onboarding.json).
+[Task 17 failure record](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task17/findings.md),
+[Task 18 qualification](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task18/qualification.json),
+[historical render receipt](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task18/activation-renders.json) and
+[Task 20 onboarding receipt](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task20/namespace-onboarding.json).
 Patch names in these receipts are historical stage identifiers, not current
 filesystem inputs; some receipts precede the final split of upgrade/cap removal.
 The [original activation README](https://github.com/RovxBot/homelab-infra/blob/4468df762841f1341d1e1061f25f0e0b29da67e0/migration/kyverno/activation/README.md)

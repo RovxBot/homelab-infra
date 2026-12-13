@@ -6,8 +6,9 @@
 [#2183](https://github.com/RovxBot/homelab-infra/issues/2183) and
 [#2139](https://github.com/RovxBot/homelab-infra/issues/2139)
 
-**Assurance change status** Implemented, pending independent review and
-production acceptance.
+**Assurance change status** Implemented and independently observed in production: #2520's corrected
+assurance Job completed with four upcoming reviews and zero critical findings
+on 13 December 2026. Broader policy reporting acceptance remains #2139.
 
 ## Policy assurance and upcoming exception reviews
 
@@ -56,8 +57,8 @@ Flux workload manifests, exact chart versions/committed values (Longhorn 1.13.0,
 GPU Operator v26.7.2), and complete live Deployment/StatefulSet/DaemonSet/Job/
 CronJob/Pod inventories in the six affected namespaces. Both live HelmRelease
 versions, values and post-renderers match Git; the
-[live comparison](../evidence/task18/live-chart-comparison.json) records this.
-The [machine-readable audit](../evidence/task18/exception-audit.json) lists every
+[live comparison](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task18/live-chart-comparison.json) records this.
+The [machine-readable audit](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task18/exception-audit.json) lists every
 violating identity and rule, source counts and private-input hashes. Raw live
 specs remain private. CREATE evaluation shows what a current spec would violate
 on fresh admission; unchanged existing-violation UPDATE behavior is preserved.
