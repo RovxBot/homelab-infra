@@ -1,0 +1,39 @@
+# Phase one: deliberately outside clusters/home. Activate in a separate PR.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: internal-dns-foundation
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  path: ./infra/internal-dns/foundation
+  prune: true
+  deletionPolicy: Orphan
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cilium
+    - name: kyverno-policies
+  healthChecks:
+    - apiVersion: v1
+      kind: Namespace
+      name: internal-dns
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: internal-dns
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  path: ./infra/internal-dns/resolver
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: internal-dns-foundation

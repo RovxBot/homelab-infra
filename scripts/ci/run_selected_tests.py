@@ -15,7 +15,7 @@ from detect_changes import TERRAFORM_STACKS
 
 BOOLEAN_OUTPUTS = (
     'unit_tests', 'ci_tests', 'gitea_tests', 'manifests', 'public_edge',
-    'shell', 'workflows', 'renovate', 'terraform',
+    'shell', 'workflows', 'renovate', 'terraform', 'internal_dns',
 )
 SUITES = {
     'ci': ('ci_tests', 'scripts/ci/tests'),
@@ -32,6 +32,8 @@ def selection_errors(outputs: object) -> list[str]:
     for name in BOOLEAN_OUTPUTS:
         if outputs.get(name) not in ('true', 'false'):
             errors.append('Missing or invalid check selection: ' + name + '; dependent checks could not be selected')
+    if outputs.get('internal_dns') == 'true' and outputs.get('manifests') != 'true':
+        errors.append('Inconsistent internal_dns selection: requires manifest validation')
 
     try:
         patterns = json.loads(outputs.get('script_tests', ''))

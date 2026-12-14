@@ -220,11 +220,18 @@ def classify_changes(paths: list[str], *, full: bool = False,
     patterns = script_test_patterns(paths, full=full, statuses=statuses)
     ci_tests = full or any(path.startswith(('scripts/ci/', *KYVERNO_PATHS)) for path in paths)
     gitea_tests = full or any(path.startswith(('ops/gitea/', 'apps/gitea/', 'apps/gitea-runners/')) for path in paths)
+    internal_dns = full or any(
+        path.startswith(('infra/internal-dns/', 'scripts/ci/internal-dns/'))
+        or path in {'infra/cloudflared-mcp/deployment.yaml', 'infra/cilium/ocirepository.yaml',
+                    'clusters/home/kustomization.yaml', 'clusters/home/infrastructure/kustomization.yaml'}
+        for path in paths
+    )
     flags = {
         "unit_tests": bool(patterns) or ci_tests or gitea_tests,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
-        "manifests": full or any(
+        "internal_dns": internal_dns,
+        "manifests": internal_dns or any(
             path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS
