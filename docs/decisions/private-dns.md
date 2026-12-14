@@ -1,6 +1,6 @@
 # Shared private DNS for certificate-backed Kubernetes services
 
-- Status **implemented and staged**. Production activation and independent acceptance are pending.
+- Status **implemented; resolver-only enrollment proposed**. Live activation and independent acceptance are pending.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS architecture**.
 - Operations [Private DNS runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/private-dns.md).
@@ -21,4 +21,4 @@ cert-manager and Let's Encrypt DNS-01 remain responsible for public trust. Publi
 
 ## Rollout boundary
 
-The [staged Flux composition](https://github.com/RovxBot/homelab-infra/tree/main/infra/internal-dns/flux) applies the namespace, service account and Cilium policy after Cilium and Kyverno are Ready. The resolver waits for that foundation and reports Deployment readiness. The composition stays outside the active production root in phase one. Production approval, datapath qualification and first-consumer opt-in are separate changes. MCP migration, transparent cluster-wide forwarding and LAN or WireGuard integration need their own design and acceptance.
+The [Flux composition](https://github.com/RovxBot/homelab-infra/tree/main/infra/internal-dns/flux) applies the namespace, service account and Cilium policy after Cilium and Kyverno are Ready. The resolver waits for that foundation and reports Deployment readiness. Phase two enrolls only these two owners in the production root. Production acceptance, datapath qualification and first-consumer opt-in are separate gates. No consumer DNS overrides are included. MCP migration, transparent cluster-wide forwarding and LAN or WireGuard integration need their own design and acceptance.
