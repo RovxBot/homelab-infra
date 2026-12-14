@@ -115,6 +115,7 @@ class AssuranceProfileTest(unittest.TestCase):
         self.assertIn('../../secrets/kyverno-policy-assurance-zabbix.enc.yaml', production['resources'])
         flux = yaml.safe_load((ROOT / 'clusters/home/infrastructure/kyverno-policies-kustomization.yaml').read_text())
         self.assertEqual(flux['spec']['decryption'], {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
+        self.assertIn({'name': 'cilium'}, flux['spec']['dependsOn'])
 
 
 if __name__ == '__main__':
