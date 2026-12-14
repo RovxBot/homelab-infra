@@ -72,6 +72,9 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_zabbix_infrastructure.py',
         'scripts/tests/fixtures/zabbix/infrastructure_sources.py',
         'scripts/tests/fixtures/zabbix/qualify_infrastructure.py',
+        'scripts/zabbix/build_stackrox_profile.py',
+        'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
+        'scripts/tests/test_zabbix_stackrox.py',
         'scripts/zabbix/build_access_bundle.py',
         'scripts/zabbix/qualify_usage_sources.py',
         'scripts/tests/fixtures/zabbix/build_usage_template.py',
@@ -164,6 +167,8 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'ops/kubelet-serving-trust/canary/'): ['test_zabbix*.py'],
         ('infra/cilium/helmrelease.yaml', 'infra/kyverno/helmrelease.yaml',
          'infra/kyverno/automation/policy-assurance.yaml'): ['test_zabbix_kyverno.py'],
+        ('infra/stackrox/monitoring/zabbix/', 'infra/stackrox/foundation/network.yaml'):
+            ['test_zabbix_stackrox.py'],
         ('infra/kyverno/assurance-zabbix/', 'infra/kyverno/automation/'):
             ['test_zabbix_kyverno_assurance.py'],
         ('apps/koito/',): ['test_koito*.py'],
