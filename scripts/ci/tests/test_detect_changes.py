@@ -246,8 +246,24 @@ class CheckSelectionTests(unittest.TestCase):
             {"manifests", "workflows"},
         )
 
+    def test_internal_dns_qualification_tracks_staged_and_active_inputs(self):
+        for path in (
+            "infra/internal-dns/resolver/private-rewrites.conf",
+            "infra/internal-dns/flux/kustomizations.yaml",
+            "scripts/ci/internal-dns/qualify.py",
+            "scripts/ci/internal-dns/admission.sh",
+            "infra/cloudflared-mcp/deployment.yaml",
+            "infra/cilium/ocirepository.yaml",
+            "clusters/home/kustomization.yaml",
+            "clusters/home/infrastructure/kustomization.yaml",
+        ):
+            with self.subTest(path=path):
+                checks = self.selected([path])
+                self.assertTrue({"manifests", "internal_dns"}.issubset(checks))
+        self.assertNotIn("internal_dns", self.selected(["apps/koito/deployment.yaml", "docs/runbooks/private-dns.md"]))
+
     def test_manual_scheduled_and_ci_changes_run_every_check(self):
-        expected = {"manifests", "public_edge", "shell", "workflows", "renovate", "terraform"}
+        expected = {"manifests", "public_edge", "shell", "workflows", "renovate", "terraform", "internal_dns"}
         self.assertEqual(self.selected([], full=True), expected)
         for path in detect.FULL_CHECK_PATHS:
             with self.subTest(path=path):

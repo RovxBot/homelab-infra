@@ -1,0 +1,48 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: internal-dns
+  namespace: internal-dns
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: internal-dns
+      io.cilium.k8s.policy.serviceaccount: internal-dns
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: zabbix
+            app: zabbix-server
+            io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+            homelab.cooked.beer/component: internal-health
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: zabbix
+            app: zabbix-server
+            io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+      toPorts:
+        - ports:
+            - {port: '9153', protocol: TCP}
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}
+            - {port: '8181', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
