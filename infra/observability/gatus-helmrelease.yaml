@@ -191,6 +191,41 @@ spec:
             - "[STATUS] == 200"
           alerts:
             - type: github
+        - name: private-dns-kubernetes
+          group: cluster
+          url: "10.96.0.53"
+          interval: 1m
+          dns:
+            query-name: kubernetes.default.svc.cluster.local.
+            query-type: A
+          conditions:
+            - "[DNS_RCODE] == NOERROR"
+            - "[BODY] == 10.96.0.1"
+          alerts:
+            - type: github
+        - name: private-dns-alias
+          group: cluster
+          url: "10.96.0.53"
+          interval: 1m
+          dns:
+            query-name: stackrox.internal.cooked.beer.
+            query-type: A
+          conditions:
+            - "[DNS_RCODE] == NOERROR"
+            - "[BODY] == pat(*.*.*.*)"
+          alerts:
+            - type: github
+        - name: private-dns-unknown
+          group: cluster
+          url: "10.96.0.53"
+          interval: 1m
+          dns:
+            query-name: reserved-monitor-nxdomain.internal.cooked.beer.
+            query-type: A
+          conditions:
+            - "[DNS_RCODE] == NXDOMAIN"
+          alerts:
+            - type: github
         - name: cluster-health
           group: cluster
           url: http://pod-report.homepage.svc.cluster.local:80/health.json
