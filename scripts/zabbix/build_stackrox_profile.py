@@ -15,10 +15,13 @@ ORIGIN = 'https://stackrox.internal.cooked.beer'
 POLL = '1m'
 FRESH = '150s'
 ASSESSMENT_MAX_AGE = 900
+# Tag unhealthy timestamps above every four-digit UTC year while keeping an
+# exact integer in Zabbix trigger arithmetic. Healthy timestamps are untagged.
+UNHEALTHY_OFFSET = 10**12
 
 ENDPOINTS = {
     'ping': ('/v1/ping', 'Central ping', 'available', 'UNSIGNED'),
-    'metadata': ('/v1/metadata', 'Central version', 'version', 'CHAR'),
+    'metadata': ('/v1/metadata', 'Central metadata', 'version', 'CHAR'),
     'database': ('/v1/database/status', 'Central database status', 'status', 'UNSIGNED'),
     'definitions': ('/v1/integrationhealth/vulndefinitions?component=SCANNER_V4',
                     'Scanner V4 definitions timestamp', 'timestamp', 'UNSIGNED'),
@@ -43,8 +46,10 @@ PARSERS = {
 var version = response.version;
 if (typeof version !== 'string' || version.length > 64 ||
     !/^v?\d+\.\d+\.\d+(?:[-+][a-zA-Z0-9.+-]+)?$/.test(version) ||
-    typeof response.releaseBuild !== 'boolean') return 'unavailable';
-return version;
+    typeof response.releaseBuild !== 'boolean') version = 'unavailable';
+var status = response.licenseStatus;
+var license = status === 'VALID' ? 1 : status === 'INVALID' || status === 'EXPIRED' ? 2 : 0;
+return JSON.stringify({version: version, license: license});
 """,
     'database': """
 if (typeof response.databaseAvailable !== 'boolean') return 0;
@@ -68,20 +73,27 @@ if (!observed) return 0;
 // Registration time is not an assessment timestamp.
 if (scanner.status === 'UNINITIALIZED') return 1;
 if (Math.floor(Date.now() / 1000) - observed >= __MAX_AGE__) return 0;
-if (scanner.status === 'UNHEALTHY') return 2;
-if (scanner.status === 'HEALTHY') return 3;
+if (scanner.status === 'UNHEALTHY') return __UNHEALTHY_OFFSET__ + observed;
+if (scanner.status === 'HEALTHY') return observed;
 return 0;
-""".replace('__MAX_AGE__', str(ASSESSMENT_MAX_AGE)),
+""".replace('__MAX_AGE__', str(ASSESSMENT_MAX_AGE)).replace('__UNHEALTHY_OFFSET__', str(UNHEALTHY_OFFSET)),
 }
-UNKNOWN = {'metadata': 'unavailable'}
+UNKNOWN = {'metadata': '{"version":"unavailable","license":0}'}
+EXTRA_ITEMS = {
+    'license': ('metadata', 'Central reported license status', 'stackrox.metadata.license'),
+    'assessment': ('scanner', 'Scanner V4 timestamp with assessment state', 'stackrox.scanner.assessment.sample'),
+}
 MAPS = {
     'ping': ('StackRox Central ping', ('Unavailable', 'Reachable')),
     'database': ('StackRox database status', ('Evidence unavailable', 'Available', 'Unavailable')),
+    'license': ('StackRox Central reported license status', ('Unknown', 'Valid', 'Invalid or expired')),
     'scanner': ('StackRox Scanner V4 assessment', ('Evidence unavailable', 'Uninitialized', 'Unhealthy', 'Healthy')),
 }
 
 
 def key(source):
+    if source in EXTRA_ITEMS:
+        return EXTRA_ITEMS[source][2]
     return 'stackrox.' + source + '.' + ENDPOINTS[source][2]
 
 
@@ -121,16 +133,31 @@ def items(source):
              'error_handler': 'CUSTOM_VALUE', 'error_handler_params': str(UNKNOWN.get(source, 0))},
         ],
     }
+    projections = {
+        'metadata': ('Central version', '$.version'),
+        'scanner': (title, f'var sample = Number(value); return sample >= {UNHEALTHY_OFFSET} ? 2 : sample > 1 ? 3 : sample;'),
+    }
+    title, projection = projections.get(source, (title, None))
+    yield dependent(source, title, kind, master, projection)
+    for extra, (parent, label, _) in EXTRA_ITEMS.items():
+        if source == parent:
+            yield dependent(extra, label, 'UNSIGNED', master, '$.license' if extra == 'license' else None)
+
+
+def dependent(source, title, kind, master, projection):
     summary = key(source)
     item = {
         'uuid': uid(summary), 'name': title, 'key': summary, 'type': 'DEPENDENT',
         'value_type': kind, 'history': '7d', 'trends': '0', 'master_item': {'key': master},
     }
+    if projection:
+        step = 'JSONPATH' if projection.startswith('$.') else 'JAVASCRIPT'
+        item['preprocessing'] = [{'type': step, 'parameters': [projection]}]
     if source in MAPS:
         item['valuemap'] = {'name': MAPS[source][0]}
     if source == 'definitions':
         item['units'] = 'unixtime'
-    yield item
+    return item
 
 
 def triggers():
@@ -146,12 +173,12 @@ def triggers():
     def last(source):
         return f'last({path(source)})'
 
-    def sustained(source, value, duration, window, samples):
+    def sustained(source, value, duration, window, samples, operator="eq"):
         item = path(source)
         # Require both elapsed time and consecutive polls. Bound the sample span
         # so pre-gap history cannot establish a failure after collection resumes.
         return (f'{fresh(source)} and count({item},{window})>={samples}'
-                f' and count({item},#{samples},"eq",{value})={samples}'
+                f' and count({item},#{samples},"{operator}",{value})={samples}'
                 f' and now()-lastclock({item},#{samples})>={duration}')
 
     def trigger(name, source, problem, recovery, priority):
@@ -165,15 +192,30 @@ def triggers():
     for source, (name, duration, window, samples, failed, healthy, priority) in {
         'ping': ('Central unavailable', 300, '7m', 6, 0, 1, 'HIGH'),
         'database': ('Central database unavailable', 300, '7m', 6, 2, 1, 'HIGH'),
-        'scanner': ('Scanner V4 integration unhealthy', 600, '12m', 11, 2, 3, 'HIGH'),
     }.items():
         problem = sustained(source, failed, duration, window, samples)
         if source == 'ping':
             problem = f'{missing(source, "5m")} or ({problem})'
         yield trigger(name, source, problem, f'{fresh(source)} and {last(source)}={healthy}', priority)
 
+    # Any still-age-valid healthy timestamp older than an unhealthy assessment
+    # must overlap its history: the unhealthy poll could only have arrived
+    # at or after that assessment. Keep a minute of margin in the lookback.
+    source = 'assessment'
+    sample = last(source)
+    yield trigger('Scanner V4 integration unhealthy', 'scanner',
+                  sustained(source, UNHEALTHY_OFFSET, 600, '12m', 11, 'ge'),
+                  f'{fresh(source)} and {sample}>1 and {sample}<{UNHEALTHY_OFFSET}'
+                  f' and {sample}<=now() and now()-{sample}<{ASSESSMENT_MAX_AGE}'
+                  f' and {sample}+{UNHEALTHY_OFFSET}>max({path(source)},{ASSESSMENT_MAX_AGE + 60}s)', 'HIGH')
+
+    source = 'license'
+    yield trigger('Central reports an invalid or expired license', source,
+                  f'{fresh(source)} and {last(source)}=2',
+                  f'{fresh(source)} and {last(source)}=1', 'WARNING')
+
     for source, label in {
-        'metadata': 'Central metadata', 'database': 'Central database',
+        'metadata': 'Central metadata', 'license': 'Central license status', 'database': 'Central database',
         'definitions': 'Scanner V4 definitions', 'scanner': 'Scanner V4 assessment',
     }.items():
         unknown = '"unavailable"' if source == 'metadata' else 0

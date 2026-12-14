@@ -48,7 +48,11 @@ class StackRoxProfileTest(unittest.TestCase):
             self.assertEqual(first['error_handler_params'], '{}')
             self.assertEqual(second['type'], 'JAVASCRIPT')
         dependents = [i for i in template['items'] if i['type'] == 'DEPENDENT']
-        self.assertCountEqual([i['master_item']['key'] for i in dependents], masters)
+        self.assertEqual({i['key']: i['master_item']['key'] for i in dependents}, {
+            **{profile.key(source): f'stackrox.{source}.http' for source in profile.ENDPOINTS},
+            'stackrox.metadata.license': 'stackrox.metadata.http',
+            'stackrox.scanner.assessment.sample': 'stackrox.scanner.http',
+        })
         self.assertTrue(all(i['history'] == '7d' and i['trends'] == '0' for i in dependents))
 
     def test_projected_states_and_timestamps(self):
@@ -65,10 +69,16 @@ class StackRoxProfileTest(unittest.TestCase):
         cases = {
             'ping': [('{"status":"ok"}', 1), ('{"status":true}', 0), ('[]', 0)],
             'metadata': [
-                ('{"version":"5.0.1","releaseBuild":true,"secret":"discard-me"}', '5.0.1'),
-                ('{"version":"5.0.1"}', 'unavailable'),
-                (json.dumps({'version': '5.0.' + '1' * 100, 'releaseBuild': True}), 'unavailable'),
-                ('not-json', 'unavailable'),
+                (json.dumps({'version': '5.0.1', 'releaseBuild': True, 'licenseStatus': state,
+                             'secret': 'discard-me'}),
+                 json.dumps({'version': '5.0.1', 'license': code}, separators=(',', ':')))
+                for state, code in (('VALID', 1), ('INVALID', 2), ('EXPIRED', 2), ('RESTARTING', 0),
+                                    ('NONE', 0), ('FUTURE_ENUM', 0), (4, 0), (None, 0))
+            ] + [
+                ('{"version":"5.0.1","licenseStatus":"VALID"}', '{"version":"unavailable","license":1}'),
+                (json.dumps({'version': '5.0.' + '1' * 100, 'releaseBuild': True}),
+                 '{"version":"unavailable","license":0}'),
+                ('not-json', '{"version":"unavailable","license":0}'),
             ],
             'database': [
                 ('{"databaseAvailable":true}', 1), ('{"databaseAvailable":false}', 2),
@@ -82,8 +92,8 @@ class StackRoxProfileTest(unittest.TestCase):
             'scanner': [
                 (json.dumps(value), expected)
                 for value, expected in (
-                    (integration(registry, scanner), 3),
-                    (integration(scanner | {'status': 'UNHEALTHY'}), 2),
+                    (integration(registry, scanner), 1797242340),
+                    (integration(scanner | {'status': 'UNHEALTHY'}), profile.UNHEALTHY_OFFSET + 1797242340),
                     (integration(scanner | {'status': 'UNINITIALIZED', 'lastTimestamp': old}), 1),
                     (integration(scanner | {'lastTimestamp': old}), 0),
                     (integration(scanner | {'status': 'UNHEALTHY', 'lastTimestamp': old}), 0),
@@ -108,17 +118,27 @@ class StackRoxProfileTest(unittest.TestCase):
 
     def test_problems_require_explicit_recovery(self):
         triggers = {t['name'].removeprefix('StackRox: '): t for t in profile.triggers()}
-        self.assertEqual(len(triggers), 10)
+        self.assertEqual(len(triggers), 12)
         for trigger in triggers.values():
             self.assertEqual(trigger['recovery_mode'], 'RECOVERY_EXPRESSION')
             self.assertIn('150s,"strict")=0', trigger['recovery_expression'])
         for name, wait, recovery in (
             ('Central unavailable', 300, 'stackrox.ping.available)=1'),
             ('Central database unavailable', 300, 'stackrox.database.status)=1'),
-            ('Scanner V4 integration unhealthy', 600, 'stackrox.scanner.assessment)=3'),
         ):
             self.assertIn(f'>={wait}', triggers[name]['expression'])
             self.assertIn(recovery, triggers[name]['recovery_expression'])
+        scanner = triggers['Scanner V4 integration unhealthy']
+        self.assertIn('>=600', scanner['expression'])
+        self.assertIn(f'#11,"ge",{profile.UNHEALTHY_OFFSET})=11', scanner['expression'])
+        self.assertIn(f'+{profile.UNHEALTHY_OFFSET}>max(', scanner['recovery_expression'])
+        self.assertIn('stackrox.scanner.assessment.sample,960s)', scanner['recovery_expression'])
+        self.assertIn('now()-last(', scanner['recovery_expression'])
+        license_alarm = triggers['Central reports an invalid or expired license']
+        self.assertIn('stackrox.metadata.license)=2', license_alarm['expression'])
+        self.assertIn('stackrox.metadata.license)=1', license_alarm['recovery_expression'])
+        self.assertIn('stackrox.metadata.license,15m,"strict")=1',
+                      triggers['Central license status evidence unavailable']['expression'])
         for hours in (24, 48):
             trigger = triggers[f'Scanner V4 definitions at least {hours}h old']
             self.assertIn(f'>={hours * 3600}', trigger['expression'])

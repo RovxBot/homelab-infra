@@ -34,15 +34,17 @@ def serve():
             age = controls.get('definitions_age', 0)
             status = controls.get('scanner', 'UNINITIALIZED')
             assessment_age = controls.get('assessment_age', 0)
+            assessment_time = controls.get('assessment_time') or (
+                now - timedelta(seconds=assessment_age)).isoformat().replace('+00:00', 'Z')
             rows = [{'name': 'Test registry', 'type': 'IMAGE_INTEGRATION', 'status': 'UNHEALTHY',
                      'id': 'discard-registry-id', 'errorMessage': 'discard-registry-detail'}]
             if status is not None:
                 rows.append({'name': 'Scanner V4', 'type': 'IMAGE_INTEGRATION', 'status': status,
-                             'lastTimestamp': (now - timedelta(seconds=assessment_age)).isoformat()
-                             .replace('+00:00', 'Z'), 'errorMessage': 'discard-scanner-detail'})
+                             'lastTimestamp': assessment_time, 'errorMessage': 'discard-scanner-detail'})
             payloads = {
                 '/v1/ping': {'status': 'ok'},
-                '/v1/metadata': {'version': '5.0.1', 'releaseBuild': True, 'detail': 'discard-build-detail'},
+                '/v1/metadata': {'version': '5.0.1', 'releaseBuild': True, 'detail': 'discard-build-detail',
+                                 'licenseStatus': controls.get('license', 'VALID')},
                 '/v1/database/status': {'databaseAvailable': controls.get('database', True)},
                 DEFINITIONS: {'lastUpdatedTimestamp': (now - timedelta(seconds=age)).isoformat()
                               .replace('+00:00', 'Z')},
@@ -110,7 +112,8 @@ def qualify(work, web, profile, wait):
     wait(ready)
     session = api('user.login', {'username': 'Admin', 'password': 'zabbix'})
     rules = {k: {'createMissing': True, 'updateExisting': True}
-             for k in ('template_groups', 'templates', 'items', 'triggers', 'valueMaps')}
+             for k in ('templates', 'items', 'triggers', 'valueMaps')}
+    rules['template_groups'] = {'createMissing': True, 'updateExisting': False}
 
     def import_profile(export):
         assert api('configuration.import', {
@@ -122,11 +125,10 @@ def qualify(work, web, profile, wait):
 
     exact = profile.build()
     print('Exact export SHA-256 ' + hashlib.sha256(profile.serialize(exact).encode()).hexdigest(), flush=True)
-    import_profile(exact)
-    import_profile(exact)
-    added = template(profile.TEMPLATE)
     baseline = copy.deepcopy(exact)
     del baseline['zabbix_export']['triggers']
+    baseline_uuid = profile.uid('stackrox-fixture-existing-group')
+    baseline['zabbix_export']['template_groups'][0]['uuid'] = baseline_uuid
     baseline['zabbix_export']['templates'] = [{
         'uuid': profile.uid('stackrox-fixture-baseline'), 'template': 'Existing cluster template',
         'name': 'Existing cluster template', 'groups': [{'name': profile.GROUP}],
@@ -144,7 +146,25 @@ def qualify(work, web, profile, wait):
         return api('item.get', {'hostids': host, 'filter': {'key_': [key]},
                                 'output': ['itemid', 'type', 'lastvalue', 'lastclock']})[0]
 
+    def template_group():
+        result, = api('templategroup.get', {'filter': {'name': [profile.GROUP]},
+                                           'output': ['groupid', 'name', 'uuid']})
+        return result
+
+    shared = template_group()
+    assert shared['uuid'] == baseline_uuid
+    assert shared['uuid'] != exact['zabbix_export']['template_groups'][0]['uuid']
     seed = wait(lambda: (value := item('fixture.workload'))['lastvalue'] == '42' and value)
+    def assert_baseline():
+        assert template_group() == shared
+        assert template('Existing cluster template') == existing
+        assert item('fixture.workload')['itemid'] == seed['itemid']
+        assert api('history.get', {'history': 3, 'itemids': [seed['itemid']],
+                                   'time_till': int(seed['lastclock'])})
+
+    import_profile(exact)
+    assert_baseline()
+    added = template(profile.TEMPLATE)
     api('usermacro.create', {'hostid': host, 'macro': profile.TOKEN, 'type': 1,
                              'value': (work / 'token').read_text()})
     api('usermacro.create', {'hostid': host, 'macro': profile.URL, 'value': TEST_URL})
@@ -152,9 +172,8 @@ def qualify(work, web, profile, wait):
     import_profile(exact)
     linked = api('host.get', {'hostids': [host], 'selectParentTemplates': ['templateid']})[0]
     assert {t['templateid'] for t in linked['parentTemplates']} == {existing, added}
-    assert item('fixture.workload')['itemid'] == seed['itemid']
-    assert api('history.get', {'history': 3, 'itemids': [seed['itemid']],
-                               'time_till': int(seed['lastclock'])})
+    assert template(profile.TEMPLATE) == added
+    assert_baseline()
 
     fast = copy.deepcopy(exact)
     for check in fast['zabbix_export']['templates'][0]['items']:
@@ -205,10 +224,12 @@ def qualify(work, web, profile, wait):
     defs_high = 'Scanner V4 definitions at least 48h old'
     metadata_missing = 'Central metadata evidence unavailable'
     db_missing = 'Central database evidence unavailable'
+    license_invalid = 'Central reports an invalid or expired license'
+    license_missing = 'Central license status evidence unavailable'
     defs_missing = 'Scanner V4 definitions evidence unavailable'
     scanner_missing = 'Scanner V4 assessment evidence unavailable'
 
-    values(ping=1, metadata='5.0.1', database=1, scanner=1)
+    values(ping=1, metadata='5.0.1', license=1, database=1, scanner=1, assessment=1)
     wait(lambda: int(item(profile.key('definitions'))['lastvalue'] or '0') > 0)
     alarm(uninitialized)
     assert problems() == {uninitialized}
@@ -216,16 +237,46 @@ def qualify(work, web, profile, wait):
         item('stackrox.' + source + '.http')['itemid'] for source in profile.ENDPOINTS]})
     print('Additive import, verified TLS, bounded ingestion and uninitialized state passed.', flush=True)
 
-    control(database=False, scanner='UNHEALTHY', definitions_age=25 * 3600,
+    unhealthy_time = datetime.now(timezone.utc).replace(microsecond=0)
+    unhealthy_timestamp = unhealthy_time.isoformat().replace('+00:00', 'Z')
+    control(database=False, scanner='UNHEALTHY', assessment_time=unhealthy_timestamp,
+            license='INVALID', definitions_age=25 * 3600,
             responses={'/v1/ping': (503, '{"status":"ok"}')})
-    values(ping=0, database=2, scanner=2)
+    values(ping=0, database=2, scanner=2, license=2,
+           assessment=profile.UNHEALTHY_OFFSET + int(unhealthy_time.timestamp()))
     alarm(defs_warning)
     assert defs_high not in problems()
-    alarm(ping_bad, database_bad, scanner_bad)
+    alarm(ping_bad, database_bad, scanner_bad, license_invalid)
     cleared(uninitialized)
-    control(database=False, scanner='UNHEALTHY', definitions_age=49 * 3600)
+    control(database=False, scanner='UNHEALTHY', assessment_time=unhealthy_timestamp,
+            license='EXPIRED', definitions_age=49 * 3600)
+    values(ping=1, database=2, scanner=2, license=2)
     alarm(defs_high)
     cleared(ping_bad)
+
+    # Schedule the native HTTP masters away from the qualification window while
+    # leaving the items and triggers enabled. The dependents receive no samples.
+    masters = api('item.get', {'templateids': [added], 'filter': {'type': 19},
+                               'output': ['itemid', 'delay']})
+    assert len(masters) == len(profile.ENDPOINTS)
+    next_hour = (datetime.now(timezone.utc) + timedelta(hours=2)).hour
+    for master in masters:
+        api('item.update', {'itemid': master['itemid'], 'delay': f'0;h{next_hour}m0s0'})
+    sources = (*profile.ENDPOINTS, *profile.EXTRA_ITEMS)
+
+    def sample_clocks():
+        return {source: int(item(profile.key(source))['lastclock']) for source in sources}
+
+    clocks = wait(lambda: (current := sample_clocks()) and time.time() - max(current.values()) > 12
+                  and current)
+    freshness = (ping_bad, metadata_missing, license_missing, db_missing, defs_missing, scanner_missing)
+    alarm(*freshness)
+    assert sample_clocks() == clocks
+    gap = int(time.time()) - max(clocks.values())
+    assert gap >= 80
+    retained(database_bad, scanner_bad, defs_warning, defs_high, license_invalid)
+    print(f'Native no-data gap of {gap}s across seven dependents opened six freshness problems '
+          'and retained five confirmed problems.', flush=True)
 
     # Bodies that look successful must be ignored when the HTTP status is wrong.
     control(scanner='UNINITIALIZED', assessment_age=10000, responses={
@@ -233,26 +284,37 @@ def qualify(work, web, profile, wait):
         '/v1/database/status': (403, '{"databaseAvailable":true}'),
         DEFINITIONS: (200, '{"lastUpdatedTimestamp":"2099-01-01T00:00:00Z"}'),
     })
-    values(metadata='unavailable', database=0, definitions=0, scanner=1)
-    alarm(uninitialized, metadata_missing, db_missing, defs_missing)
+    for master in masters:
+        api('item.update', master)
+    values(ping=1, metadata='unavailable', license=0, database=0, definitions=0, scanner=1)
+    cleared(ping_bad, scanner_missing)
+    alarm(uninitialized, metadata_missing, license_missing, db_missing, defs_missing)
     retained(database_bad, scanner_bad, defs_warning, defs_high)
 
-    control(scanner='HEALTHY', assessment_age=901, definitions_age=25 * 3600,
+    control(scanner='HEALTHY', assessment_age=901, license='FUTURE_ENUM', definitions_age=25 * 3600,
             responses={'/v1/database/status': (200, '{"databaseAvailable":"true"}')})
-    values(database=0, scanner=0)
+    values(database=0, scanner=0, license=0, metadata='5.0.1')
     cleared(defs_missing, metadata_missing)
     retained(uninitialized, scanner_bad, database_bad, defs_warning, defs_high)
     alarm(scanner_missing)
     retained(uninitialized, scanner_bad)
-    control(scanner=None)
-    values(scanner=0, database=1)
+    control(scanner=None, license=None)
+    values(scanner=0, database=1, license=0)
     cleared(database_bad, db_missing, defs_warning, defs_high)
     retained(scanner_bad, uninitialized, scanner_missing)
+    for seconds in (-1, 0):
+        observed = unhealthy_time + timedelta(seconds=seconds)
+        control(scanner='HEALTHY', assessment_time=observed.isoformat().replace('+00:00', 'Z'),
+                license='FUTURE_ENUM')
+        values(scanner=3, assessment=int(observed.timestamp()), license=0)
+        cleared(uninitialized, scanner_missing)
+        retained(scanner_bad, license_invalid, license_missing)
     control(scanner='HEALTHY')
-    values(scanner=3)
-    cleared(scanner_bad, uninitialized, scanner_missing)
+    values(scanner=3, license=1)
+    cleared(scanner_bad, license_invalid, license_missing)
     assert problems() == set()
-    print('Native HTTP errors, malformed and stale evidence, failure timing and recovery passed.', flush=True)
+    print('Native HTTP errors, malformed and stale evidence, older and equal scanner timestamps, '
+          'license states, and fresh positive recovery passed.', flush=True)
 
     # The same trusted server reached under a name missing from the certificate fails closed.
     macro = api('usermacro.get', {'hostids': [host], 'filter': {'macro': [profile.URL]}})[0]
