@@ -263,6 +263,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': (
             'zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile',
             'zabbix/build_kyverno_profile', 'zabbix/build_kyverno_assurance_profile',
+            'zabbix/build_stackrox_profile',
             'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
@@ -277,7 +278,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': {
             'test_zabbix_kubernetes', 'test_zabbix_access',
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
-            'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance',
+            'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance', 'test_zabbix_stackrox',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -332,6 +333,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'scripts/zabbix/kyverno_discovery.js',
                 'scripts/zabbix/kyverno_snapshot.js',
                 'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
+                'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
                 'scripts/zabbix/kyverno_assurance_snapshot.js',
                 'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance.py',
                 'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance_cilium.sh',

@@ -1,0 +1,17 @@
+# Staged RFC 6902 patch for stackrox/stackrox. At activation, put this
+# rule in foundation/network.yaml so a Git revert removes it in place.
+- op: add
+  path: /specs/-
+  value:
+    endpointSelector:
+      matchLabels:
+        app: central
+        io.cilium.k8s.policy.serviceaccount: central
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: zabbix
+              app: zabbix-server
+              io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
