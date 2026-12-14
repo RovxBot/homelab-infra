@@ -1,6 +1,6 @@
 # Operate the shared private DNS resolver
 
-- Status **implemented; resolver-only enrollment proposed**. Run production procedures only after the corresponding rollout approval.
+- Status **deployed; functional DNS, single-replica eviction and configuration rollout/revert qualified**. Independent monitoring and consumer adoption pending.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS operations**.
 - Architecture [Shared private DNS decision](https://github.com/RovxBot/homelab-infra/blob/main/docs/decisions/private-dns.md).
@@ -62,6 +62,10 @@ Expect both allocation lookups to be empty at first activation. A collision bloc
 
    Repeat A and AAAA over both transports. Compare with the Service target via `kube-dns`, expecting NODATA for AAAA on IPv4-only Services. Confirm the private query and answer owners match, and ordinary answers agree with kube-dns. Confirm that unmapped names stay local using scoped DNS observation or Cilium flow evidence. Run a Git-owned configuration rollout and revert. In an approved disruption window, verify DNS continues with one replica unavailable and recovers to two. Verify recovery and independent management access before removing the test resources and temporary policy through Git.
 4. In separately reviewed monitoring and first-consumer changes, establish Gatus DNS checks against the literal resolver ClusterIP while Gatus keeps its existing default DNS. Configure Zabbix to track resolver replica and endpoint availability, DNS response codes and forward health, with freshness checks and observed alert and recovery. Then opt in only the approved Zabbix server workload using the stable address and its captured search domains and `ndots`. Check search-expanded queries against the current Talos configuration, which terminates names under `cluster.local` locally. Review any additional search domains before opt-in. Verify ordinary DB, Kubernetes API, kube-state-metrics and MCP connectivity and the exact HTTPS hostname with normal TLS checks. Review the Cilium path to Central TCP 8443 and a denied identity. StackRox credentials, monitoring ingestion and the existing recovery and Collector gates follow their respective tracking issues. [StackRox ingestion #2345](https://github.com/RovxBot/homelab-infra/issues/2345)
+
+## Independent monitoring
+
+Gatus retains its default Kubernetes resolver; three cluster-group DNS checks query the literal shared resolver address every minute. The Kubernetes API Service check requires its stable address, the private alias check requires NOERROR and an IPv4-shaped answer without hardcoding the application Service IP, and the reserved negative name requires NXDOMAIN. Reserve `reserved-monitor-nxdomain.internal.cooked.beer.` for negative monitoring; do not onboard it as an application alias. The alias check is availability/answer-shape evidence, not proof that its target address matches Central. The live qualification matrix verifies exact address ownership separately. Gatus v5.34.0 DNS condition syntax is documented in its [pinned example](https://github.com/TwiN/gatus/blob/v5.34.0/config.yaml). Use the existing GitHub alert/recovery thresholds (three failures, two successes). Verify fresh results for all three and existing endpoints before accepting. Qualify alert/recovery with a separately reviewed bounded fixture; do not disrupt production DNS for an alert test. Zabbix replica/endpoint, forward-health and freshness monitoring remains a separate change. No consumer resolver overrides or new persistent components.
 
 ## Monitoring and recovery
 
