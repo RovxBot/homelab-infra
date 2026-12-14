@@ -1,6 +1,6 @@
 # Shared private DNS for certificate-backed Kubernetes services
 
-- Status **implemented; resolver-only enrollment proposed**. Live activation and independent acceptance are pending.
+- Status **deployed; functional DNS, single-replica eviction and configuration rollback qualified**. Monitoring, correlated verdict/leakage evidence and consumer adoption pending.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS architecture**.
 - Operations [Private DNS runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/private-dns.md).
