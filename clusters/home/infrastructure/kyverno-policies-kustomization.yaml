@@ -8,6 +8,10 @@ spec:
   timeout: 10m
   path: ./infra/kyverno-policies
   prune: true
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
   dependsOn:
   - name: infrastructure
   sourceRef:
