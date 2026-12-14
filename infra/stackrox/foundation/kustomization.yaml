@@ -5,8 +5,8 @@ resources:
   - guard.yaml
   - exceptions.yaml
   - network.yaml
-  # Console stage only, after verifying the edge and origin.
-  # - ../access/origin-policy.yaml
+  # Console allow is in network.yaml; revert that rule to revoke it.
+  # The staged access/origin-policy.yaml is retained as design reference.
 # SecuredCluster stage only, after verifying the fail-closed Pod policy and owner approval.
 # Add collector-exception.yaml to resources and update the assurance inventory at that gate.
 # patches:
