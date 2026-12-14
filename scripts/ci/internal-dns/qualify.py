@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the staged DNS bundle and exercise the deployed CoreDNS image in Docker."""
+"""Render the DNS bundle and exercise the deployed CoreDNS image in Docker."""
 from __future__ import annotations
 
 import argparse
@@ -66,9 +66,16 @@ def contract():
     flux = render(BUNDLE / "flux")
     production = render(ROOT / "clusters/home")
     active_infrastructure = render(ROOT / "clusters/home/infrastructure")
+    # Only the two reviewed Flux owners may enter the production root.
+    # Their child resources must not also be owned by the infrastructure root.
+    assert set(flux) == {("Kustomization", "internal-dns-foundation"), ("Kustomization", "internal-dns")}
+    enrolled = {key: doc for key, doc in production.items()
+                if doc["metadata"].get("namespace") == "internal-dns"
+                or doc["metadata"]["name"].startswith("internal-dns")}
+    assert enrolled == flux
     assert all(doc["metadata"].get("namespace") != "internal-dns"
                and not doc["metadata"]["name"].startswith("internal-dns")
-               for doc in (*production.values(), *active_infrastructure.values()))
+               for doc in active_infrastructure.values())
 
     for name, deps in (("internal-dns-foundation", {"cilium", "kyverno-policies"}),
                        ("internal-dns", {"internal-dns-foundation"})):
@@ -162,7 +169,7 @@ def contract():
         assert new_name != config_name and updated["ConfigMap", new_name]["immutable"]
         source.write_text(rewrites)
         assert render(candidate) == resolver
-    print("Staged Flux, DNS mapping, Cilium identity and Kubernetes Service contracts passed.")
+    print("Enrolled Flux, DNS mapping, Cilium identity and Kubernetes Service contracts passed.")
     return pod, container, config["data"]
 
 

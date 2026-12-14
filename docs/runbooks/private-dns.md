@@ -1,6 +1,6 @@
 # Operate the shared private DNS resolver
 
-- Status **implemented and staged**. Run production procedures only after the corresponding rollout approval.
+- Status **implemented; resolver-only enrollment proposed**. Run production procedures only after the corresponding rollout approval.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS operations**.
 - Architecture [Shared private DNS decision](https://github.com/RovxBot/homelab-infra/blob/main/docs/decisions/private-dns.md).
@@ -39,7 +39,7 @@ Expect both allocation lookups to be empty at first activation. A collision bloc
 
 ## Activate and qualify the resolver
 
-1. Obtain approval for a resolver-only activation PR. Repeat the IP and upstream checks and capture baseline Flux and kube-dns readiness. Add `../../infra/internal-dns/flux` to `clusters/home/kustomization.yaml`. Update the phase-one staging regression to assert that the two intended Flux objects are the only production composition additions. Render the root, foundation and resolver; review the production diff and require successful Repo Checks.
+1. Obtain approval for a resolver-only activation PR. Repeat the IP and upstream checks and capture baseline Flux and kube-dns readiness. The resolver-only enrollment PR adds `../../infra/internal-dns/flux` to `clusters/home/kustomization.yaml` and changes the staging regression to require exactly the two dedicated Flux owners, with no duplicate infrastructure ownership. Render the root, foundation and resolver; review the production diff and require successful Repo Checks.
 2. After the approved merge, confirm the foundation and resolver reconcile and every previously Ready Flux Kustomization remains Ready. Confirm the Deployment has two Ready replicas on different hostnames, the PDB allows one disruption while both are healthy, the Service has both endpoints, and the namespace is restricted. Verify Talos kube-dns and the MCP connector still pass their existing health checks.
 
    ```sh

@@ -38,6 +38,7 @@ resources:
   - ../../infra/stackrox/flux/operator.yaml
   - ../../infra/stackrox/flux/certificates.yaml
   - ../../infra/stackrox/flux/central.yaml
+  - ../../infra/internal-dns/flux
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.
