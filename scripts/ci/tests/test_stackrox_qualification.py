@@ -73,6 +73,42 @@ class StackRoxTest(unittest.TestCase):
             self.assertEqual(stages['stackrox-' + stage]['decryption'],
                              {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
 
+    def test_console_route_and_network_scope(self):
+        config = yaml.safe_load((ROOT / 'infra/cloudflared/config.yaml').read_text())
+        routes = config['ingress']
+        self.assertEqual(routes[-1], {'service': 'http_status:404'})
+        self.assertEqual([r for r in routes if r.get('hostname') == 'stackrox.cooked.beer'], [{
+            'hostname': 'stackrox.cooked.beer',
+            'service': 'https://central.stackrox.svc.cluster.local:443',
+            'originRequest': {
+                'originServerName': 'stackrox.internal.cooked.beer',
+                'httpHostHeader': 'stackrox.cooked.beer',
+                'noTLSVerify': False,
+            },
+        }])
+        policy = yaml.safe_load((ROOT / 'infra/cloudflared/networkpolicies.yaml').read_text())
+        rules = [r for r in policy['spec']['egress']
+                 if any(t.get('namespaceSelector', {}).get('matchLabels', {}).get(
+                     'kubernetes.io/metadata.name') == 'stackrox' for t in r.get('to', []))]
+        self.assertEqual(rules, [{
+            'to': [{'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': 'stackrox'}},
+                    'podSelector': {'matchLabels': {'app': 'central'}}}],
+            'ports': [{'port': 8443, 'protocol': 'TCP'}],
+        }])
+        central_policy = next(d for d in self.objects if d['kind'] == 'CiliumNetworkPolicy'
+                              and d['metadata']['name'] == 'stackrox')
+        rules = [r for r in central_policy['specs']
+                 if any(t.get('matchLabels', {}).get('io.kubernetes.pod.namespace') == 'cloudflared'
+                        for i in r.get('ingress', []) for t in i.get('fromEndpoints', []))]
+        self.assertEqual(rules, [{
+            'endpointSelector': {'matchLabels': {
+                'app': 'central', 'io.cilium.k8s.policy.serviceaccount': 'central'}},
+            'ingress': [{'fromEndpoints': [{'matchLabels': {
+                'io.kubernetes.pod.namespace': 'cloudflared', 'app': 'cloudflared'}}],
+                'toPorts': [{'ports': [{'port': '8443', 'protocol': 'TCP'}]}]}],
+        }])
+        self.assertFalse(any(d['metadata']['name'] == 'stackrox-console' for d in self.objects))
+
     def test_api_issuer_egress_is_exact(self):
         policy = next(d for d in self.objects if d['kind'] == 'CiliumNetworkPolicy'
                       and d['metadata']['name'] == 'stackrox')
