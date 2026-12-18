@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""Qualify the pinned Gatus binary on an isolated Docker network, no cluster/API access."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
+import json
+from pathlib import Path
+import re
+import socket
+import socketserver
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+import uuid
+
+DNS_PORT = 5353
+API_PORT = 8081
+API_PATH = "/api/v3/repos/fixture/private-dns/issues"
+TOKEN = "synthetic-fixture-only"
+# First short failure streak must reset; fail 5–8, then an interrupted
+# recovery at 9/10, and two adjacent successes at 11/12. Check no duplicate.
+SEQUENCE = (True, False, False, True, False, False, False, False,
+            True, False, True, True, True)
+ENDPOINTS = {
+    "private-dns-kubernetes": ("kubernetes.default.svc.cluster.local.",
+                               ["[DNS_RCODE] == NOERROR", "[BODY] == 10.96.0.1"]),
+    "private-dns-alias": ("stackrox.internal.cooked.beer.",
+                         ["[DNS_RCODE] == NOERROR", "[BODY] == pat(*.*.*.*)"]),
+    "private-dns-unknown": ("reserved-monitor-nxdomain.internal.cooked.beer.",
+                           ["[DNS_RCODE] == NXDOMAIN"]),
+}
+QUERY_NAMES = {qname: name for name, (qname, _) in ENDPOINTS.items()}
+TITLES = {f"alert(gatus): cluster/{name}": name for name in ENDPOINTS}
+DECOY = {"number": 999, "title": "alert(gatus): cluster/private-dns-unrelated", "state": "open"}
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def build_config(mock_ip):
+    """Copy only reviewed monitoring fields, replacing destinations before startup."""
+    import yaml  # Host only; the internal mock image needs no external packages.
+
+    address = ipaddress.IPv4Address(mock_ip)
+    if not address.is_private or address.is_loopback or address.is_link_local:
+        raise ValueError("Fixture destination must be an isolated container IPv4 address")
+    root = Path(__file__).resolve().parents[3]
+    values = yaml.safe_load((root / "infra/observability/gatus-helmrelease.yaml").read_text())["spec"]["values"]
+    image = values["image"]
+    if image["tag"] != "v5.34.0" or image.get("repository", "twinproduction/gatus") != "twinproduction/gatus":
+        raise ValueError("Review Gatus image changes before qualifying")
+    if not re.fullmatch(r"[a-f0-9]{64}", image["sha"]):
+        raise ValueError("Gatus image must be pinned by digest")
+    gatus = f"twinproduction/gatus:{image['tag']}@sha256:{image['sha']}"
+    config = values["config"]
+    require(config["storage"] == {"type": "sqlite", "path": "/data/data.db"}, "Review storage changes")
+    github = config["alerting"]["github"]
+    require(set(github) == {"repository-url", "token", "default-alert"}, "Review GitHub provider changes")
+    defaults = github["default-alert"]
+    require(defaults["failure-threshold"] == 3 and defaults["success-threshold"] == 2
+            and defaults["send-on-resolved"] is True, "Review alert threshold changes")
+    require(set(defaults) == {"description", "failure-threshold", "success-threshold", "send-on-resolved"},
+            "Review added alert features")
+    candidates = [ep for ep in config["endpoints"] if ep["name"].startswith("private-dns-")]
+    require(len(candidates) == len(ENDPOINTS) and {ep["name"] for ep in candidates} == set(ENDPOINTS),
+            "Review changes to the set of monitored private-DNS names")
+    endpoints = []
+    for ep in candidates:
+        qname, conditions = ENDPOINTS[ep["name"]]
+        require(ep == {
+            "name": ep["name"], "group": "cluster", "url": "10.96.0.53",
+            "interval": "1m", "dns": {"query-name": qname, "query-type": "A"},
+            "conditions": conditions, "alerts": [{"type": "github"}],
+        }, f"Review changed private-DNS endpoint: {ep['name']}")
+        candidate = deepcopy(ep)
+        candidate["url"] = f"{address}:{DNS_PORT}"
+        candidate["interval"] = "2s"
+        endpoints.append(candidate)
+    isolated = {
+        "storage": deepcopy(config["storage"]),
+        "web": {"port": 8080},
+        "alerting": {"github": {
+            "repository-url": f"http://{address}:{API_PORT}/fixture/private-dns",
+            "token": TOKEN,
+            "default-alert": deepcopy(defaults),
+        }},
+        "endpoints": endpoints,
+    }
+    helper = yaml.safe_load((root / "infra/observability/gatus-github-issue-sync-cronjob.yaml").read_text())
+    mock = helper["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
+    if not re.fullmatch(r"python:[\w.\-]+@sha256:[a-f0-9]{64}", mock):
+        raise ValueError("Fixture helper must reuse a pinned Python image")
+    return gatus, mock, isolated
+
+
+def question(packet):
+    """Validate the one uncompressed IN/A question generated by Gatus."""
+    if len(packet) < 17:
+        raise ValueError("Short DNS request")
+    identity, flags, qd, an, ns, ar = struct.unpack("!6H", packet[:12])
+    if flags & 0x8000 or flags & 0x7800 or (qd, an, ns, ar) != (1, 0, 0, 0):
+        raise ValueError("Unexpected DNS header")
+    cursor = 12
+    labels = []
+    while True:
+        if cursor >= len(packet):
+            raise ValueError("Truncated DNS name")
+        length = packet[cursor]
+        cursor += 1
+        if length == 0:
+            break
+        if length > 63 or cursor + length > len(packet):
+            raise ValueError("Invalid DNS label")
+        labels.append(packet[cursor:cursor + length].decode("ascii").lower())
+        cursor += length
+    if len(packet) != cursor + 4 or struct.unpack("!HH", packet[cursor:]) != (1, 1):
+        raise ValueError("Expected exact IN/A question")
+    qname = ".".join(labels) + "."
+    if qname not in QUERY_NAMES:
+        raise ValueError("Unexpected DNS question")
+    return identity, flags, QUERY_NAMES[qname]
+
+
+def response_values(name, step):
+    # Positive checks fail on a wrong answer/empty answer as well as SERVFAIL;
+    # the negative check must distinguish expected NXDOMAIN from SERVFAIL and
+    # an unexpectedly existing name. No production address is contacted.
+    healthy = step > len(SEQUENCE) or SEQUENCE[step - 1]
+    if healthy:
+        if name == "private-dns-unknown":
+            return 3, None
+        return 0, "10.96.0.1" if name == "private-dns-kubernetes" else "192.0.2.20"
+    if step in (3, 7):
+        return 2, None  # SERVFAIL
+    if step == 8:
+        return 5, None  # REFUSED
+    if name == "private-dns-kubernetes":
+        return 0, "192.0.2.99"
+    if name == "private-dns-alias":
+        return (0, None) if step in (2, 6) else (3, None)
+    return 0, "192.0.2.99"
+
+
+def response(packet, step):
+    identity, flags, name = question(packet)
+    rcode, address = response_values(name, step)
+    answer = b""
+    if address:
+        answer = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 0, 4) + socket.inet_aton(address)
+    # QR, retain RD, set RA, no TC, original question and optional A answer.
+    header = struct.pack("!6H", identity, 0x8080 | (flags & 0x0100) | rcode,
+                         1, bool(answer), 0, 0)
+    return header + packet[12:] + answer
+
+
+class State:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.counts = Counter()
+        self.issues = {999: deepcopy(DECOY)}
+        self.events = []
+        self.errors = []
+        self.next_number = 1
+
+    def dns(self, packet):
+        _, _, name = question(packet)
+        with self.lock:
+            self.counts[name] += 1
+            return response(packet, self.counts[name])
+
+    def fail(self, message):
+        with self.lock:
+            # Bounded diagnostic history; any error fails qualification.
+            if len(self.errors) < 20:
+                self.errors.append(str(message))
+
+    def api(self, method, path, query, body):
+        with self.lock:
+            if method == "GET" and path == "/api/v3/user":
+                return 200, {"login": "fixture"}
+            if path == API_PATH and method == "POST":
+                name = TITLES.get(body.get("title"))
+                if not name or self.counts[name] != 7:
+                    raise ValueError("Incident not created at exactly the third consecutive failure")
+                if not isinstance(body.get("body"), str) or "failed 3 time(s)" not in body["body"]:
+                    raise ValueError("Unexpected incident description")
+                if any(issue["title"] == body["title"] for issue in self.issues.values()):
+                    raise ValueError("Duplicate incident")
+                number = self.next_number
+                self.next_number += 1
+                self.issues[number] = {"number": number, "title": body["title"], "state": "open"}
+                self.events.append({"kind": "create", "name": name, "step": self.counts[name], "number": number})
+                return 201, self.issues[number].copy()
+            if path == API_PATH and method == "GET":
+                if query.get("creator") != ["fixture"] or query.get("state") != ["open"]:
+                    raise ValueError("Native provider lost creator/open filters")
+                return 200, [issue.copy() for issue in self.issues.values() if issue["state"] == "open"]
+            if method == "PATCH" and path.startswith(API_PATH + "/"):
+                number = int(path.rsplit("/", 1)[-1])
+                issue = self.issues.get(number)
+                name = TITLES.get(issue["title"]) if issue else None
+                if not name or issue["state"] != "open" or self.counts[name] != 12:
+                    raise ValueError("Unexpected recovery target or premature/late closure")
+                if body != {"state": "closed"}:
+                    raise ValueError("Closure must not overwrite diagnostics")
+                issue["state"] = "closed"
+                self.events.append({"kind": "close", "name": name, "step": self.counts[name], "number": number})
+                return 200, issue.copy()
+            raise ValueError(f"Unexpected mock API request: {method} {path}")
+
+    def report(self):
+        with self.lock:
+            return {"counts": dict(self.counts), "events": list(self.events), "errors": list(self.errors),
+                    "issues": [issue.copy() for issue in self.issues.values()]}
+
+
+def serve():
+    state = State()
+
+    class DNSHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            data, sock = self.request
+            try:
+                sock.sendto(state.dns(data), self.client_address)
+            except (ValueError, OSError, UnicodeError) as error:
+                state.fail(error)
+
+    class APIHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def handle_request(self):
+            path = urlsplit(self.path)
+            try:
+                if self.command == "GET" and path.path == "/fixture/status":
+                    status, result = 200, state.report()
+                else:
+                    if self.headers.get("Authorization") != "Bearer " + TOKEN:
+                        raise ValueError("Expected synthetic fixture authentication")
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 <= size <= 65536:
+                        raise ValueError("Unexpected API payload size")
+                    body = json.loads(self.rfile.read(size)) if size else {}
+                    status, result = state.api(self.command, path.path, parse_qs(path.query), body)
+            except (ValueError, TypeError, KeyError) as error:
+                state.fail(error)
+                status, result = 400, {"message": "Fixture request rejected"}
+            payload = json.dumps(result).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        do_GET = do_POST = do_PATCH = handle_request
+
+    with socketserver.UDPServer(("0.0.0.0", DNS_PORT), DNSHandler) as resolver, \
+            ThreadingHTTPServer(("0.0.0.0", API_PORT), APIHandler) as api:
+        thread = threading.Thread(target=resolver.serve_forever, daemon=True)
+        thread.start()
+        api.serve_forever()
+
+
+def assert_report(mock, statuses):
+    if mock["errors"]:
+        raise AssertionError(mock["errors"])
+    if any(mock["counts"].get(name, 0) < len(SEQUENCE) for name in ENDPOINTS):
+        return False
+    if not isinstance(statuses, list):
+        return False
+    by_name = {status["name"]: status for status in statuses}
+    if set(by_name) != set(ENDPOINTS):
+        if set(by_name) - set(ENDPOINTS):
+            raise AssertionError("Fixture unexpectedly evaluated another endpoint")
+        return False
+    if any(len(by_name[name].get("results", [])) < len(SEQUENCE) for name in ENDPOINTS):
+        return False
+    for name, status in by_name.items():
+        require(status["group"] == "cluster", "Unexpected endpoint group")
+        results = sorted(status["results"], key=lambda row: row["timestamp"])
+        require(len({row["timestamp"] for row in results}) == len(results), "Duplicate sample timestamps")
+        require([row["success"] for row in results[:len(SEQUENCE)]] == list(SEQUENCE), f"Wrong DNS results for {name}")
+        require(all(row["success"] is True for row in results[len(SEQUENCE):]), f"Unexpected subsequent failure: {name}")
+    expected = Counter((name, kind, step) for name in ENDPOINTS for kind, step in (("create", 7), ("close", 12)))
+    actual = Counter((event["name"], event["kind"], event["step"]) for event in mock["events"])
+    require(actual == expected, (actual, expected))
+    require(len(mock["issues"]) == 4, "Unexpected incident count")
+    require([issue for issue in mock["issues"] if issue["state"] == "open"] == [DECOY],
+            "Unexpected unresolved incidents or decoy was modified")
+    return True
+
+
+def command(*args, timeout=180, check=True):
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    if check and result.returncode:
+        raise RuntimeError(f"{args[0]} {args[1]} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def host():
+    import yaml
+
+    # The first read is only to obtain the immutable image references; no
+    # production destination can enter the generated config.
+    gatus_image, mock_image, _ = build_config("172.31.0.2")
+    prefix = "gatus-dns-" + uuid.uuid4().hex[:8]
+    names = []
+    network_created = False
+    with tempfile.TemporaryDirectory(prefix=prefix) as work:
+        root = Path(work)
+        root.chmod(0o755)
+
+        def run(role, image, *arguments, entry=()):
+            name = prefix + "-" + role
+            names.append(name)
+            command("docker", "run", "-d", "--name", name, "--network", prefix,
+                    "--user", "65534:65534", "--read-only", "--cap-drop", "ALL",
+                    "--security-opt", "no-new-privileges", "--pids-limit", "128",
+                    "--memory", "256m",
+                    "-e", "HTTP_PROXY=", "-e", "HTTPS_PROXY=", "-e", "ALL_PROXY=", "-e", "NO_PROXY=*",
+                    "-e", "http_proxy=", "-e", "https_proxy=", "-e", "all_proxy=", "-e", "no_proxy=*",
+                    *arguments, image, *entry)
+            return name
+
+        def ip(name):
+            return str(ipaddress.IPv4Address(command("docker", "inspect", "-f",
+                       "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name)))
+
+        try:
+            print(f"Creating isolated fixture network {prefix}", flush=True)
+            command("docker", "network", "create", "--internal", prefix)
+            network_created = True
+            mock = run("mock", mock_image, "-v", str(Path(__file__).resolve()) + ":/fixture.py:ro",
+                       "-e", "PYTHONDONTWRITEBYTECODE=1", entry=("python", "/fixture.py", "--serve"))
+            mock_ip = ip(mock)
+            _, _, config = build_config(mock_ip)
+            yaml_path = root / "config.yaml"
+            yaml_path.write_text(yaml.safe_dump(config, sort_keys=False))
+            yaml_path.chmod(0o644)
+            # Verify mock readiness before Gatus validates/authenticates its provider.
+            ready_code = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/fixture/status', timeout=2).read()"
+            deadline = time.monotonic() + 20
+            while True:
+                result = subprocess.run(["docker", "exec", mock, "python", "-c", ready_code],
+                                        capture_output=True, timeout=5)
+                if result.returncode == 0:
+                    break
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Isolated DNS/GitHub mock not ready")
+                time.sleep(1)
+            print(f"Starting pinned image {gatus_image}", flush=True)
+            gatus = run("gatus", gatus_image, "-v", str(yaml_path) + ":/config/config.yaml:ro",
+                        "-e", "GATUS_CONFIG_PATH=/config/config.yaml",
+                        "--tmpfs", "/data:rw,nosuid,nodev,size=64m,mode=1777")
+            gatus_ip = ip(gatus)
+            # Execute the readback inside the isolated network; no published ports.
+            read_code = """
+import json, sys, urllib.request
+with urllib.request.urlopen('http://127.0.0.1:8081/fixture/status', timeout=3) as response:
+    mock = json.load(response)
+try:
+    with urllib.request.urlopen('http://' + sys.argv[1] + ':8080/api/v1/endpoints/statuses', timeout=3) as response:
+        statuses = json.load(response)
+except Exception:
+    statuses = None
+print(json.dumps({'mock': mock, 'statuses': statuses}))
+"""
+            print("Checking native DNS evaluation and notification recovery (90-second evaluation deadline).", flush=True)
+            deadline = time.monotonic() + 90
+            last = {}
+            while time.monotonic() < deadline:
+                last = json.loads(command("docker", "exec", mock, "python", "-c", read_code, gatus_ip, timeout=10))
+                if assert_report(last["mock"], last["statuses"]):
+                    print(json.dumps({
+                        "image": gatus_image, "failureThreshold": 3, "successThreshold": 2,
+                        "productionInterval": "1m", "fixtureInterval": "2s",
+                        "endpoints": sorted(ENDPOINTS), "events": last["mock"]["events"],
+                        "unexpectedOpenIssues": 0, "decoyPreserved": True,
+                        "nativeSQLiteHistory": "verified",
+                    }, indent=2), flush=True)
+                    return
+                time.sleep(1)
+            raise AssertionError(f"Native fixture did not qualify within 90 seconds: {last.get('mock')}")
+        except Exception:
+            for name in names:
+                print(f"=== {name} ===", flush=True)
+                print(command("docker", "logs", "--tail", "80", name, check=False, timeout=15), flush=True)
+            raise
+        finally:
+            for name in reversed(names):
+                command("docker", "rm", "-fv", name, timeout=20, check=False)
+            if network_created:
+                command("docker", "network", "rm", prefix, timeout=20, check=False)
+            # Do not silently accept leaked fixture resources.
+            remaining = command("docker", "ps", "-a", "--filter", f"name={prefix}", "--format", "{{.Names}}")
+            networks = command("docker", "network", "ls", "--filter", f"name={prefix}", "--format", "{{.Name}}")
+            if remaining or networks:
+                raise RuntimeError(f"Fixture cleanup incomplete: {remaining} {networks}")
+            print("Fixture containers and internal network removed.", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.serve:
+        serve()
+    else:
+        host()

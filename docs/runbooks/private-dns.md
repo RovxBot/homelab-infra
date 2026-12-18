@@ -67,6 +67,64 @@ Expect both allocation lookups to be empty at first activation. A collision bloc
 
 Gatus retains its default Kubernetes resolver; three cluster-group DNS checks query the literal shared resolver address every minute. The Kubernetes API Service check requires its stable address, the private alias check requires NOERROR and an IPv4-shaped answer without hardcoding the application Service IP, and the reserved negative name requires NXDOMAIN. Reserve `reserved-monitor-nxdomain.internal.cooked.beer.` for negative monitoring; do not onboard it as an application alias. The alias check is availability/answer-shape evidence, not proof that its target address matches Central. The live qualification matrix verifies exact address ownership separately. Gatus v5.34.0 DNS condition syntax is documented in its [pinned example](https://github.com/TwiN/gatus/blob/v5.34.0/config.yaml). Use the existing GitHub alert/recovery thresholds (three failures, two successes). Verify fresh results for all three and existing endpoints before accepting. Qualify alert/recovery with a separately reviewed bounded fixture; do not disrupt production DNS for an alert test. Zabbix replica/endpoint, forward-health and freshness monitoring uses the separately qualified native profile below. No consumer resolver overrides or new persistent components.
 
+## Gatus DNS alert/recovery qualification
+
+The 18 December 2026 rollout evidence already established successful production
+queries for all three literal-resolver checks. Do not repeat that rollout or
+deliberately break production resolution to generate an alert. The disposable
+fixture `scripts/tests/fixtures/gatus_private_dns.py` exercises the exact pinned
+Gatus image (currently `twinproduction/gatus:v5.34.0` and the digest in the
+HelmRelease) rather than substituting a simulated alert engine.
+
+From the reviewed repository revision, with Docker running and stable Python
+3.13/PyYAML 6.0.3 available:
+
+```sh
+python3 -m unittest discover -s scripts/tests -p test_gatus_private_dns_fixture.py -v
+python3 scripts/tests/fixtures/gatus_private_dns.py
+```
+
+The script copies only the three reviewed endpoint definitions, their exact
+conditions and the GitHub default thresholds from the HelmRelease. It changes
+only their fixture destination and polling interval (one minute to two seconds),
+substitutes a synthetic GitHub token and local GitHub-compatible HTTP API, and
+uses a disposable SQLite database. Two non-root containers share a uniquely
+named internal Docker network, with no published ports, cluster credentials,
+host networking, shared production database or real GitHub access. The DNS
+mock answers only the three expected IN/A questions; unexpected requests fail
+the fixture.
+
+For each endpoint, the native image executes this sequence:
+
+| Samples | Fixture result | Required native behavior |
+| --- | --- | --- |
+| 1 | Healthy | No incident |
+| 2–3 | Failure twice | No premature incident |
+| 4 | Healthy | Reset failure streak |
+| 5–7 | Failure three times | Create exactly one exact-title incident at sample 7 |
+| 8 | Failure continues | No duplicate incident |
+| 9–10 | One success, then failure | No premature closure; reset recovery |
+| 11–12 | Two successive healthy results | Close only the matching open creator-owned incident at sample 12 |
+| 13 and later | Healthy | No duplicate creation or closure |
+
+The positive checks encounter wrong/empty answers and upstream error codes;
+the negative-name check encounters unexpected resolution and error codes,
+while NXDOMAIN is its healthy state. The fixture checks actual native SQLite
+status API history, exact creation/closure samples, creator and open filters,
+and preservation of an unrelated open decoy incident and existing issue body.
+It is bounded by a 90-second evaluation deadline after startup, plus image
+pull/startup time, and verifies its temporary containers and network are
+removed even on failure. Local images can remain cached. Any rejected
+notification or inconsistent history fails qualification. Save the JSON
+summary and cleanup confirmation to #2554; no live alert is created.
+
+This qualifies the pinned binary's DNS evaluation, scheduler, threshold logic,
+storage and GitHub provider on a synthetic destination. It does not prove
+the real GitHub credential or public issue API availability. Production live
+positive checks and existing provider operation are separate evidence; the
+fixture never changes either. First-consumer DNS adoption still requires
+separate reviewed GitOps changes.
+
 ## Native EndpointSlice inventory prerequisite
 
 The existing Zabbix kube-state-metrics HelmRelease is extended with the `endpointslices` collector and only the `kubernetes.io/service-name` label for that resource. This lets the future native monitoring template associate slices with the exact `internal-dns` Service without inferring Service ownership from a name prefix. The pinned chart (9.2.0) generates cluster-wide `list` and `watch` on `discovery.k8s.io/endpointslices` for the existing KSM service account; inventory is not namespace-scoped. No changes to the Zabbix API reader, TLS boundary, metrics exposure, collector image, other collectors or existing label/annotation permissions are required. [Pinned chart RBAC](https://github.com/prometheus-community/helm-charts/blob/kube-state-metrics-9.2.0/charts/kube-state-metrics/templates/role.yaml) · [Pinned KSM EndpointSlice metrics](https://github.com/kubernetes/kube-state-metrics/blob/v2.21.0/docs/metrics/service/endpointslice-metrics.md).
