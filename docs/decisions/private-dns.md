@@ -1,6 +1,6 @@
 # Shared private DNS for certificate-backed Kubernetes services
 
-- Status **deployed; functional DNS, single-replica eviction and configuration rollback qualified**. Monitoring, correlated verdict/leakage evidence and consumer adoption pending.
+- Status **deployed; functional DNS, single-replica eviction, configuration rollback and independent monitoring qualified**. First consumer implementation pending production acceptance; correlated verdict/leakage evidence pending.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS architecture**.
 - Operations [Private DNS runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/private-dns.md).
@@ -21,4 +21,4 @@ cert-manager and Let's Encrypt DNS-01 remain responsible for public trust. Publi
 
 ## Rollout boundary
 
-The [Flux composition](https://github.com/RovxBot/homelab-infra/tree/main/infra/internal-dns/flux) applies the namespace, service account and Cilium policy after Cilium and Kyverno are Ready. The resolver waits for that foundation and reports Deployment readiness. Phase two enrolls only these two owners in the production root. Production acceptance, datapath qualification and first-consumer opt-in are separate gates. No consumer DNS overrides are included. MCP migration, transparent cluster-wide forwarding and LAN or WireGuard integration need their own design and acceptance.
+The [Flux composition](https://github.com/RovxBot/homelab-infra/tree/main/infra/internal-dns/flux) applies the namespace, service account and Cilium policy after Cilium and Kyverno are Ready. The resolver waits for that foundation and reports Deployment readiness. Phase two enrolls only these two owners in the production root. Production acceptance, datapath qualification and first-consumer opt-in are separate gates. The first consumer implementation opts in only the Zabbix server with a single resolver Service IP, its observed Kubernetes search list and ndots, and an explicit Flux dependency on internal DNS. The exact Central ingress rule is additive in its existing foundation policy. Live DNS/TLS, existing telemetry and correlated verdict/leakage acceptance remain required before credentials or StackRox monitoring linkage. MCP migration, transparent cluster-wide forwarding and LAN or WireGuard integration need their own design and acceptance.
