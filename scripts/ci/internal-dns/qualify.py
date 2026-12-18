@@ -323,6 +323,36 @@ def runtime(work: Path, pod: dict, container: dict, config: dict):
             missing(tcp, name.upper(), rr="TXT", tcp=True)
         missing(udp, "chaos." + ZONE, rr="TXT", rdclass="CH")
 
+        # Correlate each request with the controlled upstream's query log.
+        # Unique names avoid ambiguity with earlier requests and health checks.
+        for transport, port_number in (("udp", udp), ("tcp", tcp)):
+            options = {"tcp": transport == "tcp"}
+            for rr, name in (
+                ("A", f"negative-a-{transport}-{prefix}." + ZONE),
+                ("AAAA", f"negative-aaaa-{transport}-{prefix}." + ZONE),
+                ("TXT", f"negative-txt-{transport}-{prefix}." + ZONE),
+                ("A", ZONE),
+                ("A", f"MiXeD-{transport}-{prefix}." + ZONE.upper()),
+            ):
+                missing(port_number, name, rr=rr, **options)
+            # Positive controls establish that the upstream log observes both
+            # transports and that the alias is rewritten before forwarding.
+            before = command("docker", "logs", upstream).stdout.lower()
+            answer(port_number, ALIAS, "A", IPV4, **options)
+            answer(port_number, "example.net.", "A", IPV4, **options)
+            deadline = time.monotonic() + 5
+            while True:
+                after = command("docker", "logs", upstream).stdout.lower()
+                assert after.startswith(before), "upstream log changed unexpectedly"
+                delta = after[len(before):]
+                if all(re.search(rf'\s{re.escape(name)}\s{transport}\s', delta)
+                       for name in (TARGET, "example.net.")):
+                    break
+                if time.monotonic() >= deadline:
+                    raise AssertionError(f"missing {transport} upstream positive controls: {delta}")
+                time.sleep(0.1)
+        print("Private DNS negative matrix and upstream TCP/UDP positive controls passed.")
+
         command("docker", "pause", upstream)
         try:
             missing(udp, "outage." + ZONE)
