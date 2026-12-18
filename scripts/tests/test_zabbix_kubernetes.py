@@ -65,7 +65,21 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertNotIn('configmaps', self.values['collectors'])
         self.assertNotIn('extraRules', self.values['rbac'])
         # The additive infrastructure values are qualified separately.
-        self.assertEqual(self.values['metricLabelsAllowlist'], [])
+        self.assertEqual(self.values['metricLabelsAllowlist'],
+                         ['endpointslices=[kubernetes.io/service-name]'])
+        self.assertEqual(self.values['metricAnnotationsAllowList'], [])
+
+    def test_endpoint_slice_inventory_is_the_only_additional_collector(self):
+        # Keep the existing collector set intact; do not activate additional
+        # chart defaults or broaden metrics labels/annotations.
+        self.assertEqual(self.values['collectors'], [
+            'cronjobs', 'daemonsets', 'deployments', 'endpointslices',
+            'ingresses', 'jobs', 'namespaces', 'nodes', 'persistentvolumeclaims',
+            'persistentvolumes', 'pods', 'replicasets', 'services', 'statefulsets',
+        ])
+        self.assertEqual(self.values['rbac'], {'create': True})
+        self.assertEqual(self.values['metricLabelsAllowlist'],
+                         ['endpointslices=[kubernetes.io/service-name]'])
         self.assertEqual(self.values['metricAnnotationsAllowList'], [])
 
     def test_tls_material_is_encrypted_and_scoped(self):

@@ -60,6 +60,11 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/zabbix/build_kubernetes_profile.py',
         'scripts/zabbix/build_infrastructure_profile.py',
         'scripts/zabbix/build_kyverno_profile.py',
+        'scripts/zabbix/build_private_dns_profile.py',
+        'scripts/zabbix/private_dns_discovery.js',
+        'scripts/zabbix/private_dns_snapshot.js',
+        'scripts/tests/test_zabbix_private_dns.py',
+        'scripts/tests/fixtures/zabbix/qualify_private_dns.py',
         'scripts/zabbix/kyverno_discovery.js',
         'scripts/zabbix/kyverno_snapshot.js',
         'scripts/tests/test_zabbix_kyverno.py',
@@ -72,6 +77,9 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_zabbix_infrastructure.py',
         'scripts/tests/fixtures/zabbix/infrastructure_sources.py',
         'scripts/tests/fixtures/zabbix/qualify_infrastructure.py',
+        'scripts/zabbix/build_stackrox_profile.py',
+        'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
+        'scripts/tests/test_zabbix_stackrox.py',
         'scripts/zabbix/build_access_bundle.py',
         'scripts/zabbix/qualify_usage_sources.py',
         'scripts/tests/fixtures/zabbix/build_usage_template.py',
@@ -164,6 +172,9 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'ops/kubelet-serving-trust/canary/'): ['test_zabbix*.py'],
         ('infra/cilium/helmrelease.yaml', 'infra/kyverno/helmrelease.yaml',
          'infra/kyverno/automation/policy-assurance.yaml'): ['test_zabbix_kyverno.py'],
+        ('infra/internal-dns/', 'infra/cilium/helmrelease.yaml'): ['test_zabbix_private_dns.py'],
+        ('infra/stackrox/monitoring/zabbix/', 'infra/stackrox/foundation/network.yaml'):
+            ['test_zabbix_stackrox.py'],
         ('infra/kyverno/assurance-zabbix/', 'infra/kyverno/automation/'):
             ['test_zabbix_kyverno_assurance.py'],
         ('apps/koito/',): ['test_koito*.py'],
@@ -215,11 +226,18 @@ def classify_changes(paths: list[str], *, full: bool = False,
     patterns = script_test_patterns(paths, full=full, statuses=statuses)
     ci_tests = full or any(path.startswith(('scripts/ci/', *KYVERNO_PATHS)) for path in paths)
     gitea_tests = full or any(path.startswith(('ops/gitea/', 'apps/gitea/', 'apps/gitea-runners/')) for path in paths)
+    internal_dns = full or any(
+        path.startswith(('infra/internal-dns/', 'scripts/ci/internal-dns/'))
+        or path in {'infra/cloudflared-mcp/deployment.yaml', 'infra/cilium/ocirepository.yaml',
+                    'clusters/home/kustomization.yaml', 'clusters/home/infrastructure/kustomization.yaml'}
+        for path in paths
+    )
     flags = {
         "unit_tests": bool(patterns) or ci_tests or gitea_tests,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
-        "manifests": full or any(
+        "internal_dns": internal_dns,
+        "manifests": internal_dns or any(
             path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS

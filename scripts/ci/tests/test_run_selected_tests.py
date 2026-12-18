@@ -54,7 +54,7 @@ class SelectedTestRunnerTests(unittest.TestCase):
 
     def test_every_boolean_must_be_present_and_exact(self):
         booleans = [name for name, value in self.outputs.items() if value == 'true']
-        self.assertEqual(len(booleans), 9)
+        self.assertEqual(len(booleans), 10)
         for name in booleans:
             outputs = dict(self.outputs)
             del outputs[name]
@@ -90,6 +90,11 @@ class SelectedTestRunnerTests(unittest.TestCase):
             with self.subTest(ci=ci, gitea=gitea, patterns=patterns, unit=unit):
                 self.assertNotEqual(self.validate(ci_tests=ci, gitea_tests=gitea,
                     script_tests=json.dumps(patterns), unit_tests=unit).returncode, 0)
+
+    def test_selected_private_dns_requires_manifest_validation(self):
+        result = self.validate(internal_dns='true', manifests='false')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('internal_dns selection', result.stderr)
 
     def test_invalid_terraform_matrix_shapes_stacks_and_duplicates(self):
         for matrix in ([], {}, {'include': []}, {'stack': [], 'extra': []},

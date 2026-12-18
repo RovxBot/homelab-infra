@@ -60,13 +60,15 @@ spec:
       enabled: false
     authFilter:
       enabled: false
-    # Only objects used by the qualified Zabbix cluster-state profile.
-    # No Secrets, ConfigMaps or webhooks. Explicit infrastructure CR state is
+    # Existing cluster-state profile plus EndpointSlice inventory for private DNS (#2554).
+    # The chart grants list/watch of EndpointSlices cluster-wide; no other new API
+    # permissions. No Secrets, ConfigMaps or webhooks. Infrastructure CR state is
     # configured separately in ../infrastructure/collector-values.yaml.
     collectors:
       - cronjobs
       - daemonsets
       - deployments
+      - endpointslices
       - ingresses
       - jobs
       - namespaces
@@ -77,7 +79,9 @@ spec:
       - replicasets
       - services
       - statefulsets
-    metricLabelsAllowlist: []
+    # Exact Service association for EndpointSlice metrics; no wildcard labels.
+    metricLabelsAllowlist:
+      - 'endpointslices=[kubernetes.io/service-name]'
     metricAnnotationsAllowList: []
     automountServiceAccountToken: true
     serviceAccount:

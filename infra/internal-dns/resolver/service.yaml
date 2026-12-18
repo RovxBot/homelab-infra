@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: internal-dns
+  namespace: internal-dns
+spec:
+  type: ClusterIP
+  clusterIP: 10.96.0.53
+  ipFamilyPolicy: SingleStack
+  ipFamilies: [IPv4]
+  selector:
+    app.kubernetes.io/name: internal-dns
+  ports:
+    - {name: dns-udp, port: 53, targetPort: dns-udp, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: dns-tcp, protocol: TCP}
+    - {name: metrics, port: 9153, targetPort: metrics, protocol: TCP}

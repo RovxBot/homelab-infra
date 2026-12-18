@@ -89,7 +89,7 @@ class AssuranceProfileTest(unittest.TestCase):
         self.assertIn(profile.HOST, sender)
         self.assertIn(master['key'], sender)
 
-    def test_staged_overlay_preserves_authority_and_limits_secret_mounts(self):
+    def test_overlay_preserves_authority_and_limits_secret_mounts(self):
         source = yaml.safe_load((STAGE / 'kustomization.yaml').read_text())
         self.assertEqual(source['resources'], ['../automation', 'connectivity.yaml'])
         self.assertEqual(source['patches'], [{'path': 'cronjob.yaml'}])
@@ -110,8 +110,12 @@ class AssuranceProfileTest(unittest.TestCase):
         credential = next(volume['secret'] for volume in pod['volumes'] if volume['name'] == 'assurance-sender')
         self.assertTrue(credential['optional'])
         production = yaml.safe_load((ROOT / 'infra/kyverno-policies/kustomization.yaml').read_text())
-        self.assertIn('../kyverno/automation', production['resources'])
-        self.assertNotIn('../kyverno/assurance-zabbix', production['resources'])
+        self.assertNotIn('../kyverno/automation', production['resources'])
+        self.assertIn('../kyverno/assurance-zabbix', production['resources'])
+        self.assertIn('../../secrets/kyverno-policy-assurance-zabbix.enc.yaml', production['resources'])
+        flux = yaml.safe_load((ROOT / 'clusters/home/infrastructure/kyverno-policies-kustomization.yaml').read_text())
+        self.assertEqual(flux['spec']['decryption'], {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
+        self.assertIn({'name': 'cilium'}, flux['spec']['dependsOn'])
 
 
 if __name__ == '__main__':

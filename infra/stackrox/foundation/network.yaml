@@ -70,6 +70,15 @@ specs:
       - toCIDR: [192.168.1.199/32]
         toPorts:
           - ports: [{port: "6443", protocol: TCP}]
+  # Keep this console allow inside the existing Flux-owned policy so a
+  # Git revert removes it even though foundation pruning is disabled.
+  - endpointSelector:
+      matchLabels: {app: central, io.cilium.k8s.policy.serviceaccount: central}
+    ingress:
+      - fromEndpoints:
+          - matchLabels: {io.kubernetes.pod.namespace: cloudflared, app: cloudflared}
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
   - endpointSelector:
       matchLabels: {app: central}
     ingress:
@@ -237,5 +246,19 @@ specs:
       matchLabels: {app: admission-control}
     ingress:
       - fromEntities: [host, kube-apiserver]
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+  # First-consumer health path. Keep this rule in place so a Git revert
+  # removes it even with foundation pruning disabled.
+  - endpointSelector:
+      matchLabels:
+        app: central
+        io.cilium.k8s.policy.serviceaccount: central
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: zabbix
+              app: zabbix-server
+              io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
         toPorts:
           - ports: [{port: "8443", protocol: TCP}]
