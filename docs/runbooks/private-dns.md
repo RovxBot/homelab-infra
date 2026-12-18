@@ -1,6 +1,6 @@
 # Operate the shared private DNS resolver
 
-- Status **deployed; functional DNS, single-replica eviction and configuration rollout/revert qualified**. Independent monitoring and consumer adoption pending.
+- Status **deployed; functional DNS, single-replica eviction, configuration rollout/revert and independent monitoring qualified**. First consumer implementation pending production acceptance; correlated datapath verdict/leakage evidence pending.
 - Tracking issue [#2554](https://github.com/RovxBot/homelab-infra/issues/2554).
 - Proposed Wiki page **Private DNS operations**.
 - Architecture [Shared private DNS decision](https://github.com/RovxBot/homelab-infra/blob/main/docs/decisions/private-dns.md).
@@ -65,65 +65,7 @@ Expect both allocation lookups to be empty at first activation. A collision bloc
 
 ## Independent monitoring
 
-Gatus retains its default Kubernetes resolver; three cluster-group DNS checks query the literal shared resolver address every minute. The Kubernetes API Service check requires its stable address, the private alias check requires NOERROR and an IPv4-shaped answer without hardcoding the application Service IP, and the reserved negative name requires NXDOMAIN. Reserve `reserved-monitor-nxdomain.internal.cooked.beer.` for negative monitoring; do not onboard it as an application alias. The alias check is availability/answer-shape evidence, not proof that its target address matches Central. The live qualification matrix verifies exact address ownership separately. Gatus v5.34.0 DNS condition syntax is documented in its [pinned example](https://github.com/TwiN/gatus/blob/v5.34.0/config.yaml). Use the existing GitHub alert/recovery thresholds (three failures, two successes). Verify fresh results for all three and existing endpoints before accepting. Qualify alert/recovery with a separately reviewed bounded fixture; do not disrupt production DNS for an alert test. Zabbix replica/endpoint, forward-health and freshness monitoring uses the separately qualified native profile below. No consumer resolver overrides or new persistent components.
-
-## Gatus DNS alert/recovery qualification
-
-The 18 December 2026 rollout evidence already established successful production
-queries for all three literal-resolver checks. Do not repeat that rollout or
-deliberately break production resolution to generate an alert. The disposable
-fixture `scripts/tests/fixtures/gatus_private_dns.py` exercises the exact pinned
-Gatus image (currently `twinproduction/gatus:v5.34.0` and the digest in the
-HelmRelease) rather than substituting a simulated alert engine.
-
-From the reviewed repository revision, with Docker running and stable Python
-3.13/PyYAML 6.0.3 available:
-
-```sh
-python3 -m unittest discover -s scripts/tests -p test_gatus_private_dns_fixture.py -v
-python3 scripts/tests/fixtures/gatus_private_dns.py
-```
-
-The script copies only the three reviewed endpoint definitions, their exact
-conditions and the GitHub default thresholds from the HelmRelease. It changes
-only their fixture destination and polling interval (one minute to two seconds),
-substitutes a synthetic GitHub token and local GitHub-compatible HTTP API, and
-uses a disposable SQLite database. Two non-root containers share a uniquely
-named internal Docker network, with no published ports, cluster credentials,
-host networking, shared production database or real GitHub access. The DNS
-mock answers only the three expected IN/A questions; unexpected requests fail
-the fixture.
-
-For each endpoint, the native image executes this sequence:
-
-| Samples | Fixture result | Required native behavior |
-| --- | --- | --- |
-| 1 | Healthy | No incident |
-| 2–3 | Failure twice | No premature incident |
-| 4 | Healthy | Reset failure streak |
-| 5–7 | Failure three times | Create exactly one exact-title incident at sample 7 |
-| 8 | Failure continues | No duplicate incident |
-| 9–10 | One success, then failure | No premature closure; reset recovery |
-| 11–12 | Two successive healthy results | Close only the matching open creator-owned incident at sample 12 |
-| 13 and later | Healthy | No duplicate creation or closure |
-
-The positive checks encounter wrong/empty answers and upstream error codes;
-the negative-name check encounters unexpected resolution and error codes,
-while NXDOMAIN is its healthy state. The fixture checks actual native SQLite
-status API history, exact creation/closure samples, creator and open filters,
-and preservation of an unrelated open decoy incident and existing issue body.
-It is bounded by a 90-second evaluation deadline after startup, plus image
-pull/startup time, and verifies its temporary containers and network are
-removed even on failure. Local images can remain cached. Any rejected
-notification or inconsistent history fails qualification. Save the JSON
-summary and cleanup confirmation to #2554; no live alert is created.
-
-This qualifies the pinned binary's DNS evaluation, scheduler, threshold logic,
-storage and GitHub provider on a synthetic destination. It does not prove
-the real GitHub credential or public issue API availability. Production live
-positive checks and existing provider operation are separate evidence; the
-fixture never changes either. First-consumer DNS adoption still requires
-separate reviewed GitOps changes.
+Gatus retains its default Kubernetes resolver; three cluster-group DNS checks query the literal shared resolver address every minute. The Kubernetes API Service check requires its stable address, the private alias check requires NOERROR and an IPv4-shaped answer without hardcoding the application Service IP, and the reserved negative name requires NXDOMAIN. Reserve `reserved-monitor-nxdomain.internal.cooked.beer.` for negative monitoring; do not onboard it as an application alias. The alias check is availability/answer-shape evidence, not proof that its target address matches Central. The live qualification matrix verifies exact address ownership separately. Gatus v5.34.0 DNS condition syntax is documented in its [pinned example](https://github.com/TwiN/gatus/blob/v5.34.0/config.yaml). Use the existing GitHub alert/recovery thresholds (three failures, two successes). Verify fresh results for all three and existing endpoints before accepting. Qualify alert/recovery with a separately reviewed bounded fixture; do not disrupt production DNS for an alert test. Zabbix replica/endpoint, forward-health and freshness monitoring uses the separately qualified native profile below. Gatus has no resolver override or new persistent components.
 
 ## Native EndpointSlice inventory prerequisite
 
@@ -140,7 +82,7 @@ The owner qualified this prerequisite on 18 December 2026 after [PR #2588](https
 
 ## Native Zabbix private DNS profile
 
-**Implementation candidate; native runtime qualification and production import pending.** The additive `Homelab Platform - Private DNS` Zabbix 8.0 export is generated from `scripts/zabbix/build_private_dns_profile.py`. It reuses the existing verified TLS KSM path with a resource filter for Pods, ReplicaSets, Deployments and EndpointSlices. Discovery joins the exact Service label, IPv4 slice, all three named ports, ready/serving/nonterminating Pod target and its controlling Deployment, UID, address and node. Only matched, Ready, non-host-network Pod addresses in the reviewed Cilium pool can be scraped, using literal TCP 9153 and no redirect. A mismatch is unqualified, not an instruction to contact the advertised address. Inventory is capped at four ready targets and no raw labels are retained. Lost identities stop polling immediately after valid discovery and are retained for one day; stale discovery is a separate problem.
+**Native runtime qualification and production import accepted on 18 December 2026** ([#2554 evidence](https://github.com/RovxBot/homelab-infra/issues/2554#issuecomment-7837515955)). The additive `Homelab Platform - Private DNS` Zabbix 8.0 export is generated from `scripts/zabbix/build_private_dns_profile.py`. It reuses the existing verified TLS KSM path with a resource filter for Pods, ReplicaSets, Deployments and EndpointSlices. Discovery joins the exact Service label, IPv4 slice, all three named ports, ready/serving/nonterminating Pod target and its controlling Deployment, UID, address and node. Only matched, Ready, non-host-network Pod addresses in the reviewed Cilium pool can be scraped, using literal TCP 9153 and no redirect. A mismatch is unqualified, not an instruction to contact the advertised address. Inventory is capped at four ready targets and no raw labels are retained. Lost identities stop polling immediately after valid discovery and are retained for one day; stale discovery is a separate problem.
 
 The profile has nine host items and nineteen item prototypes (47 active items with two ready replicas). One-minute per-replica HTTP collection normalizes build/process identity, cumulative UDP/TCP and DNS response counters, forward observations and cumulative mean duration, and upstream healthcheck failure, broken-healthcheck, concurrency-reject and panic counters. Optional absent families are marked -1; a missing required singleton/build/process metric or mismatched forward histogram is invalid, not a healthy sample. NXDOMAIN is expected in normal operation. Cumulative counts and lifetime mean are not interval rates; no aggregate counter deltas or error-rate thresholds are invented. The fixed-label forward-breakage, concurrency-reject and panic counter events require adjacent, same-process samples; recovery requires fresh unchanged samples. Collection freshness uses strict three-minute no-data, three adjacent valid samples of the same process per coverage vote, and a consistent stable cohort for recovery. Gatus remains the independent functional DNS check: successfully scraping CoreDNS does not prove DNS resolution succeeds.
 
@@ -153,6 +95,33 @@ python3 scripts/zabbix/build_private_dns_profile.py --output /tmp/zabbix-private
 ```
 
 An owner reviews successful CI, native import/reimport and recovery evidence before manually importing the export into the existing Zabbix instance. Import with create/update enabled, **delete missing disabled**; link only to the existing cluster-state host after confirming its identity and recording existing template/item counts, problems and fresh KSM history. Do not change the CA, API reader, DNS settings or unrelated template linkage. Verify nine new host items, both discovered Pod identities (38 active replica items), exact current EndpointSlice addresses, independently fresh direct snapshots, coverage=1 and no new unexpected problems. Compare existing KSM, Kyverno and other monitor ingestion to baseline. Use the isolated fixture for breakage/recovery rather than deliberately disrupting the live resolver. If activation regresses, disable/unlink only the new profile with owner review, preserve existing templates/history and confirm baseline collection; do not remove shared TLS trust or roll back the resolver. Actual alert/recovery qualification, production activation and DNS client adoption remain separate acceptance records.
+
+## First consumer — Zabbix server
+
+**Implementation; production acceptance pending.** The 18 December 2026 baseline from the existing server showed nameserver `10.96.0.10`, searches `zabbix.svc.cluster.local svc.cluster.local cluster.local` and `ndots:5`. All five existing Service/public lookups succeeded; Central's certificate was Ready with the exact private SAN and expiry 13 March 2027. Flux reached 52/52 Ready at the preceding reviewed revision. The native Zabbix DNS profile (47 supported items with two replicas) was accepted; the isolated pinned Gatus alert/recovery fixture created and recovered all three expected incidents without disturbing its decoy, with native SQLite history and cleanup verified ([#2554 evidence](https://github.com/RovxBot/homelab-infra/issues/2554#issuecomment-7837830745)). This is not a production DNS outage test or a live GitHub notification test.
+
+Only the `zabbix-server` Deployment opts in: `dnsPolicy: None`, the single stable resolver ClusterIP `10.96.0.53`, the captured searches and `ndots:5`. No fallback nameserver, host aliases, Talos DNS edit or other consumer change. The Zabbix Flux owner waits for the internal DNS Kustomization. The existing resolver allow already matches its namespace, app and service account; the exact bounded Central ingress rule is now in the existing StackRox foundation policy for translated TCP 8443. No broader Zabbix candidate policies are enrolled. No StackRox token, template linkage, Collector or backup action is included.
+
+Before the owner merges, review CI, confirm the two resolver replicas and Flux are Ready, and confirm no new policy selects Zabbix server egress (inspect namespace Cilium and Kubernetes policies and clusterwide policy). Stop on drift. The single server uses Recreate: expect a brief monitoring/MCP interruption; neither PostgreSQL nor Central is restarted by this change.
+
+After the approved merge, verify the Zabbix Deployment rollout and Flux readiness. From the **new** server Pod:
+
+```bash
+kubectl -n zabbix rollout status deployment/zabbix-server --timeout=5m
+kubectl -n zabbix exec deployment/zabbix-server -c server -- cat /etc/resolv.conf
+kubectl -n zabbix exec deployment/zabbix-server -c server -- sh -ec '
+  for name in zabbix-postgres kubernetes.default.svc zabbix-kube-state-metrics.zabbix.svc central.stackrox.svc.cluster.local git.cooked.beer stackrox.internal.cooked.beer; do
+    echo "=== $name ==="
+    getent ahostsv4 "$name"
+  done
+  wget --no-proxy -qO- --timeout=10 --tries=1 --max-redirect=0 https://stackrox.internal.cooked.beer/v1/ping
+'
+kubectl -n stackrox get svc central -o wide
+```
+
+Require the captured search/options plus the single new nameserver, all ordinary lookups and the alias address exactly matching the Central Service, and anonymous HTTPS ping JSON with status `ok` under normal peer/hostname verification. Do not bypass verification, follow redirects or supply a credential. Confirm unchanged database, frontend, Zabbix MCP, independent Gatus DNS history and existing Zabbix KSM, Kyverno and 47 DNS item freshness after the rollout; compare to the two existing baseline problems rather than clearing them. Confirm the exact Central identity/port and denied identity via scoped live datapath evidence; separately correlate private negative-name non-forwarding. Do not enable Hubble or disrupt production to test alerts. Until those evidence gates pass, do not enable the StackRox template/token.
+
+If the Pod fails to start or any existing path regresses, revert this PR through Git (including the added resolver dependency and Central ingress rule); reconcile the existing owners after the owner approves the revert. Verify ordinary kube-dns at `10.96.0.10`, baseline lookups, monitor freshness and existing Central console. Keep the shared resolver, independent monitors and Talos DNS unchanged. The revert triggers a second Recreate rollout.
 
 ## Monitoring and recovery
 

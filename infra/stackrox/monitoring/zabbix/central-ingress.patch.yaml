@@ -1,5 +1,5 @@
-# Staged RFC 6902 patch for stackrox/stackrox. At activation, put this
-# rule in foundation/network.yaml so a Git revert removes it in place.
+# Reference RFC 6902 patch for stackrox/stackrox. The exact rule is owned
+# in place by foundation/network.yaml; do not enroll this file separately.
 - op: add
   path: /specs/-
   value:

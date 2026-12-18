@@ -18,6 +18,7 @@ spec:
     - name: zabbix-mcp-api-certificate
     - name: kyverno-policies
     - name: longhorn-node-disks
+    - name: internal-dns
   decryption:
     provider: sops
     secretRef:

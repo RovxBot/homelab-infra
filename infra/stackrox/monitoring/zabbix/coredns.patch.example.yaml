@@ -1,7 +1,6 @@
-# Attended proposal for the Talos-managed ConfigMap. Keep outside Flux.
-# Talos can overwrite this edit during upgrade or addon reconciliation.
-# Require a persistent source and reconciliation plan before unattended use.
-# The Corefile test rejects changes to the baseline.
+# Historical guarded Talos ConfigMap example; superseded by the Flux-owned
+# shared internal DNS resolver. Retain for regression evidence only.
+# Do not apply or enroll this file; use docs/runbooks/private-dns.md.
 - op: test
   path: /metadata/name
   value: coredns

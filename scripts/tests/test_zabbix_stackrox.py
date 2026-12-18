@@ -1,4 +1,4 @@
-"""Regression tests for the bounded StackRox health export and staged path."""
+"""Regression tests for the bounded StackRox health export and private path."""
 import json
 from pathlib import Path
 import subprocess
@@ -147,7 +147,7 @@ class StackRoxProfileTest(unittest.TestCase):
 
 
 class StackRoxConnectivityTest(unittest.TestCase):
-    def test_ingress_candidate_is_narrow_and_unenrolled(self):
+    def test_ingress_rule_is_narrow_and_owned_in_place(self):
         operation, = yaml.safe_load((STAGE / 'central-ingress.patch.yaml').read_text())
         self.assertEqual((operation['op'], operation['path']), ('add', '/specs/-'))
         self.assertEqual(operation['value'], {
@@ -165,8 +165,41 @@ class StackRoxConnectivityTest(unittest.TestCase):
                 for candidate in ('monitoring/zabbix', 'central-ingress.patch', 'coredns.patch',
                                   'policies/monitoring.yaml'):
                     self.assertNotIn(candidate, text, str(file))
-        foundation = (ROOT / 'infra/stackrox/foundation/network.yaml').read_text()
-        self.assertNotIn('zabbix-api-reader', foundation)
+        documents = list(yaml.safe_load_all((ROOT / 'infra/stackrox/foundation/network.yaml').read_text()))
+        policy, = [doc for doc in documents if doc['metadata'] == {
+            'name': 'stackrox', 'namespace': 'stackrox',
+        }]
+        matches = [spec for spec in policy['specs'] if 'zabbix' in yaml.safe_dump(spec)]
+        self.assertEqual(matches, [operation['value']])
+        self.assertEqual(sum('zabbix-api-reader' in yaml.safe_dump(doc) for doc in documents), 1)
+
+    def test_private_dns_opt_in_preserves_search_and_startup_dependency(self):
+        documents = list(yaml.safe_load_all((ROOT / 'infra/zabbix/server.yaml').read_text()))
+        deployment, = [doc for doc in documents if doc['kind'] == 'Deployment']
+        self.assertEqual(deployment['metadata']['name'], 'zabbix-server')
+        pod = deployment['spec']['template']['spec']
+        self.assertEqual(pod['serviceAccountName'], 'zabbix-api-reader')
+        self.assertEqual(deployment['spec']['template']['metadata']['labels']['app'], 'zabbix-server')
+        self.assertEqual(pod['dnsPolicy'], 'None')
+        self.assertEqual(pod['dnsConfig'], {
+            'nameservers': ['10.96.0.53'],
+            'searches': ['zabbix.svc.cluster.local', 'svc.cluster.local', 'cluster.local'],
+            'options': [{'name': 'ndots', 'value': '5'}],
+        })
+        self.assertNotIn('hostAliases', pod)
+        self.assertFalse(pod.get('hostNetwork', False))
+        flux = yaml.safe_load((ROOT / 'clusters/home/infrastructure/zabbix-kustomization.yaml').read_text())
+        self.assertEqual(flux['metadata']['name'], 'zabbix')
+        self.assertIn({'name': 'internal-dns'}, flux['spec']['dependsOn'])
+        resolver = yaml.safe_load((ROOT / 'infra/internal-dns/foundation/networkpolicy.yaml').read_text())
+        source = {'io.kubernetes.pod.namespace': 'zabbix', 'app': 'zabbix-server',
+                  'io.cilium.k8s.policy.serviceaccount': 'zabbix-api-reader'}
+        self.assertTrue(any(
+            {'matchLabels': source} in ingress.get('fromEndpoints', [])
+            and {'port': '53', 'protocol': 'UDP'} in ports['ports']
+            and {'port': '53', 'protocol': 'TCP'} in ports['ports']
+            for ingress in resolver['spec']['ingress'] for ports in ingress.get('toPorts', [])
+        ))
 
     def test_dns_rewrite_changes_only_the_private_origin(self):
         name, namespace, baseline, candidate = yaml.safe_load((STAGE / 'coredns.patch.example.yaml').read_text())
