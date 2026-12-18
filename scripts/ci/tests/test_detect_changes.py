@@ -163,6 +163,14 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertIn('test_zabbix_kyverno.py', json.loads(checks['script_tests']))
                 self.assertEqual(checks['manifests'], 'true')
 
+    def test_private_dns_sources_select_native_profile_contracts(self):
+        for path in ('infra/internal-dns/resolver/deployment.yaml', 'infra/internal-dns/resolver/service.yaml',
+                     'infra/cilium/helmrelease.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertIn('test_zabbix_private_dns.py', json.loads(checks['script_tests']))
+                self.assertEqual(checks['manifests'], 'true')
+
     def test_kyverno_old_and_new_paths_keep_regression_and_manifest_checks(self):
         for path in ['migration/kyverno/policies/workloads.yaml',
                      'migration/kyverno/namespace-example/namespace/kustomization.yaml',
@@ -279,7 +287,7 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': (
             'zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile',
             'zabbix/build_kyverno_profile', 'zabbix/build_kyverno_assurance_profile',
-            'zabbix/build_stackrox_profile',
+            'zabbix/build_stackrox_profile', 'zabbix/build_private_dns_profile',
             'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
@@ -295,6 +303,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_zabbix_kubernetes', 'test_zabbix_access',
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
             'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance', 'test_zabbix_stackrox',
+            'test_zabbix_private_dns',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -319,7 +328,7 @@ import json, sys
 sys.path.insert(0, 'scripts/ci')
 from run_selected_tests import discover_suite, test_cases
 patterns = ['test_*.py', 'test_koito*.py', 'test_longhorn*.py', 'test_zabbix*.py',
-            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_kyverno*.py',
+            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_kyverno*.py', 'test_zabbix_private_dns.py',
             'test_kubescape_status_guardrail.py']
 print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/tests', [p])))
                   for p in patterns}))
@@ -347,6 +356,9 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'ops/kubelet-serving-trust/canary/probe.py',
                 'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
                 'scripts/zabbix/kyverno_discovery.js',
+                'scripts/zabbix/private_dns_discovery.js',
+                'scripts/zabbix/private_dns_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_private_dns.py',
                 'scripts/zabbix/kyverno_snapshot.js',
                 'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
                 'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
