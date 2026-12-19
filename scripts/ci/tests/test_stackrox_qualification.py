@@ -34,11 +34,16 @@ class StackRoxTest(unittest.TestCase):
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
         foundation = next(docs for ks, docs in self.entries
                           if ks['metadata']['name'] == 'stackrox-foundation')
-        self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'Namespace'},
-                         {'stackrox', 'stackrox-operator'})
-        for doc in foundation:
-            if doc['kind'] == 'Namespace':
-                self.assertEqual(doc['metadata']['labels']['pod-security.kubernetes.io/enforce'], 'restricted')
+        namespaces = {d['metadata']['name']: d['metadata']['labels']
+                      for d in foundation if d['kind'] == 'Namespace'}
+        self.assertEqual(set(namespaces), {'stackrox', 'stackrox-operator'})
+        prefix = 'pod-security.kubernetes.io/'
+        for name, enforcement in [('stackrox', 'privileged'), ('stackrox-operator', 'restricted')]:
+            self.assertEqual({k.removeprefix(prefix): v for k, v in namespaces[name].items()
+                              if k.startswith(prefix)}, {
+                'enforce': enforcement, 'audit': 'restricted', 'warn': 'restricted',
+                'enforce-version': 'latest', 'audit-version': 'latest', 'warn-version': 'latest',
+            })
         self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'PolicyException'},
                          {'stackrox-readiness'})
         self.assertEqual({d['kind'] for d in foundation},
