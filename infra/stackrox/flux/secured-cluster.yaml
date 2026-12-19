@@ -7,8 +7,8 @@ spec:
   interval: 10m
   timeout: 20m
   path: ./infra/stackrox/secured-cluster
-  prune: false
-  deletionPolicy: Orphan
+  prune: true
+  deletionPolicy: WaitForTermination
   sourceRef:
     kind: GitRepository
     name: flux-system
