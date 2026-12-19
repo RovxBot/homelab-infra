@@ -14,7 +14,7 @@ rules:
   # RBAC cannot restrict this grant to /metrics/resource alone.
   - apiGroups: [""]
     resources: [nodes/metrics]
-    resourceNames: [metal8]
+    resourceNames: [metal5]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
