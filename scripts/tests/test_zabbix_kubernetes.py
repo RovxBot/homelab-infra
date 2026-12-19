@@ -65,7 +65,21 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertNotIn('configmaps', self.values['collectors'])
         self.assertNotIn('extraRules', self.values['rbac'])
         # The additive infrastructure values are qualified separately.
-        self.assertEqual(self.values['metricLabelsAllowlist'], [])
+        self.assertEqual(self.values['metricLabelsAllowlist'],
+                         ['endpointslices=[kubernetes.io/service-name]'])
+        self.assertEqual(self.values['metricAnnotationsAllowList'], [])
+
+    def test_endpoint_slice_inventory_is_the_only_additional_collector(self):
+        # Keep the existing collector set intact; do not activate additional
+        # chart defaults or broaden metrics labels/annotations.
+        self.assertEqual(self.values['collectors'], [
+            'cronjobs', 'daemonsets', 'deployments', 'endpointslices',
+            'ingresses', 'jobs', 'namespaces', 'nodes', 'persistentvolumeclaims',
+            'persistentvolumes', 'pods', 'replicasets', 'services', 'statefulsets',
+        ])
+        self.assertEqual(self.values['rbac'], {'create': True})
+        self.assertEqual(self.values['metricLabelsAllowlist'],
+                         ['endpointslices=[kubernetes.io/service-name]'])
         self.assertEqual(self.values['metricAnnotationsAllowList'], [])
 
     def test_tls_material_is_encrypted_and_scoped(self):
@@ -103,6 +117,33 @@ class NativeTemplateContract(unittest.TestCase):
         cls.data, cls.changes = profile.build(cls.raw)
         cls.cluster, cls.node = cls.data['zabbix_export']['templates']
         cls.items = {i['key']: i for i in cls.cluster['items']}
+
+    def test_stackrox_is_opt_in_and_uses_existing_state_source(self):
+        data, _ = profile.build(self.raw, stackrox=True)
+        cluster, node = yaml.safe_load(profile.serialize(data))['zabbix_export']['templates']
+        self.assertEqual(node, self.node)
+        baseline = [item for item in cluster['items'] if not item['key'].startswith('kube.stackrox.')]
+        added = {item['key']: item for item in cluster['items'] if item not in baseline}
+        cluster['items'] = baseline
+        self.assertEqual(cluster, self.cluster)
+        expected = {
+            'collector.ready': ('kube_daemonset_status_number_ready', 'daemonset="collector"', 8),
+            'collector.desired': ('kube_daemonset_status_desired_number_scheduled', 'daemonset="collector"', 8),
+            'sensor.available': ('kube_deployment_status_replicas_available', 'deployment="sensor"', 1),
+            'admission.available': ('kube_deployment_status_replicas_available', 'deployment="admission-control"', 1),
+        }
+        self.assertEqual(set(added), {'kube.stackrox.' + suffix for suffix in expected})
+        for suffix, (metric, selector, replicas) in expected.items():
+            item = added['kube.stackrox.' + suffix]
+            self.assertEqual(item['master_item'], {'key': 'kube.state.metrics'})
+            step, = item['preprocessing']
+            self.assertEqual(step['parameters'][0], f'{metric}{{namespace="stackrox",{selector}}}')
+            self.assertEqual(step['error_handler'], 'DISCARD_VALUE')
+            trigger, = item['triggers']
+            path = '/' + cluster['template'] + '/' + item['key']
+            self.assertIn(f'nodata({path},5m,"strict")=1', trigger['expression'])
+            self.assertIn(f'count({path},#3,"ne",{replicas})=3', trigger['expression'])
+            self.assertIn(f'count({path},#3,"eq",{replicas})=3', trigger['recovery_expression'])
 
     def test_byte_exact_source_and_deterministic_native_export(self):
         provenance = json.loads((ROOT / 'scripts/tests/fixtures/zabbix/SOURCE.json').read_text())

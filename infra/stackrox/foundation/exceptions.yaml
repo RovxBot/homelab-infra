@@ -1,0 +1,25 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: stackrox-readiness
+  namespace: kyverno
+  labels:
+    homelab.cooked.beer/owner: platform
+  annotations:
+    kyverno.cooked.beer/reason: These 5.0.1 servers have readiness only. Avoid inventing restart probes for PostgreSQL or dependent services.
+    kyverno.cooked.beer/expires-at: '2027-02-28'
+    github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2344
+spec:
+  policyRefs:
+    - name: platform-pod-standards-require-probes
+      kind: ValidatingPolicy
+  matchConditions:
+    - name: operator-servers
+      expression: >-
+        request.namespace == 'stackrox' && object.kind == 'Deployment' &&
+        object.metadata.name in ['central', 'central-db', 'scanner-v4-db', 'scanner-v4-indexer',
+        'scanner-v4-matcher', 'sensor', 'admission-control'] &&
+        object.spec.template.metadata.labels.app == object.metadata.name &&
+        object.spec.template.spec.serviceAccountName ==
+        (object.metadata.name.startsWith('scanner-v4-') ? 'scanner-v4' : object.metadata.name) &&
+        object.spec.template.spec.containers.all(c, c.?ports.orValue([]).size() == 0 || has(c.readinessProbe))

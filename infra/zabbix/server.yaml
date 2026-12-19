@@ -31,6 +31,17 @@ spec:
       serviceAccountName: zabbix-api-reader
       automountServiceAccountToken: false
       enableServiceLinks: false
+      # First private DNS consumer; preserve the observed Kubernetes search policy.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: [10.96.0.53]
+        searches:
+          - zabbix.svc.cluster.local
+          - svc.cluster.local
+          - cluster.local
+        options:
+          - name: ndots
+            value: "5"
       terminationGracePeriodSeconds: 120
       affinity:
         nodeAffinity:

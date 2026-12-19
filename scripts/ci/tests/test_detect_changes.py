@@ -155,6 +155,22 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(checks['unit_tests'], 'true')
                 self.assertEqual(json.loads(checks['script_tests']), ['test_zabbix*.py'])
 
+    def test_zabbix_kyverno_sources_select_profile_contracts(self):
+        for path in ('infra/cilium/helmrelease.yaml', 'infra/kyverno/helmrelease.yaml',
+                     'infra/kyverno/automation/policy-assurance.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertIn('test_zabbix_kyverno.py', json.loads(checks['script_tests']))
+                self.assertEqual(checks['manifests'], 'true')
+
+    def test_private_dns_sources_select_native_profile_contracts(self):
+        for path in ('infra/internal-dns/resolver/deployment.yaml', 'infra/internal-dns/resolver/service.yaml',
+                     'infra/cilium/helmrelease.yaml'):
+            with self.subTest(path=path):
+                checks = detect.classify_changes([path])
+                self.assertIn('test_zabbix_private_dns.py', json.loads(checks['script_tests']))
+                self.assertEqual(checks['manifests'], 'true')
+
     def test_kyverno_old_and_new_paths_keep_regression_and_manifest_checks(self):
         for path in ['migration/kyverno/policies/workloads.yaml',
                      'migration/kyverno/namespace-example/namespace/kustomization.yaml',
@@ -238,8 +254,24 @@ class CheckSelectionTests(unittest.TestCase):
             {"manifests", "workflows"},
         )
 
+    def test_internal_dns_qualification_tracks_staged_and_active_inputs(self):
+        for path in (
+            "infra/internal-dns/resolver/private-rewrites.conf",
+            "infra/internal-dns/flux/kustomizations.yaml",
+            "scripts/ci/internal-dns/qualify.py",
+            "scripts/ci/internal-dns/admission.sh",
+            "infra/cloudflared-mcp/deployment.yaml",
+            "infra/cilium/ocirepository.yaml",
+            "clusters/home/kustomization.yaml",
+            "clusters/home/infrastructure/kustomization.yaml",
+        ):
+            with self.subTest(path=path):
+                checks = self.selected([path])
+                self.assertTrue({"manifests", "internal_dns"}.issubset(checks))
+        self.assertNotIn("internal_dns", self.selected(["apps/koito/deployment.yaml", "docs/runbooks/private-dns.md"]))
+
     def test_manual_scheduled_and_ci_changes_run_every_check(self):
-        expected = {"manifests", "public_edge", "shell", "workflows", "renovate", "terraform"}
+        expected = {"manifests", "public_edge", "shell", "workflows", "renovate", "terraform", "internal_dns"}
         self.assertEqual(self.selected([], full=True), expected)
         for path in detect.FULL_CHECK_PATHS:
             with self.subTest(path=path):
@@ -252,7 +284,11 @@ class ComponentSelectionTests(unittest.TestCase):
     # Independent reviewed inventory: do not derive expected ownership from the
     # selector's map or compare only counts (equal counts can hide missing IDs).
     SOURCE_STEMS = {
-        'zabbix': ('zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile', 'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
+        'zabbix': (
+            'zabbix/build_kubernetes_profile', 'zabbix/build_infrastructure_profile',
+            'zabbix/build_kyverno_profile', 'zabbix/build_kyverno_assurance_profile',
+            'zabbix/build_stackrox_profile', 'zabbix/build_private_dns_profile',
+            'zabbix/build_access_bundle', 'zabbix/qualify_usage_sources'),
         'koito': ('koito-audit-lastfm', 'koito-export-lastfm', 'koito-prepare-lastfm-import'),
         'longhorn': (
             'longhorn-b2-object-lifecycle', 'longhorn-prune-snapshots',
@@ -266,6 +302,8 @@ class ComponentSelectionTests(unittest.TestCase):
         'zabbix': {
             'test_zabbix_kubernetes', 'test_zabbix_access',
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
+            'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance', 'test_zabbix_stackrox',
+            'test_zabbix_private_dns',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -277,6 +315,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_longhorn_repair_empty_disk', 'test_longhorn_resume_idle_snapshot_purge',
             'test_longhorn_retire_backup_history', 'test_longhorn_retire_retired_volumes',
             'test_longhorn_upgrade_engines',
+            'test_longhorn_wotlk_mysql_staging',
         },
     }
 
@@ -289,7 +328,7 @@ import json, sys
 sys.path.insert(0, 'scripts/ci')
 from run_selected_tests import discover_suite, test_cases
 patterns = ['test_*.py', 'test_koito*.py', 'test_longhorn*.py', 'test_zabbix*.py',
-            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_kyverno*.py',
+            'test_application_network_policy.py', 'test_gatus_alert_config.py', 'test_kyverno*.py', 'test_zabbix_private_dns.py',
             'test_kubescape_status_guardrail.py']
 print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/tests', [p])))
                   for p in patterns}))
@@ -316,6 +355,16 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'ops/kubelet-serving-trust/canary/kustomization.yaml',
                 'ops/kubelet-serving-trust/canary/probe.py',
                 'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
+                'scripts/zabbix/kyverno_discovery.js',
+                'scripts/zabbix/private_dns_discovery.js',
+                'scripts/zabbix/private_dns_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_private_dns.py',
+                'scripts/zabbix/kyverno_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
+                'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
+                'scripts/zabbix/kyverno_assurance_snapshot.js',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance.py',
+                'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance_cilium.sh',
             })
             paths.add('scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz')
             paths.add('scripts/tests/fixtures/zabbix/SOURCE.json')
@@ -340,9 +389,20 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         self.assertEqual(set().union(*(self.discovered[p] for p in patterns)), expected)
 
     def test_map_contains_only_reviewed_sources_tests_and_helper(self):
-        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, {
+        expected = {
             f'test_{owner}*.py': self.reviewed_paths(owner) for owner in self.TEST_MODULES
-        })
+        }
+        expected['test_wotlk_maintenance.py'] = {
+            'apps/grimguzzler-registration/deployment.yaml',
+            'apps/wotlk/authserver-deployment.yaml',
+            'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/restart-cronjob.yaml',
+            'scripts/tests/test_wotlk_maintenance.py',
+        }
+        self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)
+        for path in expected['test_wotlk_maintenance.py']:
+            patterns = json.loads(detect.classify_changes([path])['script_tests'])
+            self.assertIn('test_wotlk_maintenance.py', patterns)
         for owner in self.TEST_MODULES:
             for path in self.reviewed_paths(owner):
                 self.assertTrue((SCRIPT.parents[2] / path).is_file(), path)
@@ -367,6 +427,13 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                         expected = flag == 'shell' and path.endswith('.sh')
                         self.assertEqual(checks[flag], str(expected).lower(), flag)
                     self.assertEqual(json.loads(checks['terraform_matrix']), {'stack': []})
+
+    def test_staged_kyverno_assurance_selects_its_contract(self):
+        for path in ('infra/kyverno/assurance-zabbix/connectivity.yaml',
+                     'infra/kyverno/assurance-zabbix/publish.py'):
+            selection = json.loads(detect.classify_changes([path])['script_tests'])
+            self.assertIn('test_zabbix_kyverno_assurance.py', selection)
+            self.assertNotIn('test_*.py', selection)
 
     def test_canary_probe_and_each_manifest_select_tests_without_root_discovery(self):
         # Independent exact paths: a probe-only or manifest-only PR must select
@@ -421,6 +488,12 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         step = next(s for s in workflow['jobs']['manifest-validation']['steps']
                     if s.get('name') == 'Test Python helpers on their proposed images')
         self.assertIn('python3 scripts/ci/check_python_helpers.py', step['run'])
+
+    def test_wotlk_mysql_storage_selects_longhorn_and_application_guards(self):
+        checks = detect.classify_changes(['apps/wotlk/mysql-staging/storage.yaml'])
+        self.assert_ids(checks, self.owner_ids['longhorn'] |
+                        self.discovered['test_application_network_policy.py'])
+        self.assertEqual(checks['manifests'], 'true')
 
     def test_unknown_new_and_fixture_script_paths_keep_full_fallback(self):
         for path in (

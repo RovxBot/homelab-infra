@@ -64,4 +64,11 @@ ingress:
   - hostname: koito.cooked.beer
     service: http://koito-web.koito.svc.cluster.local:80
     
+  # Access and Entra authorization qualified before enabling this route.
+  - hostname: stackrox.cooked.beer
+    service: https://central.stackrox.svc.cluster.local:443
+    originRequest:
+      originServerName: stackrox.internal.cooked.beer
+      httpHostHeader: stackrox.cooked.beer
+      noTLSVerify: false
   - service: http_status:404

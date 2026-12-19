@@ -21,7 +21,17 @@ REPO = Path(__file__).resolve().parents[3]
 MCP = REPO / 'infra/zabbix-mcp'
 ORIGIN = 'zabbix-mcp.internal.cooked.beer'
 API = 'zabbix-mcp-api.zabbix.svc.cluster.local'
-READS = {'hostgroup.get', 'host.get', 'problem.get'}
+READ_TOOLS = {
+    'hostgroup_get': 'hostgroup.get',
+    'host_get': 'host.get',
+    'problem_get': 'problem.get',
+    'template_get': 'template.get',
+    'item_get': 'item.get',
+    'lld_get': 'discoveryrule.get',
+    'history_get': 'history.get',
+    'trigger_get': 'trigger.get',
+}
+READS = set(READ_TOOLS.values())
 
 
 def render(path):
@@ -38,6 +48,11 @@ def resource(documents, kind, name):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_explicit_read_only_allowlist(self):
+        rules = [line.strip() for line in (MCP / 'zabbix_mcp_server.conf').read_text().splitlines()
+                 if line.startswith(('AllowTool', 'DenyTool'))]
+        self.assertEqual(rules, [f'AllowTool={name}' for name in READ_TOOLS] + ['DenyTool=*'])
+
     def test_exact_network_paths(self):
         policies = render('infra/zabbix-mcp/policies')
         ingress = resource(policies, 'CiliumNetworkPolicy', 'zabbix-mcp')['spec']
@@ -158,6 +173,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             response['error'] = {'code': -32602, 'message': 'Invalid params.', 'data': 'No permissions.'}
         elif method == 'host.get':
             response['result'] = [{'hostid': '1', 'host': 'disposable-host'}]
+        elif method == 'history.get':
+            response['result'] = [{'itemid': '1', 'clock': str(int(time.time()) - 30),
+                                   'ns': '0', 'value': '42'}]
         else:
             response['result'] = []
         body = json.dumps(response).encode()
@@ -309,16 +327,23 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(payload['result']['serverInfo']['version'], '8.0.0')
         status, payload = self.request('tools/list', token=self.token)
         self.assertEqual(status, 200)
-        self.assertEqual({tool['name'] for tool in payload['result']['tools']},
-                         {method.replace('.', '_') for method in READS})
-        for method in sorted(READS):
-            params = {'name': method.replace('.', '_'), 'arguments': {'limit': 1}}
+        self.assertEqual({tool['name'] for tool in payload['result']['tools']}, set(READ_TOOLS))
+        now = int(time.time())
+        for name, method in sorted(READ_TOOLS.items()):
+            arguments = {'limit': 1}
+            if name == 'history_get':
+                arguments.update(itemids=['1'], time_from=now - 300, time_till=now,
+                                 type='unsigned')
+            params = {'name': name, 'arguments': arguments}
             status, payload = self.request('tools/call', params, self.token)
             self.assertEqual(status, 200)
             self.assertFalse(payload['result'].get('isError'), method)
             if method == 'host.get':
                 result = json.loads(payload['result']['content'][0]['text'])
                 self.assertEqual(result['results'][0]['host'], 'disposable-host')
+            if method == 'history.get':
+                result = json.loads(payload['result']['content'][0]['text'])
+                self.assertEqual(result['results'][0]['value'], '42')
         self.assertEqual({m for path, m, auth in self.api.calls[start:] if auth and path == '/api_jsonrpc.php'},
                          READS)
         _, payload = self.request('tools/call', {'name': 'host_get', 'arguments': {}}, 'invalid')
@@ -327,7 +352,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_denied_writes_and_origin_paths(self):
         calls = len(self.api.calls)
-        for name in ('problem_acknowledge', 'maintenance_create', 'item_get'):
+        for name in ('problem_acknowledge', 'maintenance_create', 'maintenance_update',
+                     'maintenance_delete', 'macro_get', 'interface_get', 'dashboard_get',
+                     'dashboard_create', 'trend_get', 'item_create', 'trigger_update'):
             _, payload = self.request('tools/call', {'name': name, 'arguments': {}}, self.token)
             self.assertTrue('error' in payload or payload.get('result', {}).get('isError'))
         self.assertEqual(len(self.api.calls), calls)

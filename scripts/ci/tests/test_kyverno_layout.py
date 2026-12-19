@@ -61,8 +61,33 @@ class QualificationLayoutTests(unittest.TestCase):
         self.assertEqual(receipt['observed_file_count'], len(rows))
         self.assertEqual(len({r['original_path'] for r in rows}), len(rows))
         self.assertEqual(len({r['path'] for r in rows}), len(rows))
+        # Explicitly retired one-off receipts. The original relocation receipt
+        # and hashes are immutable; these paths are available at 8be33323302ee524fdec1930c8f8b2abb9b4efcb.
+        # No wildcard exemption: all active paths and other evidence stay checked.
+        archived = {
+            'docs/kyverno/evidence/task17/files.json',
+            'docs/kyverno/evidence/task17/findings.md',
+            'docs/kyverno/evidence/task17/local-compatibility.json',
+            'docs/kyverno/evidence/task17/production-inventory-initial.json',
+            'docs/kyverno/evidence/task17/production-inventory.json',
+            'docs/kyverno/evidence/task17/qualification.json',
+            'docs/kyverno/evidence/task17/release-target.json',
+            'docs/kyverno/evidence/task18/activation-renders.json',
+            'docs/kyverno/evidence/task18/exception-audit.json',
+            'docs/kyverno/evidence/task18/live-chart-comparison.json',
+            'docs/kyverno/evidence/task18/production-inventory.json',
+            'docs/kyverno/evidence/task18/qualification.json',
+            'docs/kyverno/evidence/task18/validation-results.json',
+            'docs/kyverno/evidence/task20/deployment.json',
+            'docs/kyverno/evidence/task20/namespace-onboarding.json',
+        }
+        self.assertTrue(archived <= {r['path'] for r in rows})
         for row in rows:
             path = ROOT/row['path']
+            if row['path'] in archived:
+                self.assertFalse(path.exists(), row['path'])
+                self.assertRegex(row['original_sha256'], r'^[0-9a-f]{64}$')
+                continue
             self.assertTrue(path.is_file(), row['path'])
             if row['path'].startswith('docs/kyverno/evidence/'):
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), row['original_sha256'], row['path'])

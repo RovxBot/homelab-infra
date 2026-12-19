@@ -1,0 +1,27 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: stackrox-foundation
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 20m
+  path: ./infra/stackrox/foundation
+  prune: false
+  deletionPolicy: Orphan
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+  - name: kyverno-policies
+  - name: cilium
+  healthChecks:
+  - apiVersion: policies.kyverno.io/v1
+    kind: NamespacedValidatingPolicy
+    name: stackrox-pods
+    namespace: stackrox
+  healthCheckExprs:
+  - apiVersion: policies.kyverno.io/v1
+    kind: NamespacedValidatingPolicy
+    current: has(status.conditionStatus) && status.conditionStatus.ready && status.conditionStatus.conditions.all(c, c.status
+      == "True")

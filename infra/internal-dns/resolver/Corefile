@@ -1,0 +1,24 @@
+.:53 {
+    errors
+    health :8080 {
+        lameduck 5s
+    }
+    ready :8181
+    prometheus :9153
+
+    # CoreDNS runs rewrite before template and forward. Exact aliases become
+    # Service FQDNs here and CoreDNS restores the original answer owner.
+    import private-rewrites.conf
+    template ANY ANY internal.cooked.beer {
+        rcode NXDOMAIN
+        authority "internal.cooked.beer. 30 IN SOA ns.internal.cooked.beer. hostmaster.internal.cooked.beer. 1 60 60 60 30"
+    }
+
+    # Talos-managed kube-system/kube-dns. The exclusion also guards the
+    # private suffix if an unmatched request ever reaches forward.
+    forward . 10.96.0.10 {
+        except internal.cooked.beer
+        max_concurrent 512
+    }
+    loop
+}

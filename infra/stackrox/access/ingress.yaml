@@ -1,0 +1,7 @@
+# Insert before the existing cloudflared fallback only AFTER Access denial tests.
+- hostname: stackrox.cooked.beer
+  service: https://central.stackrox.svc.cluster.local:443
+  originRequest:
+    originServerName: stackrox.internal.cooked.beer
+    httpHostHeader: stackrox.cooked.beer
+    noTLSVerify: false

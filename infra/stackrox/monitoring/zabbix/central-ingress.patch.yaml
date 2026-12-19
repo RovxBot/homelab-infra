@@ -1,0 +1,17 @@
+# Reference RFC 6902 patch for stackrox/stackrox. The exact rule is owned
+# in place by foundation/network.yaml; do not enroll this file separately.
+- op: add
+  path: /specs/-
+  value:
+    endpointSelector:
+      matchLabels:
+        app: central
+        io.cilium.k8s.policy.serviceaccount: central
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: zabbix
+              app: zabbix-server
+              io.cilium.k8s.policy.serviceaccount: zabbix-api-reader
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]

@@ -1,0 +1,70 @@
+# Historical guarded Talos ConfigMap example; superseded by the Flux-owned
+# shared internal DNS resolver. Retain for regression evidence only.
+# Do not apply or enroll this file; use docs/runbooks/private-dns.md.
+- op: test
+  path: /metadata/name
+  value: coredns
+- op: test
+  path: /metadata/namespace
+  value: kube-system
+- op: test
+  path: /data/Corefile
+  value: |
+    .:53 {
+        errors
+        health {
+            lameduck 5s
+        }
+        ready
+        log . {
+            class error
+        }
+        prometheus :9153
+
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+            pods insecure
+            fallthrough in-addr.arpa ip6.arpa
+            ttl 30
+        }
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }
+- op: replace
+  path: /data/Corefile
+  value: |
+    .:53 {
+        errors
+        health {
+            lameduck 5s
+        }
+        ready
+        log . {
+            class error
+        }
+        prometheus :9153
+
+        rewrite stop name exact stackrox.internal.cooked.beer. central.stackrox.svc.cluster.local.
+        kubernetes cluster.local in-addr.arpa ip6.arpa {
+            pods insecure
+            fallthrough in-addr.arpa ip6.arpa
+            ttl 30
+        }
+        forward . /etc/resolv.conf {
+           max_concurrent 1000
+        }
+        cache 30 {
+           disable success cluster.local
+           disable denial cluster.local
+        }
+        loop
+        reload
+        loadbalance
+    }

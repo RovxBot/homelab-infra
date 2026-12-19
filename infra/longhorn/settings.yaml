@@ -63,3 +63,35 @@ metadata:
   name: allow-volume-creation-with-degraded-availability
   namespace: longhorn-system
 value: "false"
+---
+# Require three replicas on distinct nodes for inherited volume policies.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: replica-soft-anti-affinity
+  namespace: longhorn-system
+value: "false"
+---
+# Clean up temporary rebuild snapshots using the native controller.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: auto-cleanup-system-generated-snapshot
+  namespace: longhorn-system
+value: "true"
+---
+# Bound recurring volume-backup snapshots using the native retention behavior.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: auto-cleanup-recurring-job-backup-snapshot
+  namespace: longhorn-system
+value: "true"
+---
+# Remove the source snapshot after a successful on-demand backup (including native SystemBackup volume captures).
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: auto-cleanup-snapshot-after-on-demand-backup-completed
+  namespace: longhorn-system
+value: "true"

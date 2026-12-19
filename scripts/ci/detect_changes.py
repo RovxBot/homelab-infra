@@ -59,9 +59,27 @@ COMPONENT_SCRIPT_PATHS = {
     'test_zabbix*.py': {
         'scripts/zabbix/build_kubernetes_profile.py',
         'scripts/zabbix/build_infrastructure_profile.py',
+        'scripts/zabbix/build_kyverno_profile.py',
+        'scripts/zabbix/build_private_dns_profile.py',
+        'scripts/zabbix/private_dns_discovery.js',
+        'scripts/zabbix/private_dns_snapshot.js',
+        'scripts/tests/test_zabbix_private_dns.py',
+        'scripts/tests/fixtures/zabbix/qualify_private_dns.py',
+        'scripts/zabbix/kyverno_discovery.js',
+        'scripts/zabbix/kyverno_snapshot.js',
+        'scripts/tests/test_zabbix_kyverno.py',
+        'scripts/tests/fixtures/zabbix/qualify_kyverno.py',
+        'scripts/zabbix/build_kyverno_assurance_profile.py',
+        'scripts/zabbix/kyverno_assurance_snapshot.js',
+        'scripts/tests/test_zabbix_kyverno_assurance.py',
+        'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance.py',
+        'scripts/tests/fixtures/zabbix/qualify_kyverno_assurance_cilium.sh',
         'scripts/tests/test_zabbix_infrastructure.py',
         'scripts/tests/fixtures/zabbix/infrastructure_sources.py',
         'scripts/tests/fixtures/zabbix/qualify_infrastructure.py',
+        'scripts/zabbix/build_stackrox_profile.py',
+        'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
+        'scripts/tests/test_zabbix_stackrox.py',
         'scripts/zabbix/build_access_bundle.py',
         'scripts/zabbix/qualify_usage_sources.py',
         'scripts/tests/fixtures/zabbix/build_usage_template.py',
@@ -96,6 +114,13 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_koito_export_lastfm.py',
         'scripts/tests/test_koito_prepare_lastfm_import.py',
     },
+    'test_wotlk_maintenance.py': {
+        'apps/grimguzzler-registration/deployment.yaml',
+        'apps/wotlk/authserver-deployment.yaml',
+        'apps/wotlk/worldserver-deployment.yaml',
+        'apps/wotlk/restart-cronjob.yaml',
+        'scripts/tests/test_wotlk_maintenance.py',
+    },
     'test_longhorn*.py': {
         'scripts/longhorn-b2-object-lifecycle.py',
         'scripts/longhorn-prune-snapshots.py',
@@ -115,6 +140,7 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/test_longhorn_retire_backup_history.py',
         'scripts/tests/test_longhorn_retire_retired_volumes.py',
         'scripts/tests/test_longhorn_upgrade_engines.py',
+        'scripts/tests/test_longhorn_wotlk_mysql_staging.py',
         'scripts/tests/helpers/longhorn_retention.py',
     },
 }
@@ -144,6 +170,13 @@ def script_test_patterns(paths: list[str], *, full: bool,
         ('infra/zabbix/', 'infra/zabbix-access/', 'secrets/zabbix-access.enc.yaml',
          'secrets/zabbix-kubernetes-tls.enc.yaml',
          'ops/kubelet-serving-trust/canary/'): ['test_zabbix*.py'],
+        ('infra/cilium/helmrelease.yaml', 'infra/kyverno/helmrelease.yaml',
+         'infra/kyverno/automation/policy-assurance.yaml'): ['test_zabbix_kyverno.py'],
+        ('infra/internal-dns/', 'infra/cilium/helmrelease.yaml'): ['test_zabbix_private_dns.py'],
+        ('infra/stackrox/monitoring/zabbix/', 'infra/stackrox/foundation/network.yaml'):
+            ['test_zabbix_stackrox.py'],
+        ('infra/kyverno/assurance-zabbix/', 'infra/kyverno/automation/'):
+            ['test_zabbix_kyverno_assurance.py'],
         ('apps/koito/',): ['test_koito*.py'],
         ('apps/immich/', 'apps/invoiceninja/', 'apps/koito/', 'apps/memos/', 'apps/stirling-pdf/', 'apps/wger/',
          'apps/jellyfin/', 'apps/jellyseerr/', 'apps/prowlarr/', 'apps/radarr/', 'apps/sabnzbd/', 'apps/sonarr/',
@@ -172,6 +205,10 @@ def script_test_patterns(paths: list[str], *, full: bool,
         ('infra/kubescape/', 'ops/kubescape/'): ['test_kubescape*.py', 'test_gatus_alert_config.py'],
         ('infra/longhorn/', 'infra/longhorn-node-disks/', 'ops/longhorn/'):
             ['test_longhorn*.py'],
+        ('apps/wotlk/mysql-staging/', 'apps/wotlk/mariadb-pvc.yaml',
+         'apps/wotlk/mariadb-statefulset.yaml', 'clusters/home/apps/wotlk-mysql-staging-kustomization.yaml',
+         'clusters/home/kustomization.yaml'):
+            ['test_longhorn*.py'],
         KYVERNO_PATHS:
             ['test_kyverno*.py', 'test_kubescape_status_guardrail.py'],
     }
@@ -189,11 +226,18 @@ def classify_changes(paths: list[str], *, full: bool = False,
     patterns = script_test_patterns(paths, full=full, statuses=statuses)
     ci_tests = full or any(path.startswith(('scripts/ci/', *KYVERNO_PATHS)) for path in paths)
     gitea_tests = full or any(path.startswith(('ops/gitea/', 'apps/gitea/', 'apps/gitea-runners/')) for path in paths)
+    internal_dns = full or any(
+        path.startswith(('infra/internal-dns/', 'scripts/ci/internal-dns/'))
+        or path in {'infra/cloudflared-mcp/deployment.yaml', 'infra/cilium/ocirepository.yaml',
+                    'clusters/home/kustomization.yaml', 'clusters/home/infrastructure/kustomization.yaml'}
+        for path in paths
+    )
     flags = {
         "unit_tests": bool(patterns) or ci_tests or gitea_tests,
         "ci_tests": ci_tests,
         "gitea_tests": gitea_tests,
-        "manifests": full or any(
+        "internal_dns": internal_dns,
+        "manifests": internal_dns or any(
             path.startswith(("apps/", "infra/", "clusters/", "secrets/", "ops/gitea/", "ops/kubelet-serving-trust/canary/"))
             or path.startswith(("scripts/ci/kyverno/fixtures/", "migration/kyverno/"))
             or path in MANIFEST_CHECK_PATHS

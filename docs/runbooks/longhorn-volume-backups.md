@@ -2,9 +2,14 @@
 
 The weekly system backup captures volume data and cluster configuration with
 `volume-backup-policy: always`. It runs Sunday at 04:15 UTC (13:45 Adelaide
-standard time or 14:45 daylight time). The guarded retention worker subsequently
-keeps the newest completed remote backup per volume and the newest successful
-system archive. See [remote retention](longhorn-latest-backup-retention.md).
+standard time or 14:45 daylight time). The capture schedule is resumed through
+reviewed GitOps after the December 2026 storage cleanup (#2432, #2499). A
+15-minute starting deadline prevents replay of older missed schedules when
+unsuspending. Remote retention remains suspended; preserve existing recovery
+history until separately approved. See [remote retention](longhorn-latest-backup-retention.md).
+Verify the first normal scheduled capture's exact Ready archive and per-volume
+Completed backups, plus native local source snapshot cleanup. Do not create a
+second fleet backup solely to qualify the scheduler.
 
 Before engine upgrades, snapshot compaction or replica maintenance:
 
@@ -76,10 +81,11 @@ Before engine upgrades, snapshot compaction or replica maintenance:
    before and after. Remove only the verification resources after success;
    never restore over an original claim.
 5. Keep current volume data, original claims, healthy replica copies and the
-   newest verified remote recovery points. Retire older historical snapshots
-   and backups only through the reviewed native retention helpers after their
-   health, freshness, identity and CSI-reference checks pass. Local policy
-   keeps two recent points without archiving older versions to B2.
+   newest verified remote recovery points. Local backup snapshots are temporary
+   and are removed by native Longhorn cleanup after successful capture under
+   the [local lifecycle policy](longhorn-snapshot-retention.md). Verify remote
+   recovery independently; the source Snapshot CR may no longer exist. Remote
+   retention remains a separate reviewed operation.
 
 Manual captures remain outside Flux reconciliation. Native backup controllers
 can temporarily attach an unused detached volume to capture it, then release

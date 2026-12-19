@@ -1,0 +1,31 @@
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: stackrox-collector-runtime
+  namespace: kyverno
+  labels:
+    homelab.cooked.beer/owner: platform
+  annotations:
+    kyverno.cooked.beer/reason: CORE_BPF Collector requires privilege and the compliance container reads host state as UID 0.
+    kyverno.cooked.beer/expires-at: '2027-02-28'
+    github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2344
+spec:
+  policyRefs:
+    - name: platform-pod-standards-require-runtime-hardening
+      kind: ValidatingPolicy
+  # Keep this independently scoped to the same defaulted DaemonSet spec as
+  # stackrox-pods. The offline qualification evaluates both policies together.
+  matchConditions:
+    - name: exact-operator-collector
+      expression: >-
+        request.namespace == 'stackrox' && request.resource.group == 'apps' &&
+        request.resource.resource == 'daemonsets' && request.?subResource.orValue('') == '' &&
+        request.operation in ['CREATE', 'UPDATE'] &&
+        request.userInfo.username == 'system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager' &&
+        object.metadata.name == 'collector' &&
+        !('deprecated.daemonset.template.generation' in object.metadata.?annotations.orValue({})) &&
+        cel.bind(caHash, object.spec.template.metadata.?annotations.orValue({})[?'app.stackrox.io/config-hash'].orValue(''),
+          caHash.matches('^[a-f0-9]{64}$') &&
+          hash.sha256(json.marshal(object.spec).replace(
+             '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)) ==
+            '08cd2a750dc64e0b8434b3e6baab58b28c5ad40d7a0154cb9bc783a94461feb2')

@@ -70,7 +70,45 @@ def collection_trigger(item, name, http_status=False):
     }
 
 
-def build(raw):
+def stackrox_enrollment():
+    """Opt-in workload health from the existing kube-state-metrics poll."""
+    for suffix, label, metric, selector, expected in (
+        ('collector.ready', 'Collector ready nodes', 'kube_daemonset_status_number_ready',
+         'daemonset="collector"', 8),
+        ('collector.desired', 'Collector desired nodes', 'kube_daemonset_status_desired_number_scheduled',
+         'daemonset="collector"', 8),
+        ('sensor.available', 'Sensor available replicas', 'kube_deployment_status_replicas_available',
+         'deployment="sensor"', 1),
+        ('admission.available', 'Admission control available replicas', 'kube_deployment_status_replicas_available',
+         'deployment="admission-control"', 1),
+    ):
+        key = 'kube.stackrox.' + suffix
+        path = '/Kubernetes Cluster by HTTP/' + key
+        yield {
+            'uuid': 'stackrox-collector-ready' if suffix == 'collector.ready' else key,
+            'key': key, 'type': 'DEPENDENT', 'value_type': 'UNSIGNED',
+            'name': 'StackRox ' + label, 'history': '7d', 'trends': '0',
+            'master_item': {'key': 'kube.state.metrics'},
+            'preprocessing': [{
+                'type': 'PROMETHEUS_PATTERN',
+                'parameters': [f'{metric}{{namespace="stackrox",{selector}}}', 'value', ''],
+                'error_handler': 'DISCARD_VALUE',
+            }],
+            'triggers': [{
+                'uuid': 'stackrox-collector-coverage' if suffix == 'collector.ready' else key + '.health',
+                'name': f'StackRox {label} differs from {expected} or is stale',
+                'expression': (f'nodata({path},5m,"strict")=1 or '
+                               f'(count({path},5m)>=3 and count({path},#3,"ne",{expected})=3)'),
+                'recovery_mode': 'RECOVERY_EXPRESSION',
+                'recovery_expression': (f'count({path},3m)>=3 and count({path},#3,"eq",{expected})=3'
+                                        f' and nodata({path},90s,"strict")=0'),
+                'priority': 'AVERAGE',
+                'tags': [{'tag': 'scope', 'value': 'availability'}],
+            }],
+        }
+
+
+def build(raw, *, stackrox=False):
     if hashlib.sha256(raw).hexdigest() != SHA256:
         raise ValueError('Input is not the qualified Zabbix 8.0.0 export')
     data = yaml.safe_load(raw)
@@ -160,6 +198,10 @@ def build(raw):
                 for trigger in discovery.get('trigger_prototypes', []):
                     trigger['status'] = 'DISABLED'
         if not node:
+            if stackrox:
+                for item in stackrox_enrollment():
+                    template['items'].append(item)
+                    changes.append({'key': item['key'], 'source': 'kube.state.metrics'})
             template['macros'] = [m for m in template['macros'] if m['macro'] != '{$KUBE.API.TOKEN}']
             template['valuemaps'].append({
                 'uuid': uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-http-health-status').hex,
@@ -208,8 +250,9 @@ def main():
     parser.add_argument('--source', type=Path, required=True, help=SOURCE)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
+    parser.add_argument('--stackrox', action='store_true', help='Monitor enrolled StackRox workloads')
     args = parser.parse_args()
-    data, changes = build(args.source.read_bytes())
+    data, changes = build(args.source.read_bytes(), stackrox=args.stackrox)
     args.output.write_text(serialize(data))
     args.report.write_text(json.dumps({'source': SOURCE, 'sha256': SHA256, 'changes': changes}, indent=2) + '\n')
     print(f'Native profile written; {len(changes)} explicit item changes; no API calls')

@@ -20,7 +20,7 @@ complete zero inventories, observed orphan settings and explicit policy/queue ab
 
 The [architectural decision](../../../docs/decisions/0003-flux-namespace-defaults.md)
 retains historical generator failures. The abandoned implementation is linked
-from the [historical assessment](../../../docs/kyverno/migration-plan.md); its replay
+from the [historical assessment](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/migration-plan.md); its replay
 tooling is retired. No GeneratingPolicy or additional generator write RBAC is
 needed by the selected architecture. The legacy bootstrap policy and
 fixtures/freeze.yaml remain inputs to isolated qualification.
@@ -45,7 +45,7 @@ security, Longhorn mutation, actual report inputs and RBAC, separate legacy prun
 Flux Helm upgrade with the original safety check, storage migration and compatible
 chart/policy rollback while retaining CEL/native enforcement and Flux defaults.
 Traffic probes sample ingress/egress denial with working positive controls through
-restart/upgrade/rollback. Production Cilium retains policyEnforcementMode=never;
+restart/upgrade/rollback. Production Cilium now uses policyEnforcementMode=default and l7Proxy=true;
 isolated Calico results do not establish production NetworkPolicy enforcement.
 
 Validation reruns the 596-case per-engine equivalence corpus, both complete runner
@@ -82,8 +82,12 @@ scripts/ci/kyverno/render-report-identities.py. Migration inventory and policy i
 checks remain required. Task 21's historical acceptance does not establish fresh
 qualification or security-project acceptance; #2133 and #2139 remain independent.
 
-The [relocation receipt](../../../docs/kyverno/relocation.json) maps every original
-checkout path to its retained location. Historical receipt payloads, implementation
+The [relocation receipt](../../../docs/kyverno/relocation.json) maps original
+checkout paths to their relocation destinations. One-off Task 17, 18 and 20
+receipts and superseded preflight documents are now archived at the exact
+[pre-retirement revision](https://github.com/RovxBot/homelab-infra/tree/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno). The layout test enumerates the retired
+receipt paths explicitly; active qualification files, final Task 21 acceptance
+and report regression fixtures remain in the checkout. Historical receipt payloads, implementation
 hashes and immutable archive URLs describe their original runs and remain unchanged.
 The private-snapshot audit helper is retained as `audit_exceptions.py`; it is not
 part of unattended qualification. Keep private snapshots and findings private.

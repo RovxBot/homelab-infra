@@ -19,6 +19,7 @@ BACKENDS = {
     'stirling-pdf.stirling-pdf': (8080, {'app': 'stirling-pdf'}),
     'wger.wger': (8080, {'app': 'wger'}),
     'kubernetes-mcp-portal-oauth.diagnostics-pilot': (8444, {'app': 'kubernetes-mcp-portal'}),
+    'central.stackrox': (8443, {'app': 'central'}),
 }
 
 

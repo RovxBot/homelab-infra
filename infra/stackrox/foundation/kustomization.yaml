@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - guard.yaml
+  - exceptions.yaml
+  - network.yaml
+  # Console allow is in network.yaml; revert that rule to revoke it.
+  # The staged access/origin-policy.yaml is retained as design reference.
+# The PSA stage relies on the qualified fail-closed Pod policy.
+# The separately pruned enrollment owns collector-exception.yaml at its own gate.
+patches:
+  - path: collector-psa.patch.yaml

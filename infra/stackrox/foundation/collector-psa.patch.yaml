@@ -1,0 +1,7 @@
+# Apply to this namespace only, once stackrox-pods is independently verified.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: stackrox
+  labels:
+    pod-security.kubernetes.io/enforce: privileged

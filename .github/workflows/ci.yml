@@ -29,6 +29,7 @@ jobs:
       ci_tests: ${{ steps.changes.outputs.ci_tests }}
       gitea_tests: ${{ steps.changes.outputs.gitea_tests }}
       script_tests: ${{ steps.changes.outputs.script_tests }}
+      internal_dns: ${{ steps.changes.outputs.internal_dns }}
     steps:
       - name: Checkout PR history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -145,6 +146,9 @@ jobs:
       - name: Install manifest validator dependencies
         run: python3 -m pip install PyYAML==6.0.3
 
+      - name: Test Kyverno policy assurance
+        run: python3 -m unittest discover -s scripts/ci/tests -p test_kyverno_policy_assurance.py -v
+
       - name: Render all retained roots and validate combined production references and ownership
         shell: bash
         run: |
@@ -190,6 +194,32 @@ jobs:
           kubeconform -strict -kubernetes-version 1.34.0 .work/kubelet-canary.yaml
           kyverno apply infra/kyverno-policies/policies/workloads.yaml \
             --resource .work/kubelet-canary.yaml \
+            --exceptions infra/kyverno-policies/exceptions/exceptions.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+
+      - name: Qualify staged private DNS on the pinned CoreDNS runtime
+        if: needs.changes.outputs.internal_dns == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install dnspython==2.8.0
+          python3 scripts/ci/internal-dns/qualify.py --runtime
+
+      - name: Validate staged private DNS restricted admission and Cilium schema
+        if: needs.changes.outputs.internal_dns == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          kind_tools="$(mktemp -d)"
+          kind_url="https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64"
+          curl -fsSL --retry 2 --max-time 120 "$kind_url" -o "$kind_tools/kind"
+          curl -fsSL --retry 2 --max-time 60 "${kind_url}.sha256sum" -o "$kind_tools/kind.sha256"
+          printf '%s  %s\n' "$(cut -d ' ' -f1 "$kind_tools/kind.sha256")" "$kind_tools/kind" | sha256sum -c -
+          chmod +x "$kind_tools/kind"
+          PATH="$kind_tools:$PATH" bash scripts/ci/internal-dns/admission.sh
+          kustomize build infra/internal-dns/resolver > .work/internal-dns-resolver.yaml
+          kyverno apply infra/kyverno-policies/policies/workloads.yaml \
+            --resource .work/internal-dns-resolver.yaml \
             --exceptions infra/kyverno-policies/exceptions/exceptions.yaml \
             --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
 
