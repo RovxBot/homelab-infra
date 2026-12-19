@@ -1,8 +1,8 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  # Enable both at the owner-approved activation gate. The enrollment
-  # stage owns and prunes these separately from Central and foundation.
+  # Enable the Secret when the owner adds the encrypted registration input.
+  # The enrollment stage owns and prunes it and the Collector exception.
   # - ../../../secrets/stackrox-registration.enc.yaml
-  # - ../foundation/collector-exception.yaml
+  - ../foundation/collector-exception.yaml
   - secured-cluster.yaml

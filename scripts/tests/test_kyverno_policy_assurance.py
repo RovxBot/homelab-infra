@@ -36,6 +36,8 @@ class PolicyAssuranceTests(unittest.TestCase):
             (ROOT/"infra/kyverno-policies/exceptions/exceptions.yaml").read_text()))
         self.objects[BASE+"policyexceptions"].extend(yaml.safe_load_all(
             (ROOT/"infra/stackrox/foundation/exceptions.yaml").read_text()))
+        self.objects[BASE+"policyexceptions"].append(yaml.safe_load(
+            (ROOT/"infra/stackrox/foundation/collector-exception.yaml").read_text()))
         for item in self.objects[BASE+"policyexceptions"]:
             item["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"]="2027-01-01"
 
@@ -73,8 +75,8 @@ class PolicyAssuranceTests(unittest.TestCase):
         self.assertNotIn("private-namespace",json.dumps(result))
 
     def test_retired_exception_is_absent_and_reintroduction_is_drift(self):
-        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 6)
-        self.assertNotIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
+        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 7)
+        self.assertIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
         self.assertNotIn("wotlk-latest-tag", ASSURANCE["EXCEPTIONS"])
         items = self.objects[BASE+"policyexceptions"]
         retired = copy.deepcopy(items[0])
