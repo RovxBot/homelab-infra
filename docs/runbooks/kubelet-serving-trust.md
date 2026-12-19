@@ -53,9 +53,10 @@ lab_k get node "$lab_node" -o json | jq -e --arg uid "$LAB_NODE_UID" --arg ip "$
 '
 lab_tl 5s get kubeletspec -o yaml > "$LAB_DIR/kubelet-before.yaml"
 lab_tl 5s get machineconfig v1alpha1 -o yaml > "$LAB_DIR/before-resource.yaml"
+lab_tl 5s get machineconfig persistent -o yaml > "$LAB_DIR/before-persistent.yaml"
 ```
 
-Before proceeding, verify the CLI and target version, independently check the management address belongs to that fixture worker, and inspect the effective authentication, authorization, client rotation, TLS minimum, baseline serving behavior and kubelet health. Require a single-document worker config for this rehearsal. Use the complete unredacted **fixture-only** MachineConfig from the authenticated read. If the live resource does not round-trip as a complete config, discard this staging attempt.
+Before proceeding, verify the CLI and target version, independently check the management address belongs to that fixture worker, and inspect the effective authentication, authorization, client rotation, TLS minimum, baseline serving behavior and kubelet health. Save the complete unredacted **fixture-only** MachineConfig from the authenticated read, including any auxiliary documents. Talos v1.12.8 reports the MachineConfig as a YAML string in the resource's `spec`. Require matching active and persistent configs before staging. [Talos v1.12.8 MachineConfig resource](https://github.com/siderolabs/talos/blob/v1.12.8/pkg/machinery/resources/config/machine_config.go).
 
 ```bash
 python3 - "$LAB_DIR" <<'PY'
@@ -65,10 +66,15 @@ import yaml
 
 directory = Path(sys.argv[1])
 resource, = yaml.safe_load_all((directory / 'before-resource.yaml').read_text())
-config = resource['spec']
+persistent, = yaml.safe_load_all((directory / 'before-persistent.yaml').read_text())
+raw = resource['spec']
+assert isinstance(raw, str) and isinstance(persistent['spec'], str)
+configs = list(yaml.safe_load_all(raw))
+assert configs == list(yaml.safe_load_all(persistent['spec']))
+config, = (doc for doc in configs if doc.get('version') == 'v1alpha1' and 'machine' in doc)
 assert config['machine']['type'] == 'worker'
 assert 'serverTLSBootstrap' not in config['machine']['kubelet'].get('extraConfig', {})
-(directory / 'rollback.yaml').write_text(yaml.safe_dump(config))
+(directory / 'rollback.yaml').write_text(raw)
 PY
 talosctl machineconfig patch "$LAB_DIR/rollback.yaml" \
   --patch "@$PWD/ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml" \
@@ -79,9 +85,16 @@ import sys
 import yaml
 
 directory = Path(sys.argv[1])
-expected = yaml.safe_load((directory / 'rollback.yaml').read_text())
-expected['machine']['kubelet'].setdefault('extraConfig', {})['serverTLSBootstrap'] = True
-assert yaml.safe_load((directory / 'candidate.yaml').read_text()) == expected
+expected = list(yaml.safe_load_all((directory / 'rollback.yaml').read_text()))
+config, = (doc for doc in expected if doc.get('version') == 'v1alpha1' and 'machine' in doc)
+machine = config['machine']
+machine['kubelet'].setdefault('extraConfig', {})['serverTLSBootstrap'] = True
+candidate = list(yaml.safe_load_all((directory / 'candidate.yaml').read_text()))
+updated, = (doc for doc in candidate if doc.get('version') == 'v1alpha1' and 'machine' in doc)
+# Talos v1.12.8 omits the zero-value registries mapping when serializing a patch.
+if machine.get('registries') == {} and 'registries' not in updated['machine']:
+    del machine['registries']
+assert candidate == expected
 PY
 for lab_config in rollback candidate; do
   talosctl validate --config "$LAB_DIR/$lab_config.yaml" --mode metal \
@@ -126,6 +139,7 @@ else
   lab_mark restore-failed-or-unknown
 fi
 lab_tl 5s get machineconfig v1alpha1 -o yaml > "$LAB_DIR/restored-resource.yaml"
+lab_tl 5s get machineconfig persistent -o yaml > "$LAB_DIR/restored-persistent.yaml"
 lab_tl 5s get kubeletspec -o yaml > "$LAB_DIR/kubelet-restored.yaml"
 python3 - "$LAB_DIR" <<'PY'
 from pathlib import Path
@@ -133,8 +147,11 @@ import sys
 import yaml
 
 directory = Path(sys.argv[1])
-resource, = yaml.safe_load_all((directory / 'restored-resource.yaml').read_text())
-assert resource['spec'] == yaml.safe_load((directory / 'rollback.yaml').read_text())
+expected = list(yaml.safe_load_all((directory / 'rollback.yaml').read_text()))
+for name in ('restored-resource.yaml', 'restored-persistent.yaml'):
+    resource, = yaml.safe_load_all((directory / name).read_text())
+    assert isinstance(resource['spec'], str)
+    assert list(yaml.safe_load_all(resource['spec'])) == expected
 PY
 ```
 
