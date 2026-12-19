@@ -34,11 +34,16 @@ class StackRoxTest(unittest.TestCase):
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
         foundation = next(docs for ks, docs in self.entries
                           if ks['metadata']['name'] == 'stackrox-foundation')
-        self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'Namespace'},
-                         {'stackrox', 'stackrox-operator'})
-        for doc in foundation:
-            if doc['kind'] == 'Namespace':
-                self.assertEqual(doc['metadata']['labels']['pod-security.kubernetes.io/enforce'], 'restricted')
+        namespaces = {d['metadata']['name']: d['metadata']['labels']
+                      for d in foundation if d['kind'] == 'Namespace'}
+        self.assertEqual(set(namespaces), {'stackrox', 'stackrox-operator'})
+        prefix = 'pod-security.kubernetes.io/'
+        for name, enforcement in [('stackrox', 'privileged'), ('stackrox-operator', 'restricted')]:
+            self.assertEqual({k.removeprefix(prefix): v for k, v in namespaces[name].items()
+                              if k.startswith(prefix)}, {
+                'enforce': enforcement, 'audit': 'restricted', 'warn': 'restricted',
+                'enforce-version': 'latest', 'audit-version': 'latest', 'warn-version': 'latest',
+            })
         self.assertEqual({d['metadata']['name'] for d in foundation if d['kind'] == 'PolicyException'},
                          {'stackrox-readiness'})
         self.assertEqual({d['kind'] for d in foundation},
@@ -66,8 +71,10 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual(stages['stackrox-secured-cluster']['dependsOn'], [{'name': 'stackrox-central'}])
         self.assertEqual({d['name'] for d in stages['stackrox-central']['dependsOn']},
                          {'stackrox-operator', 'stackrox-certificates'})
-        for spec in stages.values():
-            self.assertFalse(spec['prune'])
+        for name, spec in stages.items():
+            enrollment = name == 'stackrox-secured-cluster'
+            self.assertEqual(spec['prune'], enrollment)
+            self.assertEqual(spec['deletionPolicy'], 'WaitForTermination' if enrollment else 'Orphan')
             self.assertTrue(spec['healthChecks'])
         for stage in ('certificates', 'central', 'secured-cluster'):
             self.assertEqual(stages['stackrox-' + stage]['decryption'],
@@ -176,13 +183,14 @@ class StackRoxTest(unittest.TestCase):
         for name in ('indexer', 'matcher'):
             self.assertEqual(c['scannerV4'][name]['scaling'], {'autoScaling': 'Disabled', 'replicas': 1})
         self.assertEqual(s['admissionControl']['replicas'], 1)
+        self.assertNotIn('kustomize.toolkit.fluxcd.io/prune', self.secured['metadata'].get('annotations', {}))
         parts = [self.release['values']['manager'], c['central'], c['central']['db'], c['centralWorker'],
                  c['configAsCode'], c['scannerV4']['indexer'], c['scannerV4']['matcher'], c['scannerV4']['db'],
                  s['sensor'], s['admissionControl']]
         # 5.0.1 renders no separate node-inventory container. Init containers
         # fit within their pod's regular sum. Both databases add cert-watcher.
         parts.extend([s['perNode']['collector'], s['perNode']['compliance']] * 8)
-        for mode, cpu, memory, expected in [('requests', 10, 16, (5950, 18408)),
+        for mode, cpu, memory, expected in [('requests', 10, 16, (6430, 21480)),
                                             ('limits', 250, 32, (23700, 44864))]:
             totals = [2 * cpu, 2 * memory]
             for part in parts:

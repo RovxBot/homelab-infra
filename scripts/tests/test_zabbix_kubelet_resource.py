@@ -129,7 +129,7 @@ class DirectTransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.get()
         with self.assertRaises(ValueError):
-            self.get(path='/api/v1/nodes/metal8/proxy/metrics/resource')
+            self.get(path='/api/v1/nodes/metal5/proxy/metrics/resource')
         self.assertEqual(self.requests, [])
 
 
@@ -150,18 +150,25 @@ class SourceAndManifestTests(unittest.TestCase):
         sa, role, binding = access
         self.assertFalse(sa['automountServiceAccountToken'])
         self.assertEqual(role['rules'], [{'apiGroups': [''], 'resources': ['nodes/metrics'],
-                                         'resourceNames': ['metal8'], 'verbs': ['get']}])
+                                         'resourceNames': ['metal5'], 'verbs': ['get']}])
         self.assertEqual(binding['subjects'], [{'kind': 'ServiceAccount',
-            'name': sa['metadata']['name'], 'namespace': 'zabbix'}])
+            'name': sa['metadata']['name'], 'namespace': sa['metadata']['namespace']}])
+        self.assertEqual(binding['roleRef'], {'apiGroup': 'rbac.authorization.k8s.io',
+            'kind': 'ClusterRole', 'name': role['metadata']['name']})
         job = yaml.safe_load((CANARY / 'job.yaml').read_text())
+        self.assertEqual(job['metadata']['namespace'], sa['metadata']['namespace'])
         self.assertTrue(job['spec']['suspend'])
         pod = job['spec']['template']['spec']
         self.assertFalse(pod['automountServiceAccountToken'])
         self.assertEqual(pod['serviceAccountName'], sa['metadata']['name'])
-        self.assertEqual(pod['nodeSelector']['kubernetes.io/hostname'], 'metal8')
+        self.assertEqual(pod['nodeSelector']['kubernetes.io/hostname'], 'metal5')
+        self.assertEqual(pod['containers'][0]['env'], [{'name': 'NODE_IP', 'valueFrom': {
+            'fieldRef': {'fieldPath': 'status.hostIP'}}}])
         sources = pod['volumes'][0]['projected']['sources']
-        self.assertEqual(sources[0], {'serviceAccountToken': {
-            'path': 'token', 'expirationSeconds': 3600}})
+        self.assertEqual(sources, [
+            {'serviceAccountToken': {'path': 'token', 'expirationSeconds': 3600}},
+            {'configMap': {'name': 'kube-root-ca.crt', 'items': [{'key': 'ca.crt', 'path': 'ca.crt'}]}},
+        ])
         self.assertFalse(any(v.get('secret') for v in pod['volumes']))
 
 
