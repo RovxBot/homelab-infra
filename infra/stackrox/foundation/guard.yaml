@@ -58,7 +58,7 @@ spec:
            caHash.matches('^[a-f0-9]{64}$') &&
            hash.sha256(json.marshal(object.spec).replace(
              '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)) ==
-             '0c422f67fb065ba6077878808519f76338a160766ed2f5d36becded42c8ee47e'))
+             '08cd2a750dc64e0b8434b3e6baab58b28c5ad40d7a0154cb9bc783a94461feb2'))
     - message: Collector uses the pinned configuration and its operator-managed inputs.
       expression: >-
         request.resource.resource != 'configmaps' ||
@@ -109,7 +109,7 @@ spec:
            ]).replace(
              '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)
              .replace(variables.tokenVolume, '#projected-token#')) ==
-             '8d1e4dbe38ed33ff9c918dcff394a207de10c7c9b32d97a79d95c8b15455ec4e'))
+             'da6165861b85781cfa58032ad369761e4a09e55f1677dbd928fe848ff5f6c076'))
     - message: Ordinary StackRox Pods must retain restricted Pod Security controls.
       expression: >-
         !variables.isPod || variables.collector ||

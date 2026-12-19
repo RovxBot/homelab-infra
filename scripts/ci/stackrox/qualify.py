@@ -85,7 +85,40 @@ def render(work):
     images = {c["image"] for d in workloads for key in ("containers", "initContainers")
               for c in d["spec"]["template"]["spec"].get(key, [])}
     assert images == set(pins.values()), "Rendered operand images differ from Flux pins"
+    check_enrollment(workloads, docs)
     return output
+
+
+def check_enrollment(workloads, docs):
+    expected = {
+        "sensor": {"sensor": ("750m", "2Gi", "2", "4Gi")},
+        "admission-control": {"admission-control": ("50m", "128Mi", "250m", "512Mi")},
+        "collector": {"collector": ("60m", "384Mi", "750m", "1Gi"),
+                      "compliance": ("60m", "384Mi", "500m", "512Mi")},
+    }
+    operands = {d["metadata"]["name"]: d for d in workloads if d["metadata"]["name"] in expected}
+    assert set(operands) == set(expected)
+    for name, workload in operands.items():
+        pod = workload["spec"]["template"]["spec"]
+        assert workload["kind"] == ("DaemonSet" if name == "collector" else "Deployment")
+        assert workload["spec"].get("replicas") == (None if name == "collector" else 1)
+        assert not pod.get("overhead") and not pod.get("resources")
+        containers = {c["name"]: c["resources"] for c in pod["containers"]}
+        assert set(containers) == set(expected[name])
+        for container, (cpu, memory, cpu_limit, memory_limit) in expected[name].items():
+            assert containers[container] == {"requests": {"cpu": cpu, "memory": memory},
+                                             "limits": {"cpu": cpu_limit, "memory": memory_limit}}
+        init = {c["name"]: c["resources"] for c in pod.get("initContainers", [])}
+        assert init == ({"crs": {"requests": {"cpu": "400m", "memory": "200Mi"},
+                               "limits": {"cpu": "1000m", "memory": "1Gi"}}} if name == "sensor" else {})
+    webhook, = (d for d in docs if d["kind"] == "ValidatingWebhookConfiguration")
+    hook, = webhook["webhooks"]
+    assert hook["name"] == "k8sevents.stackrox.io" and hook["failurePolicy"] == "Ignore"
+    rule, = hook["rules"]
+    assert rule["operations"] == ["CONNECT"]
+    assert hook["clientConfig"]["service"]["path"] == "/events"
+    assert not any(d["kind"] in {"MutatingWebhookConfiguration", "HorizontalPodAutoscaler"} for d in docs)
+    print("Rendered enrollment at eight nodes: 1760m/8320Mi requests; 12250m/16896Mi limits")
 
 
 def admission_shapes(work, rendered):

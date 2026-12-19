@@ -66,8 +66,10 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual(stages['stackrox-secured-cluster']['dependsOn'], [{'name': 'stackrox-central'}])
         self.assertEqual({d['name'] for d in stages['stackrox-central']['dependsOn']},
                          {'stackrox-operator', 'stackrox-certificates'})
-        for spec in stages.values():
-            self.assertFalse(spec['prune'])
+        for name, spec in stages.items():
+            enrollment = name == 'stackrox-secured-cluster'
+            self.assertEqual(spec['prune'], enrollment)
+            self.assertEqual(spec['deletionPolicy'], 'WaitForTermination' if enrollment else 'Orphan')
             self.assertTrue(spec['healthChecks'])
         for stage in ('certificates', 'central', 'secured-cluster'):
             self.assertEqual(stages['stackrox-' + stage]['decryption'],
@@ -176,13 +178,14 @@ class StackRoxTest(unittest.TestCase):
         for name in ('indexer', 'matcher'):
             self.assertEqual(c['scannerV4'][name]['scaling'], {'autoScaling': 'Disabled', 'replicas': 1})
         self.assertEqual(s['admissionControl']['replicas'], 1)
+        self.assertNotIn('kustomize.toolkit.fluxcd.io/prune', self.secured['metadata'].get('annotations', {}))
         parts = [self.release['values']['manager'], c['central'], c['central']['db'], c['centralWorker'],
                  c['configAsCode'], c['scannerV4']['indexer'], c['scannerV4']['matcher'], c['scannerV4']['db'],
                  s['sensor'], s['admissionControl']]
         # 5.0.1 renders no separate node-inventory container. Init containers
         # fit within their pod's regular sum. Both databases add cert-watcher.
         parts.extend([s['perNode']['collector'], s['perNode']['compliance']] * 8)
-        for mode, cpu, memory, expected in [('requests', 10, 16, (5950, 18408)),
+        for mode, cpu, memory, expected in [('requests', 10, 16, (6430, 21480)),
                                             ('limits', 250, 32, (23700, 44864))]:
             totals = [2 * cpu, 2 * memory]
             for part in parts:

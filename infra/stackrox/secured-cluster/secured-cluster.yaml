@@ -5,15 +5,13 @@ metadata:
   namespace: stackrox
   labels:
     homelab.cooked.beer/stackrox: home
-  annotations:
-    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
-  clusterName: home
+  clusterName: cooked-k8s
   sensor:
     resources:
       requests:
         cpu: 750m
-        memory: 2Gi
+        memory: 2048Mi
       limits:
         cpu: 2000m
         memory: 4Gi
@@ -33,16 +31,16 @@ spec:
       collection: CORE_BPF
       resources:
         requests:
-          cpu: 50m
-          memory: 320Mi
+          cpu: 60m
+          memory: 384Mi
         limits:
           cpu: 750m
           memory: 1Gi
     compliance:
       resources:
         requests:
-          cpu: 10m
-          memory: 64Mi
+          cpu: 60m
+          memory: 384Mi
         limits:
           cpu: 500m
           memory: 512Mi
