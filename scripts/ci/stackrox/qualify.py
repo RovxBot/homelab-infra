@@ -180,10 +180,10 @@ def corpus(documents):
     pod_ca = ("metadata", "annotations", CA_HASH)
     add("operator-ca-rotation", change(ds, ds_ca, "a" * 64), OPERATOR, "pass",
         operation="UPDATE", old=ds, exception=True)
-    add("daemon-invalid-ca-hash", change(ds, ds_ca, "invalid"), OPERATOR)
+    add("daemon-invalid-ca-hash", change(ds, ds_ca, "invalid"), OPERATOR, hardening="fail")
     add("daemon-missing-ca-hash", change(ds, ds_ca[:-1], {
         k: v for k, v in ds["spec"]["template"]["metadata"]["annotations"].items() if k != CA_HASH
-    }), OPERATOR)
+    }), OPERATOR, hardening="fail")
     add("daemon-status", ds, DAEMON, None, operation="UPDATE", old=ds, subresource="status")
     add("collector-create", collector, DAEMON, "pass")
     add("collector-new-ca-hash", change(collector, pod_ca, "a" * 64), DAEMON, "pass")
@@ -260,6 +260,7 @@ def corpus(documents):
         OPERATOR)
     add("daemon-surge", change(ds, ("spec", "updateStrategy", "rollingUpdate", "maxSurge"), 1), OPERATOR)
     add("daemon-selector", change(ds, ("spec", "selector", "matchLabels", "service"), "other"), OPERATOR)
+    add("daemon-revision-history", change(ds, ("spec", "revisionHistoryLimit"), 11), OPERATOR, hardening="fail")
     add("collector-owner-forged", change(collector, ("metadata", "ownerReferences", 0, "apiVersion"), "other/v1"), DAEMON)
     add("collector-owner-missing", change(collector, ("metadata", "ownerReferences"), []), DAEMON)
     add("collector-token-projection", change(
@@ -336,6 +337,7 @@ def evaluate(work, cases):
         [work / "evaluate", FOUNDATION / "guard.yaml", target, FOUNDATION / "collector-exception.yaml"],
         input="".join(json.dumps(case) + "\n" for case, *_ in cases), text=True,
     )
+    print("Pinned Kyverno webhook accepted the Collector PolicyException without warnings")
     (work / "results.jsonl").write_text(responses)
     def statuses(results, name):
         return [rule["Status"] for rule in results.get(name, [])]
@@ -350,7 +352,8 @@ def evaluate(work, cases):
         if (statuses(active, GUARD) != expected_guard or statuses(staged, GUARD) != expected_guard
                 or excepted != exception
                 or any(rule["Excepted"] for rule in staged.get(GUARD, []))
-                or (active_hardening and statuses(active, HARDENING) != [active_hardening])):
+                or (active_hardening and statuses(active, HARDENING) != [active_hardening])
+                or (active_hardening and not exception and statuses(staged, HARDENING) != [active_hardening])):
             failures.append(case["name"])
     if failures:
         raise SystemExit(f"{len(failures)} case(s) differed from expectations: {', '.join(failures)}. See {work}/results.jsonl")
