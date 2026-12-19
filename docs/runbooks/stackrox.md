@@ -2,11 +2,13 @@
 
 Published Wiki [StackRox](https://github.com/RovxBot/homelab-infra/wiki/StackRox) · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
 
+**Stage 1 status — draft, pending the scheduled backup gate.** Recovery acceptance is tracked in [#2346](https://github.com/RovxBot/homelab-infra/issues/2346) and scheduled backup evidence in [#2432](https://github.com/RovxBot/homelab-infra/issues/2432).
+
 **Status — Central and Scanner V4 deployed. Native Zabbix health is active and collecting over the accepted private DNS path; the Scanner V4 assessment is still uninitialized. SecuredCluster remains inactive.** [Merged PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). Foundation live-object checks passed; operator 5.0.1 installed and Ready on metal5, with zero restarts at 06:09 UTC on 13 December 2026. The manager and operand RBAC qualification is recorded under [#2344](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7669131892); any remaining exact-object readback gates are tracked separately and are not waived by monitoring activation. All three claims are Bound and healthy; owner verified three distinct running replicas per claim on metal5/6/7 extra disks. On 14 December 2026, all 50 Flux Kustomizations were Ready following [#2550](https://github.com/RovxBot/homelab-infra/pull/2550). The owner confirmed native Entra sign-in via the Access-protected console. SecuredCluster, runtime and restore acceptance remain separately gated. Snapshot cleanup is complete; the owner approved foundation-only enrollment on 13 December 2026. Runtime deployment and privileges remain separately gated.
 
 ## cooked-k8s SecuredCluster enrollment draft
 
-The draft stages the existing operator-managed SecuredCluster for the Central name `cooked-k8s`. The production root, namespace PSA and assurance inventory remain at their existing settings. The draft contains no registration Secret. Activate only through the reviewed GitOps sequence below.
+[Merged PR #2620](https://github.com/RovxBot/homelab-infra/pull/2620) staged the operator-managed SecuredCluster for the Central name `cooked-k8s`. The production root omits this stage, and the assurance inventory excludes the Collector exception. Apply the namespace PSA change and enrollment through the separate GitOps steps below.
 
 | Rendered enrollment workload | Copies at eight nodes | CPU request / limit (m) per container | RAM request / limit (MiB) per container |
 | --- | ---: | ---: | ---: |
@@ -64,9 +66,112 @@ Each step requires a separately reviewed Git change against main after the owner
 3. Enrol `operator`. Verify manager Ready, all three CRDs Established and the post-rendered RBAC. Reject the original wildcard manager role. Check six immutable image references and the two CR selectors. Operator writes for workloads are scoped to stackrox. Its cache and Sensor informers still need **cluster-wide Secret reads**. Kubernetes cannot name-limit create on cluster roles, bindings or validating webhooks. Owner explicitly accepted the cluster-wide Secret reads and cluster-scoped creation permissions on 13 December 2026 for the reviewed narrowed RBAC. This does not approve the Collector privilege gate, unrelated permission escalation or enrollment of the operands. The foundation reported Ready and Healthy at 83f66388 (05:49:36 UTC); confirm the live namespace labels, scoped policies and exact assurance inventory before promoting the operator. Check anti-escalation, CR finalizers, watches and certificate refresh. Stop on forbidden operations and review the specific missing permission.
 4. Enrol `certificates` with the encrypted DNS credential below. Delegate only the ACME challenge through the existing Cloudflare DNS-01 CNAME design. Read-only Cloudflare verification confirmed `_acme-challenge.stackrox.internal.cooked.beer` is a DNS-only CNAME to `stackrox.samflix.win`. Owner reused the existing DNS-01 token in the namespace-local encrypted `stackrox-dns01` input; rotate all copies together. No new Cloudflare token or public origin is required. Flux certificate health check passed at e8d2e3de on 13 December 2026 at 06:22:06 UTC. Verify Issuer, Certificate, hostname chain and renewal readiness. Keep the private origin free of public address records.
 5. Enrol `central` with the encrypted administrator input. Verify all seven Deployments, exactly three Bound claims, replica placement and inclusion in normal B2 backups. Check Central serves the origin certificate and responds at `/v1/ping`. Record the first completed recovery points privately. Before registration, check policies for runtime response actions and leave monitoring only.
-6. Before activation, verify ordinary scheduled B2 Completed recovery points for the three StackRox claims and a Ready system archive under [#2432](https://github.com/RovxBot/homelab-infra/issues/2432). Require application-consistent recovery acceptance under [#2346](https://github.com/RovxBot/homelab-infra/issues/2346) and owner acceptance of the adjusted capacity and Collector privilege. Confirm the live `stackrox-pods` guard fails closed for direct Pods, extra controllers, host namespaces, writable host mounts and unapproved privilege. Confirm the Talos controller identities and guard fingerprints. After approval, enable only the existing Collector PSA patch in the foundation and wait for the reviewed foundation revision and live guard to be healthy before enrollment.
+6. Apply the [stage 1 PSA adjustment](#stage-1-namespace-psa-adjustment) through its own PR. The owner accepted the revised capacity, established recovery capability and narrowly scoped Collector privileges. The generation 3 guard qualification confirmed `Fail`/`Deny`, the approved controller identity and updated Collector fingerprints, and denials for an unauthorized direct Pod, Collector DaemonSet and `collector-config` override. Keep the PR unmerged until the scheduled recovery points and archive are verified. Require post-merge acceptance of the foundation and live guard before proceeding.
 7. In the approved activation PR, add `../../infra/stackrox/flux/secured-cluster.yaml` to the home root. Uncomment the SOPS Secret and exact Collector exception in `infra/stackrox/secured-cluster/kustomization.yaml` and add `stackrox-collector-runtime` to the assurance `EXCEPTIONS` inventory. Render all touched roots and update the exact inventory tests for activation. Verify the age-encrypted single-cluster credential is valid through the rollout window. The exception belongs to the prunable enrollment stage. The operator and existing Central stay in place for rollback.
 8. Require the Flux Kustomization and SecuredCluster to report Ready/Deployed at the approved revision. Confirm Central has exactly one connected `cooked-k8s` registration and one shared Scanner V4 indexer, matcher and DB. Verify eight desired and eight Ready Collector Pods on distinct nodes, fresh CORE_BPF evidence across both kernel cohorts, fresh inventory and authenticated vulnerability results, and normal workload admission with blocking disabled. Verify new Zabbix signals and fresh recovery after an approved observation of failure. Keep evidence in the existing private workflow.
+
+### Stage 1 namespace PSA adjustment
+
+The foundation patch sets `pod-security.kubernetes.io/enforce=privileged` on `stackrox`. Audit and warn stay `restricted` and all PSA version labels stay `latest`. All three PSA modes stay `restricted` on `stackrox-operator`. The existing Kyverno guard continues to enforce ordinary Pod restrictions and the exact Collector fingerprints. See the [PSA mode definitions](https://kubernetes.io/docs/concepts/security/pod-security-admission/#pod-security-admission-labels-for-namespaces).
+
+#### Before merge
+
+Use the approved read-only access path and confirm the intended cluster context. In Bash with `kubectl` and `jq`, set `backup_job` to the Job from the ordinary weekly Longhorn capture. Record the archive UID and the three Backup names and UIDs in the private evidence. Each snapshot must be from the selected scheduled capture window. Use existing scheduled evidence under [#2432](https://github.com/RovxBot/homelab-infra/issues/2432).
+
+```bash
+set -euo pipefail
+kubectl config current-context
+backup_job=REPLACE_WITH_SCHEDULED_LONGHORN_JOB_NAME
+job_uid=$(kubectl -n longhorn-system get job "$backup_job" -o json |
+  jq -er 'select(any(.metadata.ownerReferences[]?;
+    .kind == "CronJob" and .name == "longhorn-weekly-system-backup")) | .metadata.uid')
+capture_started=$(kubectl -n longhorn-system get "systembackups.longhorn.io/weekly-$job_uid" -o json |
+  jq -er 'select(.metadata.labels["homelab.cooked.beer/weekly-system-backup"] == "true"
+    and .spec.volumeBackupPolicy == "always" and .status.state == "Ready")
+    | .metadata.creationTimestamp')
+kubectl -n longhorn-system get "systembackups.longhorn.io/weekly-$job_uid" \
+  -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATE:.status.state
+for claim in central-db central-db-backup scanner-v4-db; do
+  volume=$(kubectl -n stackrox get pvc "$claim" -o json |
+    jq -er 'select(.status.phase == "Bound") | .spec.volumeName | select(length > 0)')
+  backup=$(kubectl -n longhorn-system get volumes.longhorn.io "$volume" -o json |
+    jq -er 'select(.status.robustness == "healthy") | .status.lastBackup | select(length > 0)')
+  kubectl -n longhorn-system get backups.longhorn.io "$backup" -o json |
+    jq -er --arg volume "$volume" --arg since "$capture_started" '
+      select(.metadata.labels["backup-target"] == "default" and .status.volumeName == $volume
+        and .status.state == "Completed" and .status.progress == 100 and (.status.error // "") == ""
+        and .status.snapshotCreatedAt >= $since)
+      | [.status.volumeName, .metadata.name, .metadata.uid, .status.snapshotCreatedAt] | @tsv'
+done
+```
+
+Confirm the recorded snapshot timestamps against the scheduled run before releasing the hold. Capture the qualified live guard spec before merge and keep it available for the post-merge comparison.
+
+```bash
+guard_spec() {
+  kubectl -n stackrox get namespacedvalidatingpolicies.policies.kyverno.io stackrox-pods -o json |
+    jq -eS 'select(.metadata.generation == 3 and .status.conditionStatus.ready == true
+      and (.status.conditionStatus.conditions | length > 0 and all(.status == "True"))
+      and .spec.failurePolicy == "Fail" and .spec.validationActions == ["Deny"]
+      and .spec.evaluation.admission.enabled == true) | .spec'
+}
+guard_before=$(guard_spec)
+```
+
+#### Post-merge verification
+
+Wait for normal Flux reconciliation. In the same verification shell, set `revision` to the reviewed merge revision in Flux format (`main@sha1:<full commit SHA>`). Stop and roll back if the guard changes or loses readiness, labels differ from the expected values, an enrollment resource appears, or an existing Central workload or claim regresses.
+
+```bash
+revision=REPLACE_WITH_FLUX_MERGE_REVISION
+enforcement=privileged
+kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io stackrox-foundation -o json |
+  jq -e --arg revision "$revision" '.status.lastAppliedRevision == $revision
+    and .status.lastAttemptedRevision == $revision
+    and .status.observedGeneration == .metadata.generation
+    and any(.status.conditions[]; .type == "Ready" and .status == "True")'
+kubectl get namespace stackrox stackrox-operator -o json |
+  jq -e --arg enforcement "$enforcement" '(.items | length == 2) and all(.items[];
+    .metadata.name as $name | .metadata.labels
+    | .["pod-security.kubernetes.io/enforce"] == (if $name == "stackrox" then $enforcement else "restricted" end)
+      and .["pod-security.kubernetes.io/audit"] == "restricted"
+      and .["pod-security.kubernetes.io/warn"] == "restricted"
+      and .["pod-security.kubernetes.io/enforce-version"] == "latest"
+      and .["pod-security.kubernetes.io/audit-version"] == "latest"
+      and .["pod-security.kubernetes.io/warn-version"] == "latest")'
+guard_after=$(guard_spec)
+test "$guard_before" = "$guard_after"
+
+absent() {
+  local names
+  names=$(kubectl get "$@" --ignore-not-found -o name) && test -z "$names"
+}
+absent -n kyverno policyexceptions.policies.kyverno.io/stackrox-collector-runtime
+absent -n flux-system kustomizations.kustomize.toolkit.fluxcd.io/stackrox-secured-cluster
+kubectl -n stackrox get securedclusters.platform.stackrox.io -o json | jq -e '.items == []'
+absent -n stackrox deployment/sensor deployment/admission-control daemonset/collector
+absent validatingwebhookconfiguration/stackrox
+
+for deployment in central central-db central-worker config-controller scanner-v4-db scanner-v4-indexer scanner-v4-matcher; do
+  kubectl -n stackrox rollout status "deployment/$deployment" --timeout=60s
+done
+kubectl -n stackrox get pvc central-db central-db-backup scanner-v4-db -o json |
+  jq -e '(.items | length == 3) and all(.items[]; .status.phase == "Bound")'
+```
+
+#### Stage 1 rollback
+
+Open a rollback PR from current `main`. Remove the `patches:` entry that loads `collector-psa.patch.yaml` in `infra/stackrox/foundation/kustomization.yaml` and restore the restricted `stackrox` expectation in `scripts/ci/tests/test_stackrox_qualification.py`. For a squash merge, these two edits can be prepared by reverting the squash commit and keeping the runbook from current `main`.
+
+```bash
+stage_one_sha=REPLACE_WITH_STAGE_ONE_SQUASH_SHA
+git revert --no-commit "$stage_one_sha"
+git restore --source=HEAD --staged --worktree -- docs/runbooks/stackrox.md
+kustomize build infra/stackrox/foundation
+python3 -m unittest discover -s scripts/ci/tests -p 'test_stackrox_qualification.py' -v
+```
+
+Confirm both rendered namespaces enforce `restricted` before merging the rollback PR. Wait for Flux and rerun the post-merge commands with the rollback revision and `enforcement=restricted`. Keep the guard, Central, Scanner, Cilium and RBAC in place. Removing the patch makes Flux reapply the restricted label from the base namespace even with foundation pruning disabled.
 
 ### Enrollment rollback
 
