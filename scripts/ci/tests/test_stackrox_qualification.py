@@ -1,4 +1,4 @@
-"""Regression checks on the staged StackRox delivery inputs, without a cluster."""
+"""Regression checks on the StackRox delivery inputs, without a cluster."""
 from pathlib import Path
 import sys
 import unittest
@@ -21,14 +21,15 @@ class StackRoxTest(unittest.TestCase):
         cls.secured = next(d for d in cls.objects if d['kind'] == 'SecuredCluster')
         cls.release = next(d['spec'] for d in cls.objects if d['kind'] == 'HelmRelease')
 
-    def test_staged_delivery(self):
+    def test_enrolled_delivery(self):
         root = ROOT / 'clusters/home'
         enrolled = yaml.safe_load((root / 'kustomization.yaml').read_text())['resources']
         self.assertEqual([r for r in enrolled if 'stackrox' in r],
                          ['../../infra/stackrox/flux/foundation.yaml',
                           '../../infra/stackrox/flux/operator.yaml',
                           '../../infra/stackrox/flux/certificates.yaml',
-                          '../../infra/stackrox/flux/central.yaml'])
+                          '../../infra/stackrox/flux/central.yaml',
+                          '../../infra/stackrox/flux/secured-cluster.yaml'])
         for path in root.rglob('*.yaml'):
             if path != root / 'kustomization.yaml':
                 self.assertNotIn('stackrox', path.read_text().lower(), str(path))
@@ -48,8 +49,12 @@ class StackRoxTest(unittest.TestCase):
                          {'stackrox-readiness'})
         self.assertEqual({d['kind'] for d in foundation},
                          {'Namespace', 'NamespacedValidatingPolicy', 'PolicyException', 'CiliumNetworkPolicy'})
-        self.assertFalse(any(d['metadata']['name'] == 'stackrox-collector-runtime' for d in self.objects))
-        secrets = [d for d in self.objects if d['kind'] == 'Secret']
+        enrollment_docs = next(docs for ks, docs in self.entries
+                               if ks['metadata']['name'] == 'stackrox-secured-cluster')
+        self.assertCountEqual([d['kind'] for d in enrollment_docs if d['kind'] != 'Secret'],
+                              ['PolicyException', 'SecuredCluster'])
+        secrets = [d for ks, docs in self.entries if ks['metadata']['name'] != 'stackrox-secured-cluster'
+                   for d in docs if d['kind'] == 'Secret']
         self.assertCountEqual([(d['metadata']['namespace'], d['metadata']['name']) for d in secrets],
                               [('stackrox', 'stackrox-dns01'), ('stackrox', 'stackrox-admin')])
         for secret in secrets:
@@ -79,6 +84,22 @@ class StackRoxTest(unittest.TestCase):
         for stage in ('certificates', 'central', 'secured-cluster'):
             self.assertEqual(stages['stackrox-' + stage]['decryption'],
                              {'provider': 'sops', 'secretRef': {'name': 'sops-age'}})
+
+    def test_registration_credential(self):
+        enrollment_docs = next(docs for ks, docs in self.entries
+                               if ks['metadata']['name'] == 'stackrox-secured-cluster')
+        secrets = [d for d in enrollment_docs if d['kind'] == 'Secret']
+        self.assertCountEqual([(d['metadata'].get('namespace'), d['metadata']['name']) for d in secrets],
+                              [('stackrox', 'cluster-registration-secret')],
+                              'Add the owner-generated SOPS Secret to the SecuredCluster stage')
+        secret, = secrets
+        self.assertEqual(set(secret.get('data', {})), {'crs'})
+        self.assertNotIn('stringData', secret)
+        self.assertTrue(secret['data']['crs'].startswith('ENC[AES256_GCM,'),
+                        'Registration credential must be SOPS encrypted')
+        admin = next(d for d in self.objects if d['kind'] == 'Secret' and d['metadata']['name'] == 'stackrox-admin')
+        self.assertEqual({entry['recipient'] for entry in secret.get('sops', {}).get('age', [])},
+                         {entry['recipient'] for entry in admin['sops']['age']})
 
     def test_console_route_and_network_scope(self):
         config = yaml.safe_load((ROOT / 'infra/cloudflared/config.yaml').read_text())
@@ -132,10 +153,12 @@ class StackRoxTest(unittest.TestCase):
         c, s = self.central['spec'], self.secured['spec']
         self.assertEqual(self.central['metadata']['namespace'], self.secured['metadata']['namespace'])
         self.assertTrue(all(not x['enabled'] for x in c['central']['exposure'].values()))
+        self.assertEqual(s['clusterName'], 'cooked-k8s')
         self.assertEqual(s['admissionControl']['enforcement'], 'Disabled')
         self.assertEqual(s['admissionControl']['failurePolicy'], 'Ignore')
         self.assertEqual(s['scannerV4'], {'scannerComponent': 'AutoSense'})
         self.assertEqual(s['perNode']['collector']['collection'], 'CORE_BPF')
+        self.assertEqual(s['perNode']['taintToleration'], 'TolerateTaints')
         self.assertEqual(s['perNode']['fileActivityMonitoring']['mode'], 'Disabled')
         for spec in (c, s):
             self.assertEqual(spec['network']['policies'], 'Disabled')
@@ -158,10 +181,19 @@ class StackRoxTest(unittest.TestCase):
         for rule in rules:
             self.assertFalse(set(rule['verbs']) & {'*', 'bind', 'escalate'})
             self.assertNotIn('*', rule['resources'])
-        # Preserve offline checks of the separately gated Collector exception.
-        collector = yaml.safe_load((ROOT / 'infra/stackrox/foundation/collector-exception.yaml').read_text())
-        self.assertEqual(collector['metadata']['name'], 'stackrox-collector-runtime')
-        exceptions = [d['spec'] for d in self.objects if d['kind'] == 'PolicyException'] + [collector['spec']]
+        exception_docs = [d for d in self.objects if d['kind'] == 'PolicyException']
+        self.assertCountEqual([d['metadata']['name'] for d in exception_docs],
+                              ['stackrox-readiness', 'stackrox-collector-runtime'])
+        collector = next(d for d in exception_docs if d['metadata']['name'] == 'stackrox-collector-runtime')
+        reviewed = yaml.safe_load((ROOT / 'infra/stackrox/foundation/collector-exception.yaml').read_text())
+        self.assertEqual(collector['metadata'], reviewed['metadata'])
+        condition, = collector['spec']['matchConditions']
+        reviewed_condition, = reviewed['spec']['matchConditions']
+        self.assertEqual(condition['name'], reviewed_condition['name'])
+        # Kustomize can insert a blank line in the folded CEL scalar.
+        self.assertEqual([line for line in condition['expression'].splitlines() if line.strip()],
+                         reviewed_condition['expression'].splitlines())
+        exceptions = [d['spec'] for d in exception_docs]
         self.assertEqual({r['name'] for e in exceptions for r in e['policyRefs']},
                          {'platform-pod-standards-require-probes', 'platform-pod-standards-require-runtime-hardening'})
         for e in exceptions:
