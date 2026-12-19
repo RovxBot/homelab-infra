@@ -69,8 +69,22 @@ Each step requires a separately reviewed Git change against main after the owner
 4. Enrol `certificates` with the encrypted DNS credential below. Delegate only the ACME challenge through the existing Cloudflare DNS-01 CNAME design. Read-only Cloudflare verification confirmed `_acme-challenge.stackrox.internal.cooked.beer` is a DNS-only CNAME to `stackrox.samflix.win`. Owner reused the existing DNS-01 token in the namespace-local encrypted `stackrox-dns01` input; rotate all copies together. No new Cloudflare token or public origin is required. Flux certificate health check passed at e8d2e3de on 13 December 2026 at 06:22:06 UTC. Verify Issuer, Certificate, hostname chain and renewal readiness. Keep the private origin free of public address records.
 5. Enrol `central` with the encrypted administrator input. Verify all seven Deployments, exactly three Bound claims, replica placement and inclusion in normal B2 backups. Check Central serves the origin certificate and responds at `/v1/ping`. Record the first completed recovery points privately. Before registration, check policies for runtime response actions and leave monitoring only.
 6. Verify the merged [Stage 1 PSA adjustment](#stage-1-namespace-psa-adjustment). The owner accepted the revised capacity, established recovery capability and narrowly scoped Collector privileges. The generation 3 guard qualification confirmed `Fail`/`Deny`, the approved controller identity and updated Collector fingerprints, and denials for an unauthorized direct Pod, Collector DaemonSet and `collector-config` override. Confirm the foundation and its dependent StackRox stages are Ready after reconciliation.
-7. Review the draft activation PR for production enrollment, ownership of the exact Collector exception by the prunable enrollment stage, and the updated assurance inventory. Add the age-encrypted single-cluster credential and enable its resource in `infra/stackrox/secured-cluster/kustomization.yaml`. Check that it is valid through the rollout window. Require a healthy foundation and passing CI on the credential-bearing revision before promotion. The operator and existing Central stay in place for rollback.
+7. [PR #2624](https://github.com/RovxBot/homelab-infra/pull/2624) enrolled the SecuredCluster stage with the age-encrypted single-cluster credential, the Collector exception and the updated assurance inventory. Verify the [Collector exception server-side dry-run](#collector-exception-pre-merge-dry-run) before merging the admission correction. Require a healthy foundation and passing CI before promotion. The operator and existing Central stay in place for rollback.
 8. Require the Flux Kustomization and SecuredCluster to report Ready/Deployed at the approved revision. Confirm Central has exactly one connected `cooked-k8s` registration and one shared Scanner V4 indexer, matcher and DB. Verify eight desired and eight Ready Collector Pods on distinct nodes, fresh CORE_BPF evidence across both kernel cohorts, fresh inventory and authenticated vulnerability results, and normal workload admission with blocking disabled. Verify new Zabbix signals and fresh recovery after an approved observation of failure. Keep evidence in the existing private workflow.
+
+### Collector exception pre-merge dry-run
+
+Kyverno 1.20.0 admits the request filters in `spec.matchConditions` and compiles the unchanged Collector fingerprint expression in `spec.validations`. The runtime-hardening exception is granted only if the request matches and that compensating control passes. [Pinned Kyverno validator](https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/validation/exception/validate.go)
+
+From the corrective PR checkout, use the owner's kubeconfig context for `cooked-k8s` and submit only the exception for server-side validation.
+
+```bash
+kubectl --namespace kyverno apply --server-side --dry-run=server \
+  --field-manager=kustomize-controller --warnings-as-errors \
+  -f infra/stackrox/foundation/collector-exception.yaml -o yaml
+```
+
+Require exit status zero and a returned `PolicyException/stackrox-collector-runtime` with `spec.validations` containing the fingerprint expression. After merge, follow the readiness and runtime checks in step 8 for the corrected revision.
 
 ### Stage 1 namespace PSA adjustment
 

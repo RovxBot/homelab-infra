@@ -187,12 +187,9 @@ class StackRoxTest(unittest.TestCase):
         collector = next(d for d in exception_docs if d['metadata']['name'] == 'stackrox-collector-runtime')
         reviewed = yaml.safe_load((ROOT / 'infra/stackrox/foundation/collector-exception.yaml').read_text())
         self.assertEqual(collector['metadata'], reviewed['metadata'])
-        condition, = collector['spec']['matchConditions']
-        reviewed_condition, = reviewed['spec']['matchConditions']
-        self.assertEqual(condition['name'], reviewed_condition['name'])
-        # Kustomize can insert a blank line in the folded CEL scalar.
-        self.assertEqual([line for line in condition['expression'].splitlines() if line.strip()],
-                         reviewed_condition['expression'].splitlines())
+        self.assertEqual(collector['spec'], reviewed['spec'])
+        control, = collector['spec']['validations']
+        self.assertIn('hash.sha256(json.marshal(object.spec)', control['expression'])
         exceptions = [d['spec'] for d in exception_docs]
         self.assertEqual({r['name'] for e in exceptions for r in e['policyRefs']},
                          {'platform-pod-standards-require-probes', 'platform-pod-standards-require-runtime-hardening'})

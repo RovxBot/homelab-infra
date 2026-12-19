@@ -7,15 +7,21 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/go-logr/logr"
 	policies "github.com/kyverno/api/api/policies.kyverno.io/v1beta1"
 	celengine "github.com/kyverno/kyverno/pkg/cel/engine"
 	"github.com/kyverno/kyverno/pkg/cel/matching"
 	"github.com/kyverno/kyverno/pkg/cel/policies/vpol/compiler"
 	"github.com/kyverno/kyverno/pkg/cel/policies/vpol/engine"
+	exceptionvalidation "github.com/kyverno/kyverno/pkg/validation/exception"
+	"github.com/kyverno/kyverno/pkg/webhooks/celexception"
+	"github.com/kyverno/kyverno/pkg/webhooks/handlers"
 	admission "k8s.io/api/admission/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/yaml"
 )
 
@@ -43,6 +49,28 @@ func load(path string, object any) {
 	check(yaml.Unmarshal(data, object))
 }
 
+func validateExceptionAdmission(exception *policies.PolicyException) {
+	raw, err := json.Marshal(exception)
+	check(err)
+	handler := celexception.NewHandlers(exceptionvalidation.ValidationOptions{Enabled: true, Namespace: "kyverno"})
+	dryRun := true
+	response := handler.Validate(context.Background(), logr.Discard(), handlers.AdmissionRequest{
+		AdmissionRequest: admission.AdmissionRequest{
+			Namespace: exception.Namespace,
+			Name:      exception.Name,
+			Operation: admission.Create,
+			DryRun:    &dryRun,
+			Object:    runtime.RawExtension{Raw: raw},
+		},
+	}, "", time.Now())
+	if !response.Allowed {
+		check(fmt.Errorf("PolicyException admission denied: %s", response.Result.Message))
+	}
+	if len(response.Warnings) != 0 {
+		check(fmt.Errorf("PolicyException admission warnings: %v", response.Warnings))
+	}
+}
+
 func main() {
 	var guard policies.NamespacedValidatingPolicy
 	var hardening policies.ValidatingPolicy
@@ -50,6 +78,7 @@ func main() {
 	load(os.Args[1], &guard)
 	load(os.Args[2], &hardening)
 	load(os.Args[3], &exception)
+	validateExceptionAdmission(&exception)
 	config := []policies.ValidatingPolicyLike{&guard, &hardening}
 	calculator, err := engine.NewProvider(compiler.NewCompiler(), config, []*policies.PolicyException{&exception})
 	check(err)
@@ -83,7 +112,12 @@ func main() {
 			for _, policy := range response.Policies {
 				for _, rule := range policy.Rules {
 					key := policy.Policy.GetName()
-					out[name][key] = append(out[name][key], result{Status: string(rule.Status()), Message: rule.Message(), Excepted: len(rule.Exceptions()) != 0})
+					// Kyverno also attaches exception metadata when a compensating control is refused.
+					out[name][key] = append(out[name][key], result{
+						Status:   string(rule.Status()),
+						Message:  rule.Message(),
+						Excepted: rule.Name() == "exception" && len(rule.Exceptions()) != 0,
+					})
 				}
 			}
 		}

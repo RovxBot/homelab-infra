@@ -13,8 +13,6 @@ spec:
   policyRefs:
     - name: platform-pod-standards-require-runtime-hardening
       kind: ValidatingPolicy
-  # Keep this independently scoped to the same defaulted DaemonSet spec as
-  # stackrox-pods. The offline qualification evaluates both policies together.
   matchConditions:
     - name: exact-operator-collector
       expression: >-
@@ -23,7 +21,12 @@ spec:
         request.operation in ['CREATE', 'UPDATE'] &&
         request.userInfo.username == 'system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager' &&
         object.metadata.name == 'collector' &&
-        !('deprecated.daemonset.template.generation' in object.metadata.?annotations.orValue({})) &&
+        !('deprecated.daemonset.template.generation' in object.metadata.?annotations.orValue({}))
+  # Kyverno 1.20.0 exposes bindings, JSON and hashing in compensating controls.
+  # This validation must pass before the runtime-hardening exception is granted.
+  validations:
+    - message: The Collector DaemonSet must match the approved template fingerprint.
+      expression: |-
         cel.bind(caHash, object.spec.template.metadata.?annotations.orValue({})[?'app.stackrox.io/config-hash'].orValue(''),
           caHash.matches('^[a-f0-9]{64}$') &&
           hash.sha256(json.marshal(object.spec).replace(
