@@ -20,13 +20,16 @@ spec:
         request.resource.resource == 'daemonsets' && request.?subResource.orValue('') == '' &&
         request.operation in ['CREATE', 'UPDATE'] &&
         request.userInfo.username == 'system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager' &&
-        object.metadata.name == 'collector' &&
-        !('deprecated.daemonset.template.generation' in object.metadata.?annotations.orValue({}))
+        object.metadata.name == 'collector'
   # Kyverno 1.20.0 exposes bindings, JSON and hashing in compensating controls.
   # This validation must pass before the runtime-hardening exception is granted.
   validations:
-    - message: The Collector DaemonSet must match the approved template fingerprint.
+    - message: The Collector DaemonSet must have a valid template generation and match the approved fingerprint.
       expression: |-
+        cel.bind(generation, object.metadata.?annotations.orValue({})[?'deprecated.daemonset.template.generation'].orValue(''),
+          request.operation == 'CREATE' ? generation == '1' :
+            generation.matches('^[1-9][0-9]{0,18}$') &&
+            (generation.size() < 19 || generation <= '9223372036854775807')) &&
         cel.bind(caHash, object.spec.template.metadata.?annotations.orValue({})[?'app.stackrox.io/config-hash'].orValue(''),
           caHash.matches('^[a-f0-9]{64}$') &&
           hash.sha256(json.marshal(object.spec).replace(
