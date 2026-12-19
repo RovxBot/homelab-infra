@@ -6,11 +6,11 @@ Published Wiki [StackRox](https://github.com/RovxBot/homelab-infra/wiki/StackRox
 
 **Backup decision.** The owner accepted the residual risk of proceeding before the first verified StackRox B2 recovery points and corresponding system archive. Existing recovery acceptance stands. Verify the ordinary scheduled capture as a [follow-up](#scheduled-backup-verification), independently of activation. [#2621](https://github.com/RovxBot/homelab-infra/pull/2621#issuecomment-7875628720) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345#issuecomment-7875628259) · [#2432](https://github.com/RovxBot/homelab-infra/issues/2432#issuecomment-7875627842) · [#2346](https://github.com/RovxBot/homelab-infra/issues/2346)
 
-**Status — Central and Scanner V4 deployed. Native Zabbix health is active and collecting over the accepted private DNS path; the Scanner V4 assessment is still uninitialized. SecuredCluster remains inactive.** [Merged PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). Foundation live-object checks passed; operator 5.0.1 installed and Ready on metal5, with zero restarts at 06:09 UTC on 13 December 2026. The manager and operand RBAC qualification is recorded under [#2344](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7669131892); any remaining exact-object readback gates are tracked separately and are not waived by monitoring activation. All three claims are Bound and healthy; owner verified three distinct running replicas per claim on metal5/6/7 extra disks. On 14 December 2026, all 50 Flux Kustomizations were Ready following [#2550](https://github.com/RovxBot/homelab-infra/pull/2550). The owner confirmed native Entra sign-in via the Access-protected console. SecuredCluster, runtime and restore acceptance remain separately gated. Snapshot cleanup is complete; the owner approved foundation-only enrollment on 13 December 2026. Runtime deployment and privileges remain separately gated.
+**Status — Central and Scanner V4 deployed. Native Zabbix health is active and collecting over the accepted private DNS path; the Scanner V4 assessment is still uninitialized. SecuredCluster enrollment is in progress.** [Merged PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). Foundation live-object checks passed; operator 5.0.1 installed and Ready on metal5, with zero restarts at 06:09 UTC on 13 December 2026. The manager and operand RBAC qualification is recorded under [#2344](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7669131892); any remaining exact-object readback gates are tracked separately and are not waived by monitoring activation. All three claims are Bound and healthy; owner verified three distinct running replicas per claim on metal5/6/7 extra disks. On 14 December 2026, all 50 Flux Kustomizations were Ready following [#2550](https://github.com/RovxBot/homelab-infra/pull/2550). The owner confirmed native Entra sign-in via the Access-protected console. SecuredCluster, runtime and restore acceptance remain separately gated. Snapshot cleanup is complete; the owner approved foundation-only enrollment on 13 December 2026. Runtime deployment and privileges remain separately gated.
 
-## cooked-k8s SecuredCluster enrollment draft
+## cooked-k8s SecuredCluster enrollment
 
-[Merged PR #2620](https://github.com/RovxBot/homelab-infra/pull/2620) staged the operator-managed SecuredCluster for the Central name `cooked-k8s`. The activation PR adds the stage to the production root, includes the exact Collector exception and adds it to the assurance inventory. Keep the PR in draft until the [encrypted registration credential](#credentials-on-the-owners-trusted-workstation) is included and valid for the rollout, CI passes at the final revision, and the live foundation is confirmed healthy.
+[Merged PR #2620](https://github.com/RovxBot/homelab-infra/pull/2620) staged the operator-managed SecuredCluster for the Central name `cooked-k8s`. Activation enrolled the stage, the encrypted registration credential and the exact Collector exception. On 19 December 2026, Sensor and admission control were Ready with successful CRS initialization and all seven Central and Scanner workloads healthy. The two Kyverno policies denied Collector CREATE, leaving 9 of 17 expected Pods Ready. The generation handling correction is qualified offline. Production admission and runtime acceptance are pending. [Production denial evidence](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7876594174)
 
 | Rendered enrollment workload | Copies at eight nodes | CPU request / limit (m) per container | RAM request / limit (MiB) per container |
 | --- | ---: | ---: | ---: |
@@ -70,7 +70,7 @@ Each step requires a separately reviewed Git change against main after the owner
 5. Enrol `central` with the encrypted administrator input. Verify all seven Deployments, exactly three Bound claims, replica placement and inclusion in normal B2 backups. Check Central serves the origin certificate and responds at `/v1/ping`. Record the first completed recovery points privately. Before registration, check policies for runtime response actions and leave monitoring only.
 6. Verify the merged [Stage 1 PSA adjustment](#stage-1-namespace-psa-adjustment). The owner accepted the revised capacity, established recovery capability and narrowly scoped Collector privileges. The generation 3 guard qualification confirmed `Fail`/`Deny`, the approved controller identity and updated Collector fingerprints, and denials for an unauthorized direct Pod, Collector DaemonSet and `collector-config` override. Confirm the foundation and its dependent StackRox stages are Ready after reconciliation.
 7. [PR #2624](https://github.com/RovxBot/homelab-infra/pull/2624) enrolled the SecuredCluster stage with the age-encrypted single-cluster credential, the Collector exception and the updated assurance inventory. Verify the [Collector exception server-side dry-run](#collector-exception-pre-merge-dry-run) before merging the admission correction. Require a healthy foundation and passing CI before promotion. The operator and existing Central stay in place for rollback.
-8. Require the Flux Kustomization and SecuredCluster to report Ready/Deployed at the approved revision. Confirm Central has exactly one connected `cooked-k8s` registration and one shared Scanner V4 indexer, matcher and DB. Verify eight desired and eight Ready Collector Pods on distinct nodes, fresh CORE_BPF evidence across both kernel cohorts, fresh inventory and authenticated vulnerability results, and normal workload admission with blocking disabled. Verify new Zabbix signals and fresh recovery after an approved observation of failure. Keep evidence in the existing private workflow.
+8. Run the [Collector workload dry-run](#collector-workload-dry-run) and [enrollment health checks](#enrollment-health-checks) at the approved revision. Confirm Central has exactly one connected `cooked-k8s` registration and one shared Scanner V4 indexer, matcher and DB. Verify eight desired and eight Ready Collector Pods on distinct nodes, fresh CORE_BPF evidence across both kernel cohorts, fresh inventory and authenticated vulnerability results, and normal workload admission with blocking disabled. Verify new Zabbix signals and fresh recovery after an approved observation of failure. Keep evidence in the existing private workflow.
 
 ### Collector exception pre-merge dry-run
 
@@ -85,6 +85,101 @@ kubectl --namespace kyverno apply --server-side --dry-run=server \
 ```
 
 Require exit status zero and a returned `PolicyException/stackrox-collector-runtime` with `spec.validations` containing the fingerprint expression. After merge, follow the readiness and runtime checks in step 8 for the corrected revision.
+
+### Collector generation in validating admission
+
+The pinned StackRox operator applies the overlay, label and CA-hash post-renderers. The CA reconciler hashes the current runtime CA, the CRS CA or the legacy Sensor CA. The harness uses a synthetic CA and the existing fingerprints normalize the resulting 64-character hexadecimal annotation. The production operator readback matched the pinned 5.0.1 image. The repository's Kyverno mutation for the Longhorn registrar is scoped to its own DaemonSet. [Operator post-renderers](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/reconciler/reconciler_factory.go) · [CA source selection](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/securedcluster/extensions/sensor_ca_hash.go)
+
+Kubernetes 1.34.1 initializes the internal DaemonSet template generation in its REST strategy. When it converts the object for validating admission, the generation appears as the top-level annotation `deprecated.daemonset.template.generation: "1"`. Both policies at #2626 rejected its presence before the fingerprint could pass. The DaemonSet controller copies it into the `pod-template-generation` label on Pods. The old Pod fingerprint included that label and denied the controller-generated Pod in replay. The old harness defaulted the external DaemonSet and supplied a nil generation to the controller's Pod builder. [Registry order](https://github.com/kubernetes/kubernetes/blob/v1.34.1/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go) · [DaemonSet strategy](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/registry/apps/daemonset/strategy.go) · [API conversion](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/apis/apps/v1/conversion.go) · [Controller Pod builder](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/controller/daemon/util/daemonset_util.go)
+
+The guard and exception require generation `1` on DaemonSet CREATE and a canonical positive int64 generation on UPDATE. The Pod guard checks the controller label's format, excludes that key from the fingerprint input and still freezes the entire label map on Pod UPDATE. Both fingerprint constants and the hashed DaemonSet spec are preserved. The regression harness uses the pinned Kubernetes REST preparation, version conversion and controller utilities, then evaluates the result with pinned Kyverno CEL. The corrected corpus passed 169 cases on 20 December 2026 Adelaide time, including an initial rollout, a CA rotation, and denials for wrong writers, invalid generation metadata and drift in the hashed template. Replay against #2626 denied both the DaemonSet and its generated Pod. The live admission body was unavailable. From the corrective checkout, run `python3 scripts/ci/stackrox/qualify.py "$(mktemp -d)"` to reproduce the offline check with Go 1.27.3+, curl, OpenSSL and PyYAML.
+
+### Collector workload dry-run
+
+Use the owner's authenticated `cooked-k8s` context with permission to read the named Helm release and impersonate the exact operator service account and its groups. Copy the operator-managed release revision for the attempt under review from `helm -n stackrox history stackrox-secured-cluster-services`. Use the failed revision for the baseline and the reconciled revision for qualification. Run in Bash with Helm, kubectl, jq and Python with PyYAML. The filter writes only Collector to a private temporary file and the trap removes it.
+
+```bash
+set -euo pipefail
+umask 077
+kubectl config current-context
+kubectl version -o json | jq -r '.serverVersion.gitVersion'
+: "${release_revision:?Set the reviewed numeric Helm revision}"
+collector=$(mktemp)
+trap 'rm -f "$collector"' EXIT
+helm -n stackrox get manifest stackrox-secured-cluster-services --revision "$release_revision" |
+  python3 -c '
+import json, sys, yaml
+collector, = [obj for obj in yaml.safe_load_all(sys.stdin)
+              if obj and obj.get("apiVersion") == "apps/v1" and obj.get("kind") == "DaemonSet"
+              and obj["metadata"].get("namespace") == "stackrox"
+              and obj["metadata"]["name"] == "collector"]
+json.dump(collector, sys.stdout)
+' > "$collector"
+
+as_operator() {
+  kubectl -n stackrox \
+    --as=system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager \
+    --as-group=system:serviceaccounts --as-group=system:serviceaccounts:stackrox-operator \
+    --as-group=system:authenticated "$@"
+}
+if result=$(as_operator create --dry-run=server -f "$collector" -o name 2>&1); then
+  printf '%s\n' "$result"
+else
+  printf '%s\n' "$result" >&2
+fi
+```
+
+At #2626, expect the positive manifest to be denied by both Kyverno policies. After the corrective GitOps revision is applied, require the same CREATE dry-run to succeed. If the live Collector already exists, CREATE returns `AlreadyExists` after validating admission. Also require a successful dry-run UPDATE in that case. Keep the same private file and shell for both checks.
+
+```bash
+rv=$(kubectl -n stackrox get daemonset collector -o jsonpath='{.metadata.resourceVersion}')
+jq --arg rv "$rv" '.metadata.resourceVersion = $rv' "$collector" |
+  as_operator replace --dry-run=server -f - -o name
+```
+
+After the corrective revision is applied, submit a valid but unapproved change using the same CREATE request. Require denial by both `stackrox-pods` and `platform-pod-standards-require-runtime-hardening`. A forbidden impersonation request, a schema error or an existence conflict is insufficient evidence for this negative case.
+
+```bash
+jq '.spec.revisionHistoryLimit = ((.spec.revisionHistoryLimit // 10) + 1)' "$collector" |
+  as_operator create --dry-run=server -f - -o name
+```
+
+### Enrollment health checks
+
+Set `revision` to the approved reconciled main revision in Flux format. Require each check to return true.
+
+```bash
+set -euo pipefail
+: "${revision:?Set the approved main@sha1 revision}"
+kubectl -n flux-system get kustomization stackrox-secured-cluster -o json |
+  jq -e --arg revision "$revision" '
+    .status.lastAppliedRevision == $revision and .status.lastAttemptedRevision == $revision
+    and .status.observedGeneration == .metadata.generation
+    and any(.status.conditions[]; .type == "Ready" and .status == "True")'
+
+kubectl -n stackrox get securedcluster stackrox-secured-cluster-services -o json |
+  jq -e '
+    .status.conditions as $conditions
+    | .spec.admissionControl.enforcement == "Disabled"
+    and all(["Available", "Deployed", "Initialized"][]; . as $t
+      | any($conditions[]; .type == $t and .status == "True"))
+    and all(["Irreconcilable", "ReleaseFailed", "Progressing", "ProxyConfigFailed", "Paused"][]; . as $t
+      | any($conditions[]; .type == $t and .status == "False"))'
+
+ds=$(kubectl -n stackrox get daemonset collector -o json)
+jq -e '.status.observedGeneration == .metadata.generation
+  and .status.desiredNumberScheduled == 8 and .status.updatedNumberScheduled == 8
+  and .status.numberReady == 8 and .status.numberAvailable == 8
+  and (.status.numberMisscheduled // 0) == 0' <<< "$ds"
+kubectl -n stackrox get pods -l app=collector -o json |
+  jq -e --arg uid "$(jq -r '.metadata.uid' <<< "$ds")" '
+    [.items[] | select(.metadata.deletionTimestamp == null
+      and any(.metadata.ownerReferences[]?; .controller and .uid == $uid))] as $pods
+    | ($pods | length) == 8
+    and all($pods[]; .status.phase == "Running"
+      and any(.status.conditions[]; .type == "Ready" and .status == "True"))
+    and ([$pods[].spec.nodeName] | unique | length) == 8'
+```
 
 ### Stage 1 namespace PSA adjustment
 
