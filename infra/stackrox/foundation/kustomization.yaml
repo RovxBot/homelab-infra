@@ -8,6 +8,6 @@ resources:
   # Console allow is in network.yaml; revert that rule to revoke it.
   # The staged access/origin-policy.yaml is retained as design reference.
 # SecuredCluster stage only, after verifying the fail-closed Pod policy and owner approval.
-# Add collector-exception.yaml to resources and update the assurance inventory at that gate.
+# The separately pruned enrollment owns collector-exception.yaml at that gate.
 # patches:
 #   - path: collector-psa.patch.yaml
