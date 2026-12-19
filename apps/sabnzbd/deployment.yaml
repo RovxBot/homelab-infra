@@ -27,7 +27,7 @@ spec:
       priorityClassName: media-low
       initContainers:
         - name: ensure-download-dirs
-          image: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+          image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -58,7 +58,7 @@ spec:
               memory: 128Mi
       containers:
         - name: sabnzbd
-          image: linuxserver/sabnzbd:5.1.3-ls272@sha256:7f173ced3541b46c57c4eb6854765243095c8c8a7563a878044fa0ccfb1f4004
+          image: linuxserver/sabnzbd:5.2.0-ls288@sha256:21977cca8cc4a4ff31b0c0ae1469bc31d2c3b4265f9a9ad74186e40c8efde850
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

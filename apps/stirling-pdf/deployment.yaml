@@ -32,7 +32,7 @@ spec:
         # Preserve its existing tools in a writable volume while keeping the
         # container filesystem read-only and every process unprivileged.
         - name: prepare-runtime
-          image: ghcr.io/stirling-tools/stirling-pdf:3.6.1-fat@sha256:851ecb7393a36d48d58664ba85cbfd1dcbd99d01f7313b598c17741f24990071
+          image: ghcr.io/stirling-tools/stirling-pdf:3.6.2-fat@sha256:5d3febbf1815231e46be42230723b68013cc4d95c7862aece6d686ecc1380704
           command:
             - /bin/sh
             - -ec
@@ -55,7 +55,7 @@ spec:
               mountPath: /runtime-bin
       containers:
         - name: stirling-pdf
-          image: ghcr.io/stirling-tools/stirling-pdf:3.6.1-fat@sha256:851ecb7393a36d48d58664ba85cbfd1dcbd99d01f7313b598c17741f24990071
+          image: ghcr.io/stirling-tools/stirling-pdf:3.6.2-fat@sha256:5d3febbf1815231e46be42230723b68013cc4d95c7862aece6d686ecc1380704
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
