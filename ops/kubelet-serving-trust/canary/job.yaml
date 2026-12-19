@@ -18,7 +18,7 @@ spec:
       automountServiceAccountToken: false
       restartPolicy: Never
       nodeSelector:
-        kubernetes.io/hostname: metal8
+        kubernetes.io/hostname: metal5
         kubernetes.io/os: linux
         kubernetes.io/arch: amd64
       securityContext:
