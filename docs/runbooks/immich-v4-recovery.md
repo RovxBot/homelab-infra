@@ -6,9 +6,15 @@
 
 ## Restore Immich on PostgreSQL 14
 
-At 06:17 UTC on 20 December 2026, the server still failed on the stored value `1744991379464` for `1744991379464-AddNotificationsTable`. PostgreSQL, Redis and ML were Ready. At 06:30 UTC the internal Service had no ready endpoint and the public endpoint returned HTTP 502. Kysely 0.29.9 parses the **text value in the timestamp column** with JavaScript's date parser and errors before missing-migration and ordering checks. The 13-digit text fails parsing. Interpreting the same digits as milliseconds yields `2025-04-18T15:49:39.464Z`; the identical prefix in the migration filename establishes the migration identifier, but does not establish when this installation ran it. The former Kysely sorter could pass invalid strings without rejecting them explicitly. [Kysely 0.29.9 source](https://github.com/kysely-org/kysely/blob/v0.29.9/src/migration/migrator.ts#L587-L684) · [Immich v4 migrator configuration](https://github.com/immich-app/immich/blob/v4.0.0/server/src/repositories/database.repository.ts#L495-L508)
+### History findings
 
-[Kysely 0.29.9 release notes](https://github.com/kysely-org/kysely/releases/tag/v0.29.9) and [Immich #29540](https://github.com/immich-app/immich/issues/29540) document a name-order repair for parseable timestamps after clock regressions. Its PostgreSQL cast fails on this stored value and its shifts would assign new timestamps. The search found no Immich-endorsed direct rewrite for this exact row. Confirm the full history before deciding on an incident-specific repair. Backup records or trusted migration logs can supply the original timestamp. Only reinterpret the digits as a lossless unit conversion if independent history confirms how the value was stored. If neither condition holds, get an upstream disposition with a sanitized migration history, or rehearse restoration from a verified known-good database and establish the recovery point and data-loss boundary for owner approval. Keep every migration row.
+On 20 December 2026, Immich v4.0.0 failed startup while parsing the recorded timestamp for `1744991379464-AddNotificationsTable`. The internal Service had no Ready endpoint and the external endpoint returned HTTP 502. The owner subsequently confirmed PostgreSQL 14.19 and an Immich database of 174 MB with checksums enabled. VectorChord 0.4.3, pgvector 0.8.1 and pgvecto.rs 0.2.0 were installed. Both `clip_index` and `face_index` were ready and valid. The current `public.notification` relation existed, no other client sessions were connected, and the read-only transaction rolled back.
+
+Immich consolidated its TypeORM schema into `1744910873969-InitialMigration`. Its upgrade path ran outstanding TypeORM migrations, then let the first Kysely migration skip schema creation when the legacy history ended at `AddMissingIndex1744910873956`. The v2.3.1 Kysely writer records ISO execution timestamps from the application clock. The writer responsible for this installation’s numeric history remains unidentified. The owner export establishes that all 41 literals are exactly their migration identifiers and cover the entire v2.3.1 provider. Treat their ISO forms as ordering markers derived from those identifiers. [Immich initial migration](https://github.com/immich-app/immich/pull/17678) · [TypeORM handoff](https://github.com/immich-app/immich/pull/17690) · [v2.3.1 provider](https://github.com/immich-app/immich/tree/edbdc14178b244e75d0c01c2d808b407d5547541/server/src/schema/migrations) · [Historical Kysely writer](https://github.com/kysely-org/kysely/blob/0.28.2/src/migration/migrator.ts#L705-L717)
+
+All 104 exported names match the first 104 keys of the exact v4.0.0 provider at commit `5442733f593aea9b5e826e476fc23ec2e21408da`. The file `1774548649115-AddChecksumAlgorithm.ts.ts` loses its final extension, yielding the stored name `1774548649115-AddChecksumAlgorithm.ts`. The last applied key is `1792568637987-AddAssetOwnerIdUpdateIdIndex`. Thirteen migrations remain pending, starting with `1795125596774-AddAssetVideoIsFragmented`. [Immich v4.0.0 migration directory](https://github.com/immich-app/immich/tree/5442733f593aea9b5e826e476fc23ec2e21408da/server/src/schema/migrations) · [Kysely FileMigrationProvider](https://github.com/kysely-org/kysely/blob/v0.29.9/src/migration/file-migration-provider.ts)
+
+Kysely 0.29.9 rejects the 13-digit text during date parsing. Interpreting each identifier as integer epoch milliseconds preserves the existing order and every millisecond. The resulting numeric block runs from `2025-04-17T17:27:53.969Z` through `2025-11-04T23:01:17.677Z`, before `1764483051488-OCRBigramsForCJK` at `2026-01-06T07:36:02.369Z`. Across the full normalized history there are zero inversions and one tied timestamp in the ISO block. The pair is `1780435471692-DeleteMismatchedAssetFaces` and `1780592070031-ConvertNegativeRatingToNull`. The default Kysely tie-breaker, `localeCompare` on the migration name, puts this pair in provider order. Preserve all 63 previously stored ISO values. [Kysely 0.29.9 validation](https://github.com/kysely-org/kysely/blob/v0.29.9/src/migration/migrator.ts#L587-L710) · [Immich provider configuration](https://github.com/immich-app/immich/blob/5442733f593aea9b5e826e476fc23ec2e21408da/server/src/repositories/database.repository.ts#L495-L508)
 
 ### Owner read-only preflight
 
@@ -23,23 +29,23 @@ db_psql() {
 umask 077
 evidence=$(mktemp -d)
 db_psql < ops/immich/inspect.sql > "$evidence/inspect.txt"
+db_psql -qAt -c 'COPY (SELECT name, "timestamp" FROM public.kysely_migrations ORDER BY name COLLATE "C") TO STDOUT WITH (FORMAT CSV, HEADER)' > "$evidence/history.csv"
 db_psql -qAt -c 'COPY (SELECT name FROM public.kysely_migrations ORDER BY name COLLATE "C") TO STDOUT' > "$evidence/executed.txt"
 db_exec sh -ec 'id; stat -c "%u:%g %a %n" "$PGDATA" "$(dirname "$PGDATA")"; stat -f -c "%T" "$PGDATA"; findmnt -no TARGET,FSTYPE -T "$PGDATA"; df -Pk "$PGDATA"; du -skx "$PGDATA"; cat "$PGDATA/PG_VERSION"'
 ```
 
-Compare the executed names with the exact [v4.0.0 provider directory](https://github.com/immich-app/immich/tree/v4.0.0/server/src/schema/migrations). Require an exact prefix with no gaps or foreign names.
+The approved repair accepts only the reviewed 104-row history. Keep raw history and recovery artifacts private. An independent name check can be repeated from the same preflight export with the pinned provider tree.
 
 ```bash
-gh api 'repos/immich-app/immich/git/trees/v4.0.0?recursive=1' \
-  --jq '.tree[] | select(.type == "blob") | .path | select(startswith("server/src/schema/migrations/")) | split("/") | last | select(endswith(".ts") and (endswith(".d.ts") | not)) | rtrimstr(".ts")' \
-  | LC_ALL=C sort > "$evidence/provider.txt"
-test -s "$evidence/provider.txt"
-test -s "$evidence/executed.txt"
-head -n "$(wc -l < "$evidence/executed.txt")" "$evidence/provider.txt" \
-  | diff -u - "$evidence/executed.txt"
+gh api 'repos/immich-app/immich/git/trees/5442733f593aea9b5e826e476fc23ec2e21408da?recursive=1' \
+  > "$evidence/provider-tree.json"
+jq -e '.truncated == false' "$evidence/provider-tree.json" >/dev/null
+jq -r '.tree[] | select(.type == "blob") | .path | select(startswith("server/src/schema/migrations/")) | split("/") | last | select(endswith(".ts") and (endswith(".d.ts") | not)) | rtrimstr(".ts")' \
+  "$evidence/provider-tree.json" | LC_ALL=C sort > "$evidence/provider.txt"
+test "$(wc -l < "$evidence/provider.txt")" -eq 117
+test "$(wc -l < "$evidence/executed.txt")" -eq 104
+head -n 104 "$evidence/provider.txt" | diff -u - "$evidence/executed.txt"
 ```
-
-Review the notification relation and catalog against the recorded migrations, including any subsequent table rename. Check every timestamp and its neighbors. If there are additional bad values, order discrepancies, schema drift or missing names, halt for diagnosis. A targeted query about the failing row alone cannot establish that startup will pass the next validation.
 
 ### Capture and prove recovery
 
@@ -60,21 +66,22 @@ Review the notification relation and catalog against the recorded migrations, in
 
 ### Repair transaction
 
-After source evidence and isolated rehearsal, run steps 1–2 immediately before the repair. Check the exact deployed source pod and compare the current history fingerprint with the rehearsed snapshot. Enter the reviewed history SHA-256 and the sourced canonical UTC timestamp. The preview executes the guarded update inside a transaction and rolls it back. The script checks the target database, PostgreSQL major, unchanged history, exclusive migration-table lock, other sessions, one changed row, canonical timestamps and strictly increasing name-order chronology. It aborts conservatively on tied timestamps. Do not lift these guards to fit different production evidence. Rerun read-only preflight after preview and after any failure.
+Run the preview from the reviewed checkout with the `db_psql` function above. It runs in a read-only transaction. In both modes the script checks the database, PostgreSQL patch version, checksums, other client sessions, source fingerprint, exact provider prefix, timestamp formats, and proposed execution order. The preview lists all 41 old and proposed values and reports equal timestamps. It fails on any inversion.
 
 ```bash
-read -r -p 'Reviewed history SHA-256: ' reviewed_sha
-read -r -p 'Sourced ISO UTC timestamp: ' reviewed_timestamp
-db_psql -v history_sha256="$reviewed_sha" -v approved_timestamp="$reviewed_timestamp" \
-  < ops/immich/repair-notification-timestamp.sql
+reviewed_sha=aaa12398567e679a7ab216e54df5d56171f69d2fb6a03842ee4e7fe92be7ec67
+db_psql -v history_sha256="$reviewed_sha" < ops/immich/repair-migration-history.sql
+```
 
-# After owner approves this exact change and the preview reports one updated row.
-db_psql -v history_sha256="$reviewed_sha" -v approved_timestamp="$reviewed_timestamp" \
-  -v commit_repair=true < ops/immich/repair-notification-timestamp.sql
+Require `ROLLBACK`, 104 verified names, 41 conversions, 63 preserved ISO values, the one known tied pair and repaired fingerprint `dcf04446c95bd963b3d6492d003de3cf83dd1e5533fc3a965c1c536ed0f2bafa`. Before committing, complete recovery steps 1–3 for this database, confirm the exact running PG14 image, keep all writers stopped, and obtain owner approval for this preview. The commit path locks the history table, repeats the checks, updates only the 41 verified rows and compares the complete result to its validated plan before committing.
+
+```bash
+db_psql -v history_sha256="$reviewed_sha" -v commit_repair=true \
+  < ops/immich/repair-migration-history.sql &&
 db_psql < ops/immich/inspect.sql > "$evidence/after-repair.txt"
 ```
 
-Expected effect is one changed timestamp, identical migration names and row count, and no schema or media writes. Resume the server through a reviewed GitOps revert of the quiesce change, with the same image and current media mount first. Verify the acceptance checks below before scheduling another change. If startup still fails, capture the first new error and stop the server through approved GitOps. A failed repair transaction rolls back its timestamp write. After commit and server startup, assume application migrations may have committed. Use the verified pre-repair recovery point on an isolated claim and compare the schema, migration history and data before deciding on cutover. No blind downgrade or live restore over the source claim.
+Confirm `COMMIT` and the same repaired fingerprint in the post-repair inspection. Stop for review on a mismatch or unexpected output. Resume the server via a reviewed GitOps revert of the quiesce change using the same image and current media mount. The 13 pending v4 migrations can then run. Follow the application acceptance checks below and record the first new error if startup fails. A transaction error rolls back the history change. After commit and server startup, assume application migrations may also have committed. Rehearse any recovery from the pre-repair point on an isolated claim and compare the schema, history and data before proposing cutover.
 
 ## Move the media mount and assess the cache
 
@@ -100,6 +107,28 @@ Record deployed Git commit, running image digests, observed deployment generatio
 
 ## Offline verification on 20 December 2026
 
-The focused media overlay rendered for all four GitOps drafts. Object comparison confirmed only the intended Deployment and ConfigMap modifications. Fixture checks exercised the timestamp parser and the SQL guards. The real PG14 image ran the read-only SQL and both the rollback and commit paths through psql in a network-isolated synthetic database. The exact proposed PG19 upgrade image ran under UID/GID 999 with the old and new data directory paths and preserved the test vector. Recreating VectorChord and its index succeeded. The regular PG19 image then reopened the same directory and verified server version 19.0, the test vector, and the ready and valid index. Production data, Longhorn restore behavior, probe duration and end-to-end application acceptance still require owner evidence.
+For PR #2645, a network-isolated PostgreSQL 14.19 fixture loaded all 104 rows from the owner's private CSV with checksums enabled, the same extension versions and representative notification and vector objects. The fixture ran on the pinned PG14 image, index digest `sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23`, linux/amd64 manifest `sha256:b1d33572a9a0634aa6d344077467ad32847812a37fa3859f702952cba22a2f55`. Preview returned the expected repaired fingerprint while preserving the original fingerprint. Commit preserved all 104 names and all 63 original ISO values. The stale and repeated commit, wrong database, other session, changed name and inverted ISO guards rejected their fixtures.
+
+Kysely 0.29.9 with the v4.0.0 file-provider keys and production ordered validation rejected the original history and accepted the repaired history including the actual tie. The test targeted the 104th key with migration callbacks set to fail if invoked. It observed zero callbacks, 104 applied keys and 13 pending keys. Inverting two ISO records caused both the SQL guard and Kysely validation to reject the fixture. This rehearsal covers the history gate. The owner still needs to prove the recovery point and complete startup and application acceptance on the real database.
+
+To repeat Kysely validation, load the private migration CSV into a disposable PG14 fixture named `immich` with data checksums enabled. Initialize the two metadata tables below before loading the CSV. The verifier opens a read-only connection to the fixture's Unix socket and uses the exact v4.0.0 filenames with callbacks that fail if invoked.
+
+```sql
+CREATE TABLE public.kysely_migrations (name varchar(255) PRIMARY KEY, "timestamp" varchar(255) NOT NULL);
+CREATE TABLE public.kysely_migrations_lock (id varchar(255) PRIMARY KEY, is_locked integer NOT NULL DEFAULT 0);
+INSERT INTO public.kysely_migrations_lock (id) VALUES ('migration_lock');
+```
+
+```bash
+test_dir=$(mktemp -d)
+cp ops/immich/validate-migration-history.mjs "$test_dir/"
+npm install --prefix "$test_dir" --ignore-scripts --save-exact kysely@0.29.9 kysely-postgres-js@5.1.0 postgres@4.2.0
+# Point PGHOST and PGUSER at the fixture; use the source directory at the pinned v4.0.0 commit.
+PGHOST="$fixture_socket" PGUSER="$fixture_user" node "$test_dir/validate-migration-history.mjs" before "$v4_source/server/src/schema/migrations"
+# Run the preview and commit against the fixture, then repeat validation.
+PGHOST="$fixture_socket" PGUSER="$fixture_user" node "$test_dir/validate-migration-history.mjs" after "$v4_source/server/src/schema/migrations"
+```
+
+The focused media overlay rendered for all four GitOps drafts. Object comparison confirmed only the intended Deployment and ConfigMap modifications. The exact proposed PG19 upgrade image ran under UID/GID 999 with the old and new data directory paths and preserved the test vector. Recreating VectorChord and its index succeeded. The regular PG19 image then reopened the same directory and verified server version 19.0, the test vector, and the ready and valid index. Production data, Longhorn restore behavior, probe duration and end-to-end application acceptance still require owner evidence.
 
 The original Gatus issue numbers and payloads are retained. The titles were changed to keep the incidents open during owner acceptance. Both the [Gatus provider](https://github.com/TwiN/gatus/blob/v5.34.0/alerting/provider/github/github.go#L103-L139) and the [repository synchronizer](https://github.com/RovxBot/homelab-infra/blob/a6ee47f1/infra/observability/gatus-github-issue-sync.py) match generated titles when closing healthy alerts.
