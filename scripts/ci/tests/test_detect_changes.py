@@ -305,6 +305,7 @@ class ComponentSelectionTests(unittest.TestCase):
             'test_zabbix_kubelet_resource', 'test_zabbix_usage', 'test_zabbix_infrastructure',
             'test_zabbix_kyverno', 'test_zabbix_kyverno_assurance', 'test_zabbix_stackrox',
             'test_zabbix_private_dns', 'test_zabbix_security_operations',
+            'test_zabbix_utilisation',
         },
         'koito': {
             'test_koito_audit_lastfm', 'test_koito_retirement_manifest',
@@ -357,6 +358,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
                 'ops/kubelet-serving-trust/canary/probe.py',
                 'ops/kubelet-serving-trust/canary/talos-bootstrap.patch.yaml',
                 'scripts/zabbix/kyverno_discovery.js',
+                'scripts/zabbix/kubernetes_utilisation.js',
                 'scripts/zabbix/private_dns_discovery.js',
                 'scripts/zabbix/private_dns_snapshot.js',
                 'scripts/tests/fixtures/zabbix/qualify_private_dns.py',

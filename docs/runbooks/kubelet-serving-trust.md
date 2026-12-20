@@ -6,6 +6,8 @@
 
 ## Target and evidence
 
+For the separate Zabbix pilot through the Kubernetes Metrics API, see the [resource utilisation runbook](zabbix-kubernetes-utilisation.md). The direct kubelet certificate gate below applies to direct collection.
+
 The November 29 metal8 observations and proposed procedure remain historical. The direct-resource source was blocked by serving TLS trust, both automatic approvers failed SAN ownership review, and the disposable v1.13.3 timing trial did not run. The 30/60/120-second window remains a no-go pending measurements. [Source qualification](https://github.com/RovxBot/homelab-infra/pull/2357), [serving trust review](https://github.com/RovxBot/homelab-infra/pull/2358), [recovery evidence](https://github.com/RovxBot/homelab-infra/pull/2359).
 
 The December 19 operator baseline identifies metal5 as a Talos v1.12.8 worker with Kubernetes v1.34.1, a healthy kubelet, anonymous authentication disabled, webhook authentication and authorization enabled, TLS 1.3 minimum, client rotation enabled and serving bootstrap unset. The operator verified all three Talos management endpoints, two Ready Kyverno admission controllers on metal3 and metal5, and five Longhorn replicas on metal5. Reconcile these inputs against a fresh owner-side baseline before any separately approved live window. Keep the exact production InternalIP, Node UID and approved SAN inventory in the protected operator record.
