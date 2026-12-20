@@ -27,6 +27,8 @@ spec:
       retryInterval: 5m
     timeout: 15m
   values:
+    # Preserve the datapath defaults of the original primary-CNI release.
+    upgradeCompatibility: "1.19"
     # Cilium owns the primary CNI. The temporary migration wrapper was removed
     # after the completed cutover.
     kubeProxyReplacement: false
