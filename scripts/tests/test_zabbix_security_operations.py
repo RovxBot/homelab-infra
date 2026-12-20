@@ -1,9 +1,13 @@
 """Exercise aggregate validation and the native dashboard contract."""
+from email.message import Message
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
+from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/zabbix'))
@@ -138,6 +142,47 @@ class StackRoxReportingTest(unittest.TestCase):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_opted_in_loopback_ignores_proxy_and_rejects_redirects(self):
+        url = 'http://127.0.0.1:8080/api_jsonrpc.php'
+        headers = Message()
+        headers['Location'] = 'http://zabbix.example/api_jsonrpc.php'
+        result = addinfourl(BytesIO(b'{"id": 1, "result": []}'), Message(), url, 200)
+        redirect = addinfourl(BytesIO(), headers, url, 303)
+        result.msg = 'OK'
+        redirect.msg = 'See Other'
+
+        with (patch('urllib.request.getproxies', return_value={'http': 'http://proxy.example:3128'}),
+              patch('urllib.request.HTTPHandler.http_open', autospec=True,
+                    side_effect=[result, redirect]) as http_open):
+            api = dashboard.api_client(url, 'test-token', allow_loopback_http=True)
+            self.assertEqual(api('host.get', {}), [])
+            request = http_open.call_args.args[1]
+            self.assertEqual(request.host, '127.0.0.1:8080')
+            self.assertFalse(request.has_proxy())
+            self.assertEqual(request.get_header('Authorization'), 'Bearer test-token')
+            with self.assertRaisesRegex(ValueError, 'transport or response failed'):
+                api('host.get', {})
+            self.assertEqual(http_open.call_count, 2)
+
+    def test_http_rejection_before_opening_connection(self):
+        cases = (
+            ('127.0.0.1', False),
+            ('localhost', True),
+            ('127.0.0.2', True),
+            ('127.1', True),
+            ('[::1]', True),
+            ('zabbix.example', True),
+            ('127.0.0.1@zabbix.example', True),
+            ('user@127.0.0.1', True),
+        )
+        with patch.object(dashboard, 'build_opener') as build_opener:
+            for host, allow_loopback_http in cases:
+                with self.subTest(host=host, allow_loopback_http=allow_loopback_http):
+                    with self.assertRaisesRegex(ValueError, 'trusted HTTPS'):
+                        dashboard.api_client(f'http://{host}/api_jsonrpc.php', 'test-token',
+                                             allow_loopback_http=allow_loopback_http)
+            build_opener.assert_not_called()
+
     def test_resolve_by_host_and_item_key(self):
         source = {item['key'] for item in profile.build(security_operations=True)['zabbix_export']['templates'][0]['items']}
         source |= {key for _, key in dashboard.KUBE}

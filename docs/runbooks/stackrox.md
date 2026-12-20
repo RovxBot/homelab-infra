@@ -467,7 +467,7 @@ Revert the promoted Central ingress rule through Git and confirm the Zabbix rout
 
 - Intended Wiki destination [Zabbix Security Operations](https://github.com/RovxBot/homelab-infra/wiki/Zabbix-Security-Operations)
 - Tracking [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) under [#2340](https://github.com/RovxBot/homelab-infra/issues/2340), with [Zabbix #2342](https://github.com/RovxBot/homelab-infra/issues/2342), [Kyverno #2139](https://github.com/RovxBot/homelab-infra/issues/2139), [Gatus #2134](https://github.com/RovxBot/homelab-infra/issues/2134) and [migration acceptance #2347](https://github.com/RovxBot/homelab-infra/issues/2347)
-- Status **implemented**, with owner-approved production qualification in progress. The owner confirmed template import, vulnerability reporting, Sensor reporting and native trigger activation and recovery. Policy violation reporting awaits reimport and validation of the corrected template. [PR #2629](https://github.com/RovxBot/homelab-infra/pull/2629)
+- Status **implemented**, with owner-approved production qualification in progress. The owner confirmed all three reporting masters are operational, including policy violation reporting after the relative time filter correction, and all four Kubernetes coverage items returned two successful samples with expected values. Dashboard installation is pending. [PR #2629](https://github.com/RovxBot/homelab-infra/pull/2629)
 
 StackRox owns investigations, vulnerability deferrals and false-positive decisions. Zabbix owns aggregate operational problems and acknowledgment. Use the authorized GitHub or private Gitea workflow for remediation. Keep values and evidence inside the private monitoring and investigation paths.
 
@@ -573,7 +573,31 @@ Review action tags `scope=security-operations`, `component=stackrox` and `signal
        --api-url "$zabbix_api" --output /tmp/zabbix-security-dashboard.json --apply
    ```
 
-   For a later update, export the current dashboard API readback with pages and sharing into approved private storage. Pass `--apply --dashboard-id <id>` using the ID reported at creation. The update replaces the managed pages while preserving owner and sharing fields. Restrict any sharing to approved operators with access to both source hosts. Remove temporary JSON and expire the owner API token when finished.
+   For production installation, use the existing Kubernetes port-forward from the owner's trusted workstation. Start it in a terminal and leave it running through preview and installation.
+
+   ```sh
+   kubectl -n zabbix port-forward --address 127.0.0.1 svc/zabbix-frontend 8080:80
+   ```
+
+   From the repository root in a second terminal on the same workstation, preview the dashboard. Enter the API token at the hidden prompt. The HTTP option allows only the literal host `127.0.0.1` and disables proxy use for this connection.
+
+   ```sh
+   umask 077
+   dashboard_dir=$(mktemp -d)
+   python3 scripts/zabbix/build_security_operations_dashboard.py \
+       --api-url http://127.0.0.1:8080/api_jsonrpc.php --allow-loopback-http \
+       --output "$dashboard_dir/dashboard.json"
+   ```
+
+   After reviewing the preview privately, apply it from the same terminal with the dashboard owner token. Record the reported dashboard ID and check private sharing in Zabbix.
+
+   ```sh
+   python3 scripts/zabbix/build_security_operations_dashboard.py \
+       --api-url http://127.0.0.1:8080/api_jsonrpc.php --allow-loopback-http \
+       --output "$dashboard_dir/dashboard.json" --apply
+   ```
+
+   For a later update, export the current dashboard API readback with pages and sharing into approved private storage. Pass `--apply --dashboard-id <id>` using the ID reported at creation. The update replaces the managed pages while preserving owner and sharing fields. Restrict any sharing to approved operators with access to both source hosts. Remove temporary JSON, expire the owner API token and stop the port-forward with Ctrl+C when finished.
 5. Wait for two consecutive qualified production samples from each new master. Compare the same cluster, namespaces, states, severity, fixability, lifecycle stage and time window in the native console. Verify clock advancement, zero unsupported items, bounded poll latency, server queue and preprocessing impact. Confirm Kubernetes Collector desired and Ready counts and Sensor contact independently. Review scanner assessment, definition age and scan timestamp coverage separately. Preserve a sanitized evidence record with acceptance time, exported hash, sample clocks, match status and owner. Keep names, CVE IDs, private counts and notification payloads out of public issues.
 6. Confirm an aggregate open problem retains the same event ID after repeat polling and can be acknowledged privately. In production, with approval, observe a genuine finding's ordinary resolution or use a deliberately bounded reporting-token withdrawal and replacement to demonstrate API loss and fresh recovery. Verify that confirmed findings stay open through API failure, and that the existing health credential remains functional. Keep actual remediation, authenticated scan completeness, per-node event capture, notification delivery and retirement tracked until independently accepted.
 

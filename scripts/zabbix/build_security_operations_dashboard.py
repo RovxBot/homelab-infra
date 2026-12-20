@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 import re
 import sys
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from build_kyverno_assurance_profile import HOST as ASSURANCE_HOST, KEY as ASSURANCE
 from build_kyverno_profile import COVERAGE as KYVERNO_COVERAGE
@@ -164,12 +164,19 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def api_client(url, token):
+def api_client(url, token, *, allow_loopback_http=False):
     parsed = urlsplit(url)
-    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None
+    loopback_http = (allow_loopback_http and parsed.scheme == 'http'
+                     and parsed.hostname == '127.0.0.1')
+    if ((parsed.scheme != 'https' and not loopback_http)
+            or not parsed.hostname or parsed.username is not None
             or parsed.query or parsed.fragment or not parsed.path.endswith('/api_jsonrpc.php')):
-        raise ValueError('Use the trusted HTTPS Zabbix API URL ending in /api_jsonrpc.php')
-    opener = build_opener(NoRedirect())
+        raise ValueError('Use a trusted HTTPS Zabbix API URL ending in /api_jsonrpc.php '
+                         'or use HTTP with 127.0.0.1 and --allow-loopback-http')
+    handlers = [NoRedirect()]
+    if loopback_http:
+        handlers.append(ProxyHandler({}))
+    opener = build_opener(*handlers)
 
     def call(method, params):
         body = json.dumps({'jsonrpc': '2.0', 'method': method, 'params': params, 'id': 1}).encode()
@@ -179,7 +186,9 @@ def api_client(url, token):
         try:
             with opener.open(Request(url, data=body, headers=headers), timeout=15) as response:
                 result = json.load(response)
-        except (URLError, TimeoutError, ValueError):
+        except (URLError, TimeoutError, ValueError) as error:
+            if isinstance(error, HTTPError):
+                error.close()
             raise ValueError(f'{method} transport or response failed') from None
         if 'result' not in result or result.get('id') != 1:
             raise ValueError(f'{method} rejected by Zabbix')
@@ -203,8 +212,10 @@ def install(api, definition, dashboard_id):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--api-url', required=True)
+    parser.add_argument('--allow-loopback-http', action='store_true',
+                        help='Allow direct HTTP to 127.0.0.1 for a local port-forward')
     parser.add_argument('--output', type=Path, required=True, help='Resolved, credential-free dashboard JSON')
     parser.add_argument('--apply', action='store_true', help='Create or update the private dashboard')
     parser.add_argument('--dashboard-id', help='ID of the existing private dashboard to update')
@@ -212,7 +223,8 @@ def main():
     if not sys.stdin.isatty():
         parser.error('Run from a terminal for the hidden token prompt')
     try:
-        api = api_client(args.api_url, getpass('Zabbix API token: '))
+        api = api_client(args.api_url, getpass('Zabbix API token: '),
+                         allow_loopback_http=args.allow_loopback_http)
         if not re.fullmatch(r'8\.0\.\d+', api('apiinfo.version', {})):
             raise ValueError('Expected Zabbix 8.0')
         definition = resolve(api)
