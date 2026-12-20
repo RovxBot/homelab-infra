@@ -6,18 +6,26 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/kubernetes/pkg/api/legacyscheme"
+	internalapps "k8s.io/kubernetes/pkg/apis/apps"
+	_ "k8s.io/kubernetes/pkg/apis/apps/install"
 	appsdefaults "k8s.io/kubernetes/pkg/apis/apps/v1"
 	internal "k8s.io/kubernetes/pkg/apis/core"
+	_ "k8s.io/kubernetes/pkg/apis/core/install"
 	coredefaults "k8s.io/kubernetes/pkg/apis/core/v1"
 	daemon "k8s.io/kubernetes/pkg/controller/daemon/util"
+	dsregistry "k8s.io/kubernetes/pkg/registry/apps/daemonset"
+	podregistry "k8s.io/kubernetes/pkg/registry/core/pod"
 	"k8s.io/kubernetes/plugin/pkg/admission/priority"
 	"k8s.io/kubernetes/plugin/pkg/admission/serviceaccount"
 	"k8s.io/pod-security-admission/api"
@@ -49,12 +57,8 @@ func main() {
 			var ds apps.DaemonSet
 			check(json.Unmarshal(document, &ds))
 			appsdefaults.SetObjectDefaults_DaemonSet(&ds)
-			externalPodSpec(&ds.Spec.Template.Spec)
 			verifyPSA(psa, &ds.Spec.Template, false)
-			check(writer.Encode(ds))
-			template := daemon.CreatePodTemplate(ds.Spec.Template, nil, "abcd1234")
-			template.Spec.Affinity = daemon.ReplaceDaemonSetPodNodeNameNodeAffinity(template.Spec.Affinity, "qualification-node")
-			check(writer.Encode(pod(template, ds.Name, ds.Namespace, apps.SchemeGroupVersion.WithKind("DaemonSet"))))
+			writeCollectorShapes(writer, &ds)
 		case "Deployment":
 			var deploy apps.Deployment
 			check(json.Unmarshal(document, &deploy))
@@ -67,6 +71,31 @@ func main() {
 	}
 }
 
+func writeCollectorShapes(writer *json.Encoder, ds *apps.DaemonSet) {
+	ctx := context.Background()
+	gvk := apps.SchemeGroupVersion.WithKind("DaemonSet")
+	var current internalapps.DaemonSet
+	check(appsdefaults.Convert_v1_DaemonSet_To_apps_DaemonSet(ds, &current, nil))
+	dsregistry.Strategy.PrepareForCreate(ctx, &current)
+
+	rotated := current.DeepCopy()
+	rotated.Spec.Template.Annotations["app.stackrox.io/config-hash"] = strings.Repeat("a", 64)
+	dsregistry.Strategy.PrepareForUpdate(ctx, rotated, &current)
+	for _, object := range []*internalapps.DaemonSet{&current, rotated} {
+		// The validating webhook dispatcher converts the prepared internal object
+		// back to apps/v1, exposing the generation above spec as an annotation.
+		versioned, err := admission.ConvertToGVK(object, gvk, admission.NewObjectInterfacesFromScheme(legacyscheme.Scheme))
+		check(err)
+		visible := versioned.(*apps.DaemonSet)
+		check(writer.Encode(visible))
+		generation, err := daemon.GetTemplateGeneration(visible)
+		check(err)
+		template := daemon.CreatePodTemplate(visible.Spec.Template, generation, "abcd1234")
+		template.Spec.Affinity = daemon.ReplaceDaemonSetPodNodeNameNodeAffinity(template.Spec.Affinity, "qualification-node")
+		check(writer.Encode(pod(template, visible.Name, visible.Namespace, gvk)))
+	}
+}
+
 func verifyPSA(psa policy.Evaluator, template *core.PodTemplateSpec, allowed bool) {
 	result := policy.AggregateCheckResults(psa.EvaluatePod(api.LevelVersion{Level: api.LevelRestricted, Version: api.MajorMinorVersion(1, 34)}, &template.ObjectMeta, &template.Spec))
 	if result.Allowed != allowed {
@@ -74,7 +103,7 @@ func verifyPSA(psa policy.Evaluator, template *core.PodTemplateSpec, allowed boo
 	}
 }
 
-func pod(template core.PodTemplateSpec, owner, namespace string, gvk schema.GroupVersionKind) core.Pod {
+func pod(template core.PodTemplateSpec, owner, namespace string, gvk schema.GroupVersionKind) runtime.Object {
 	ref := metav1.NewControllerRef(&metav1.ObjectMeta{Name: owner, UID: "5ff215e8-4ff3-4076-8312-a4605f6334a7"}, gvk)
 	result := core.Pod{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
@@ -106,8 +135,11 @@ func pod(template core.PodTemplateSpec, owner, namespace string, gvk schema.Grou
 	prio.SetExternalKubeClientSet(client)
 	prio.SetExternalKubeInformerFactory(informers)
 	check(prio.Admit(context.Background(), attrs, nil))
-	check(coredefaults.Convert_core_Pod_To_v1_Pod(&internalPod, &result, nil))
-	return result
+	podregistry.Strategy.PrepareForCreate(context.Background(), &internalPod)
+	versioned, err := admission.ConvertToGVK(&internalPod, core.SchemeGroupVersion.WithKind("Pod"),
+		admission.NewObjectInterfacesFromScheme(legacyscheme.Scheme))
+	check(err)
+	return versioned
 }
 
 func externalPodSpec(spec *core.PodSpec) {

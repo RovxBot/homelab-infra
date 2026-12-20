@@ -38,4 +38,9 @@ spec:
   healthCheckExprs:
   - apiVersion: platform.stackrox.io/v1alpha1
     kind: SecuredCluster
-    current: has(status.conditions) && status.conditions.exists(c, c.type == "Deployed" && c.status == "True")
+    current: >-
+      has(status.conditions) &&
+      ["Available", "Deployed", "Initialized"].all(t,
+        status.conditions.exists(c, c.type == t && c.status == "True")) &&
+      ["Irreconcilable", "ReleaseFailed", "Progressing", "ProxyConfigFailed", "Paused"].all(t,
+        status.conditions.exists(c, c.type == t && c.status == "False"))
