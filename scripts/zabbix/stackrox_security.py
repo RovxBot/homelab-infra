@@ -40,9 +40,9 @@ VIOLATION = {
     for stage in ('deploy', 'runtime') for level in SEVERITIES
 }
 VIOLATION.update({
-    'deployCriticalRecent': ('violationCount', VIOLATION['deployCritical'][1] + '+Violation Time:<24h'),
+    'deployCriticalRecent': ('violationCount', VIOLATION['deployCritical'][1] + '+Violation Time:<1d'),
     'runtimeHighRecent': ('violationCount', ACTIVE + '+Lifecycle Stage:RUNTIME'
-                          '+Severity:HIGH_SEVERITY,CRITICAL_SEVERITY+Violation Time:<24h'),
+                          '+Severity:HIGH_SEVERITY,CRITICAL_SEVERITY+Violation Time:<1d'),
 })
 
 FIELDS = {

@@ -68,10 +68,23 @@ class StackRoxReportingTest(unittest.TestCase):
         self.assertIn('Severity:IMPORTANT_VULNERABILITY_SEVERITY+Fixable:true', vuln)
         self.assertIn('Vulnerability State:OBSERVED', vuln)
         self.assertIn('pagination: {limit: 250, offset: 0}) { id scanTime }', vuln)
-        violations = json.loads(reporting.graphql_body('violation'))['query']
+
+    def test_violation_export_uses_day_filter_for_both_recent_counts(self):
+        template, = profile.build(security_operations=True)['zabbix_export']['templates']
+        master = next(item for item in template['items'] if item['key'] == 'stackrox.security.violation.snapshot')
+        violations = json.loads(master['posts'])['query']
         self.assertEqual(violations.count('+Violation State:ACTIVE'), 10)
-        self.assertIn('Lifecycle Stage:RUNTIME+Severity:HIGH_SEVERITY,CRITICAL_SEVERITY+Violation Time:<24h',
-                      violations)
+        self.assertEqual(violations.count('+Violation Time:'), 2)
+        for alias, stage, severity in (
+            ('deployCriticalRecent', 'DEPLOY', 'CRITICAL_SEVERITY'),
+            ('runtimeHighRecent', 'RUNTIME', 'HIGH_SEVERITY,CRITICAL_SEVERITY'),
+        ):
+            with self.subTest(alias=alias):
+                self.assertIn(
+                    f'{alias}: violationCount(query: "Cluster:r/^cooked-k8s$+Violation State:ACTIVE'
+                    f'+Lifecycle Stage:{stage}+Severity:{severity}+Violation Time:<1d")',
+                    violations,
+                )
 
     def test_sensor_validation(self):
         healthy = {'name': 'cooked-k8s', 'healthStatus': {
