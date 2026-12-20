@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nginx
-          image: ghcr.io/rovxbot/homepage-assets@sha256:74a4f0561a401ba16de6804adbc51a05298615ce14679b6d4bbdc4d9927edcbb
+          image: ghcr.io/rovxbot/homepage-assets@sha256:dc1fccf1b163a9ed54ceb438a0402ef38b56905b01df31066730d8779022cb28
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
