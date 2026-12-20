@@ -31,6 +31,17 @@ from upstream. A separately approved Kubernetes and Flux upgrade remains a
 fallback. [Flux 2.9.6](https://github.com/fluxcd/flux2/releases/tag/v2.9.6) ·
 [Flux 2.10.0 compatibility](https://github.com/fluxcd/flux2/releases/tag/v2.10.0)
 
+## Scan comparison
+
+Trivy 0.77.0 scanned the old and first patched Flux bundle's controller
+platform digests against the database updated 20 December 2026 at 01:19 UTC.
+The deployed image has seven critical package matches across
+CVE-2026-111497, CVE-2026-60002 and CVE-2026-123158. The incompatible v1.10.1
+candidate clears the first two and retains three OpenSSH client package matches
+for CVE-2026-123158. It also has 36 high, 37 medium, 14 low and one unknown
+package match. The candidate findings are independent of StackRox. The
+deployed controller retains its current findings until a compatible rollout.
+
 ## Exposure while waiting
 
 The deployed controller binary is statically linked. Its normal reconciliation
