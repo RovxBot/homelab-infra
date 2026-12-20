@@ -9,7 +9,7 @@ spec:
   # deployment reproducible even if the version tag is later moved upstream.
   url: oci://quay.io/cilium/charts/cilium
   ref:
-    digest: sha256:b8d600c542c97dc8652429e12487ecce922d73de9785505457a8f653833e75f9
+    digest: sha256:cd2e63a9666b96fccbd6490abf31dab7462c94b9052c4c98f537bf7bf2d87b94
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
