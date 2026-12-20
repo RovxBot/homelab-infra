@@ -6,6 +6,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import uuid
+
+import yaml
 
 from test_zabbix_kubernetes import ROOT, profile
 
@@ -168,11 +171,48 @@ process.stdout.write(new Function('value', source)(fs.readFileSync(0, 'utf8')));
 
 
 class MetricsProfile(unittest.TestCase):
-    def test_opt_in_keeps_existing_ids_and_other_item_definitions(self):
+    @classmethod
+    def setUpClass(cls):
         fixture = ROOT / 'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz'
-        raw = gzip.decompress(fixture.read_bytes())
-        baseline = profile.build(raw, stackrox=True)[0]['zabbix_export']['templates']
-        candidate = profile.build(raw, stackrox=True, utilisation=True)[0]['zabbix_export']['templates']
+        cls.raw = gzip.decompress(fixture.read_bytes())
+        cls.baseline = profile.build(cls.raw, stackrox=True)[0]
+        cls.combined = profile.build(cls.raw, stackrox=True, utilisation=True)[0]
+
+    @staticmethod
+    def identities(value, path=()):
+        if isinstance(value, dict):
+            if 'uuid' in value:
+                yield path, (value['uuid'], value.get('key'))
+            for name, child in value.items():
+                yield from MetricsProfile.identities(child, (*path, name))
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                yield from MetricsProfile.identities(child, (*path, index))
+
+    def test_combined_export_has_stable_unique_uuid_v4_identities(self):
+        first = profile.serialize(self.combined)
+        repeated, _ = profile.build(self.raw, stackrox=True, utilisation=True)
+        self.assertEqual(first, profile.serialize(repeated))
+        self.assertFalse(any(isinstance(event, yaml.AliasEvent) for event in yaml.parse(first)))
+        exported = yaml.safe_load(first)
+        self.assertEqual(exported, self.combined)
+
+        baseline = dict(self.identities(self.baseline))
+        combined = dict(self.identities(exported))
+        self.assertEqual(baseline, {path: combined[path] for path in baseline})
+        introduced = combined.keys() - baseline.keys()
+        self.assertEqual(len(introduced), 21)
+        uuids = [identifier for identifier, _ in combined.values()]
+        for path in introduced:
+            identifier, _ = combined[path]
+            with self.subTest(path=path):
+                self.assertRegex(identifier, r'\A[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\Z')
+                self.assertEqual(uuid.UUID(hex=identifier).version, 4)
+                self.assertEqual(uuids.count(identifier), 1)
+
+    def test_opt_in_keeps_existing_ids_and_other_item_definitions(self):
+        baseline = self.baseline['zabbix_export']['templates']
+        candidate = self.combined['zabbix_export']['templates']
         self.assertEqual(baseline[1], candidate[1])
         old, new = ({i['key']: i for i in cluster['items']} for cluster in (baseline[0], candidate[0]))
         self.assertEqual(new['kube.metrics.snapshot']['status'], 'DISABLED')

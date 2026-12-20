@@ -310,7 +310,7 @@ class NativeAPIImportContract(unittest.TestCase):
         self.assertEqual(self.call('apiinfo.version', {}), '8.0.0')
         session = self.call('user.login', {'username': username, 'password': password})
         raw = gzip.decompress((ROOT / 'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz').read_bytes())
-        data, _ = profile.build(raw)
+        data, _ = profile.build(raw, stackrox=True, utilisation=True)
         rules = {k: {'createMissing': True, 'updateExisting': True} for k in
                  ['template_groups', 'host_groups', 'templates', 'items', 'discoveryRules', 'triggers', 'valueMaps']}
         rules['templateLinkage'] = {'createMissing': True}
@@ -328,7 +328,15 @@ class NativeAPIImportContract(unittest.TestCase):
             for item in items:
                 self.assertEqual((item['type'], item['url'], item['headers'], item['history'], item['delay']),
                                  ('10', '', [], '1h', '1m'))
-            ids.append(sorted((i['itemid'], i['uuid'], i['key_']) for i in items))
+            added_keys = ['kube.metrics.snapshot', 'kube.usage.healthy', 'kube.stackrox.collector.ready',
+                          'kube.stackrox.collector.desired', 'kube.stackrox.sensor.available',
+                          'kube.stackrox.admission-control.available']
+            added = self.call('item.get', {'templateids': [template['templateid']],
+                'filter': {'key_': added_keys}, 'output': ['itemid', 'uuid', 'key_', 'status']}, session)
+            self.assertCountEqual([item['key_'] for item in added], added_keys)
+            master = next(item for item in added if item['key_'] == 'kube.metrics.snapshot')
+            self.assertEqual(master['status'], '1')
+            ids.append(sorted((i['itemid'], i['uuid'], i['key_']) for i in items + added))
         self.assertEqual(ids[0], ids[1])
 
 

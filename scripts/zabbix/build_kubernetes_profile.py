@@ -40,6 +40,12 @@ def serialize(data):
                      allow_unicode=True, width=1_000_000)
 
 
+def profile_uuid(identity):
+    # Keep the existing identity namespace and set the UUIDv4 bits required by Zabbix.
+    name = uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-zabbix-2343:' + identity)
+    return uuid.UUID(bytes=name.bytes, version=4).hex
+
+
 def collection_trigger(item, name, http_status=False):
     """One native availability problem per source, including missing samples.
 
@@ -112,7 +118,7 @@ def utilisation_profile(template, changes):
     master = 'kube.metrics.snapshot'
     component = {'tag': 'component', 'value': 'actual-usage'}
     template['items'].append({
-        'uuid': master, 'name': 'Kubernetes actual usage snapshot', 'type': 'EXTERNAL',
+        'uuid': profile_uuid(master), 'name': 'Kubernetes actual usage snapshot', 'type': 'EXTERNAL',
         'key': master, 'delay': '60s', 'timeout': '12s', 'history': '0',
         'value_type': 'TEXT', 'status': 'DISABLED',
         'preprocessing': [{'type': 'JAVASCRIPT', 'parameters': [
@@ -138,7 +144,7 @@ def utilisation_profile(template, changes):
                                     'error_handler': 'DISCARD_VALUE'}],
                     description=meaning + (' Node denominator.' if node and unit == '%' else
                                            ' Cluster denominator.' if unit == '%' else ''),
-                    tags=[*item.get('tags', []), component])
+                    tags=[*item.get('tags', []), component.copy()])
         changes.append({'key': item['key'], 'source': master})
 
     cluster_keys = ('cpu_usage', 'memory_usage', 'cpu_utilization', 'memory_utilization')
@@ -153,14 +159,15 @@ def utilisation_profile(template, changes):
             item = next(i for i in items if i['key'] == f'kube.{scope}.{key}{suffix}')
             dependent(item, title, path + '.' + field, field)
         key = f'kube.usage.{scope}.complete{suffix}'
-        coverage = {'key': key, 'uuid': key}
+        coverage = {'key': key, 'uuid': profile_uuid(key)}
         dependent(coverage, title, path + '.complete', 'complete')
         items.append(coverage)
 
     for scope in ('node', 'workload'):
         key = f'kube.usage.discovery[{scope}]'
         rule = {
-            'uuid': key, 'key': key, 'name': f'Actual usage: {scope} discovery', 'type': 'DEPENDENT',
+            'uuid': profile_uuid(key), 'key': key,
+            'name': f'Actual usage: {scope} discovery', 'type': 'DEPENDENT',
             'master_item': {'key': master}, 'lifetime_type': 'DELETE_AFTER', 'lifetime': '100d',
             'enabled_lifetime_type': 'DISABLE_IMMEDIATELY',
             'preprocessing': [
@@ -172,7 +179,7 @@ def utilisation_profile(template, changes):
         }
         for field, *_rest in fields:
             key = f'kube.usage.{scope}.{field}["{{#USAGEID}}"]'
-            item = {'key': key, 'uuid': key}
+            item = {'key': key, 'uuid': profile_uuid(key)}
             dependent(item, scope.capitalize() + ' {#USAGEID}',
                       f'$.{scope}["{{#USAGEID}}"].{field}', field, node=scope == 'node')
             rule['item_prototypes'].append(item)
@@ -185,14 +192,16 @@ def utilisation_profile(template, changes):
     ):
         key = 'kube.usage.' + field
         item = {
-            'uuid': key, 'key': key, 'name': label, 'type': 'DEPENDENT', 'value_type': 'UNSIGNED',
-            'history': '7d', 'trends': '0', 'master_item': {'key': master}, 'tags': [component],
+            'uuid': profile_uuid(key), 'key': key, 'name': label,
+            'type': 'DEPENDENT', 'value_type': 'UNSIGNED',
+            'history': '7d', 'trends': '0', 'master_item': {'key': master}, 'tags': [component.copy()],
             'preprocessing': [{'type': 'JSONPATH', 'parameters': ['$.{}'.format(field)]}],
         }
         if field == 'healthy':
-            path = '/Kubernetes Cluster by HTTP/' + key
+            path = f"/{template['template']}/{key}"
             item['triggers'] = [{
-                'uuid': key + '.trigger', 'name': 'Kubernetes actual usage coverage incomplete or stale',
+                'uuid': profile_uuid(key + '.trigger'),
+                'name': 'Kubernetes actual usage coverage incomplete or stale',
                 'expression': (f'nodata({path},5m,"strict")=1 or '
                                f'(count({path},5m)>=3 and count({path},#3,"eq",0)=3)'),
                 'recovery_mode': 'RECOVERY_EXPRESSION',
@@ -299,8 +308,6 @@ def build(raw, *, stackrox=False, utilisation=False):
                 for item in stackrox_enrollment():
                     template['items'].append(item)
                     changes.append({'key': item['key'], 'source': 'kube.state.metrics'})
-            if utilisation:
-                utilisation_profile(template, changes)
             template['macros'] = [m for m in template['macros'] if m['macro'] != '{$KUBE.API.TOKEN}']
             template['valuemaps'].append({
                 'uuid': uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-http-health-status').hex,
@@ -326,11 +333,7 @@ def build(raw, *, stackrox=False, utilisation=False):
 
     def remap(value):
         if isinstance(value, dict):
-            # Native import requires UUIDv4. Keep deterministic identities for
-            # repeat imports, with the required version/variant bits.
-            return {k: (uuid.UUID(bytes=uuid.uuid5(
-                            uuid.NAMESPACE_URL, 'homelab-zabbix-2343:' + v).bytes, version=4).hex
-                        if k == 'uuid' else remap(v)) for k, v in value.items()}
+            return {k: profile_uuid(v) if k == 'uuid' else remap(v) for k, v in value.items()}
         if isinstance(value, list):
             return [remap(v) for v in value]
         if isinstance(value, str):
@@ -339,6 +342,9 @@ def build(raw, *, stackrox=False, utilisation=False):
         return value
 
     data['zabbix_export']['templates'] = remap(templates)
+    if utilisation:
+        # Add items to the final template so their UUIDs are assigned only once.
+        utilisation_profile(data['zabbix_export']['templates'][0], changes)
     for trigger in data['zabbix_export'].get('triggers', []):
         if '/Kubernetes Node by HTTP/' in trigger['expression']:
             trigger['status'] = 'DISABLED'
