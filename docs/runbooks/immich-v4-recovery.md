@@ -64,6 +64,23 @@ head -n 104 "$evidence/provider.txt" | diff -u - "$evidence/executed.txt"
 3. Longhorn reported `healthy`, configured replicas `3`, size 10 GiB and `lastBackupAt=2026-12-20T04:15:24Z` for the current database volume. Immich's existing Restic CronJob showed `lastScheduleTime=2026-12-15T04:45:00Z`. Verify the exact Completed B2 volume backup and the existing Restic snapshot using the private consoles. A schedule timestamp does not establish success. For the maintenance point, while writers remain stopped, verify a Restic snapshot for host `k8s`, tag `immich`, path `/data`, and read back representative files. If needed, run an approved capture through the existing repository without its prune step until the maintenance points are secured. [Restic procedure](immich-photo-backup-retention.md)
 4. Before a major upgrade, also scale PostgreSQL to zero through reviewed GitOps and verify a clean shutdown and detached RWO volume. Request a single native Longhorn backup of the Immich DB volume through the existing B2 target. Record exact backup ID, source volume, Completed/100%, capture time after shutdown, and zero errors. Restore to a **separate** Longhorn volume with three replicas on distinct nodes. Prove the restore before migration. If testing starts PG14 on the copy, shut the test instance down cleanly and verify no pod holds the claim. Preserve the original PV/PVC and B2 history. [Longhorn recovery gates](longhorn-volume-backups.md) · [Restore a volume from Longhorn backup](https://longhorn.io/docs/1.13.1/snapshots-and-backups/backup-and-restore/restore-from-a-backup/)
 
+### Rehearse the pre-repair dump
+
+For this incident, use the checksum-verified pre-repair dump captured after #2648 reconciled. The owner confirmed the server was at zero replicas, the production SQL preview passed, the Longhorn database backup completed at 100% with no errors, and the dump catalog parsed with 665 lines. Keep the dump and rehearsal output in private recovery storage.
+
+The disposable rehearsal uses `entra@homelab` and a generated restricted namespace. It schedules one pod on the node with the already-cached PG14 image, with image pulling disabled. A namespaced Cilium policy denies ingress and egress before the pod starts. PostgreSQL listens on a Unix socket, and the dump streams from the owner's file through `kubectl exec` into `pg_restore`. Use the reviewed PR checkout, which must contain commit `a746050dac97013e35a7fd576c513bb29e279c67` for the approved SQL. [Cilium deny policy semantics](https://docs.cilium.io/en/stable/security/policy/deny/) · [PostgreSQL 14 pg_restore](https://www.postgresql.org/docs/14/app-pgrestore.html)
+
+```bash
+(
+  set -euo pipefail
+  bash ops/immich/rehearse-pg14-restore.sh /path/to/immich-pg14.dump
+)
+```
+
+The script checks the exact dump digest, restores the full archive in a single transaction with its ownership and grants, and validates PostgreSQL 14.19, checksums and the three extension versions. It requires 104 rows and the original fingerprint, and records counts across six representative tables and the two ready, valid `vchordrq` indexes. It previews the approved repair and verifies rollback, commits it on the copy, then checks the repaired fingerprint and repeats the counts and index checks. Require both the validation result and the cleanup confirmation. The exit trap deletes the pod before removing its namespace and policy. If cleanup fails, use the namespace printed by the script to delete the pod, wait for it to disappear, then delete the namespace.
+
+On 20 December 2026, the same full dump restored successfully on the exact PG14 image in a network-isolated local sandbox. The rehearsed commit produced `dcf04446c95bd963b3d6492d003de3cf83dd1e5533fc3a965c1c536ed0f2bafa`. Both vector indexes retained their definitions and valid/ready state, and the representative counts were identical before and after. The cluster procedure is available for owner execution.
+
 ### Repair transaction
 
 Run the preview from the reviewed checkout with the `db_psql` function above. It runs in a read-only transaction. In both modes the script checks the database, PostgreSQL patch version, checksums, other client sessions, source fingerprint, exact provider prefix, timestamp formats, and proposed execution order. The preview lists all 41 old and proposed values and reports equal timestamps. It fails on any inversion.
