@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.response import addinfourl
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -183,7 +183,7 @@ class DashboardTest(unittest.TestCase):
                                              allow_loopback_http=allow_loopback_http)
             build_opener.assert_not_called()
 
-    def test_resolve_by_host_and_item_key(self):
+    def resolve_dashboard(self):
         source = {item['key'] for item in profile.build(security_operations=True)['zabbix_export']['templates'][0]['items']}
         source |= {key for _, key in dashboard.KUBE}
         source |= {dashboard.KYVERNO_COVERAGE}
@@ -202,7 +202,10 @@ class DashboardTest(unittest.TestCase):
             found.update({r['itemid']: r['key_'] for r in rows})
             return rows
 
-        result = dashboard.resolve(api)
+        return dashboard.resolve(api), found
+
+    def test_resolve_by_host_and_item_key(self):
+        result, found = self.resolve_dashboard()
         self.assertEqual(result['private'], 1)
         self.assertEqual(len(result['pages']), 4)
         seen = set()
@@ -221,23 +224,122 @@ class DashboardTest(unittest.TestCase):
         self.assertIn('Visible cluster', json.dumps(result))
         self.assertNotIn('TOKEN', json.dumps(result))
 
+    def test_overview_promotes_active_problems_and_pairs_scan_coverage_with_evidence(self):
+        result, found = self.resolve_dashboard()
+        overview = result['pages'][0]
+        self.assertEqual(overview['name'], 'Overview')
+        problems, *panels = overview['widgets']
+        self.assertEqual((problems['type'], problems['y'], problems['width']), ('problems', 0, 72))
+        fields = {f['name']: f['value'] for f in problems['fields']}
+        self.assertEqual(
+            {name: fields[name] for name in ('show', 'sort_triggers', 'show_suppressed', 'show_timeline')},
+            {'show': '3', 'sort_triggers': '1', 'show_suppressed': '1', 'show_timeline': '0'},
+        )
+        self.assertEqual({fields['hostids.0'], fields['hostids.1']}, {'10821', '2'})
+        self.assertEqual((fields['tags.0.tag'], fields['tags.0.value']), ('scope', 'security-operations'))
+
+        coverage, = (p for p in panels if p['type'] == 'piechart')
+        self.assertIn('last validated sample', coverage['name'])
+        fields = {f['name']: f['value'] for f in coverage['fields']}
+        self.assertEqual((fields['draw_type'], fields['decimal_places'], fields['ds.0.aggregate_function']),
+                         ('1', '0', '7'))
+        self.assertEqual([found[fields[f'ds.0.itemids.{index}']] for index in range(2)],
+                         [reporting.key('vulnerability', metric) for metric in ('scanned', 'unscanned')])
+        evidence, = (p for p in panels if p['name'] == 'Latest vulnerability poll')
+        self.assertEqual((evidence['type'], evidence['y']), ('itemhistory', coverage['y']))
+        evidence_fields = {f['name']: f['value'] for f in evidence['fields']}
+        self.assertEqual(evidence_fields['time_period.from'], fields['time_period.from'])
+        self.assertEqual(evidence_fields['show_lines'], '1')
+        self.assertEqual(evidence_fields['show_timestamp'], '1')
+        self.assertEqual(found[evidence_fields['columns.0.itemid']], reporting.key('vulnerability', 'ok'))
+        self.assertEqual(found[evidence_fields['columns.1.itemid']], reporting.key('vulnerability', 'images'))
+
+    def test_compact_status_cards_and_history_use_native_formatting(self):
+        result, found = self.resolve_dashboard()
+        panels = [w for p in result['pages'] for w in p['widgets']]
+        cards = [p for p in panels if p['type'] == 'item']
+        self.assertTrue(cards)
+        for card in cards:
+            with self.subTest(card=card['name']):
+                fields = {f['name']: f['value'] for f in card['fields']}
+                self.assertLess(card['height'], 4)
+                self.assertEqual(fields['decimal_places'], '0')
+                self.assertEqual((fields['show.1'], fields['time_v_pos']), ('3', '2'))
+                self.assertLess(int(fields['value_size']), 45)
+                self.assertEqual((fields['history'], fields['aggregate_function']), ('1', '7'))
+                self.assertIn('time_period.from', fields)
+                if found[fields['itemid.0']] in (dashboard.SCANNER_DEFINITIONS, dashboard.ASSURANCE + 'observedAt'):
+                    self.assertEqual(fields['units_show'], '1')
+        scanner = next(p for p in cards if p['name'] == 'Scanner V4 assessment')
+        fields = {f['name']: f['value'] for f in scanner['fields']}
+        self.assertEqual([fields[f'thresholds.{i}.threshold'] for i in range(3)], ['1', '2', '3'])
+        self.assertEqual(len({fields[f'thresholds.{i}.color'] for i in range(3)} | {fields['bg_color']}), 4)
+        references = [f['value'] for p in panels for f in p['fields'] if f['name'] == 'reference']
+        self.assertEqual(len(references), len(set(references)))
+
+        replicas, = (p for p in panels if p['name'] == 'StackRox workload availability')
+        fields = {f['name']: f['value'] for f in replicas['fields']}
+        self.assertEqual((replicas['type'], fields['layout'], fields['show_column_header']),
+                         ('itemhistory', '1', '1'))
+        self.assertEqual([found[fields[f'columns.{i}.itemid']] for i in range(4)],
+                         [item_key for _, item_key in dashboard.KUBE])
+
+    def test_detail_graphs_keep_severity_and_history_gaps(self):
+        result, found = self.resolve_dashboard()
+        _, cves, violations, kyverno = result['pages']
+        self.assertEqual([page['name'] for page in (cves, violations, kyverno)],
+                         ['Workload CVEs and scans', 'Deploy and runtime violations', 'Kyverno'])
+        cve_graphs = [p for p in cves['widgets'] if p['type'] == 'svggraph']
+        self.assertEqual(len(cve_graphs), 2)
+        for graph, suffix in zip(cve_graphs, ('', 'Fixable')):
+            fields = {f['name']: f['value'] for f in graph['fields']}
+            self.assertEqual([found[fields[f'ds.0.itemids.{i}']] for i in range(2)],
+                             [reporting.key('vulnerability', level + suffix) for level in ('important', 'critical')])
+        violation_graphs = [p for p in violations['widgets'] if p['type'] == 'svggraph']
+        self.assertEqual(len(violation_graphs), 2)
+        palettes = []
+        for graph, stage in zip(violation_graphs, ('deploy', 'runtime')):
+            fields = {f['name']: f['value'] for f in graph['fields']}
+            self.assertEqual([found[fields[f'ds.0.itemids.{i}']] for i in range(4)],
+                             [reporting.key('violation', stage + level.title()) for level in reporting.SEVERITIES])
+            palettes.append([fields[f'ds.0.color.{i}'] for i in range(4)])
+            self.assertEqual(fields['legend_lines'], '4')
+        self.assertEqual(palettes[0], palettes[1])
+        self.assertEqual(len(set(palettes[0])), 4)
+        kyverno_graph, = (p for p in kyverno['widgets'] if p['type'] == 'svggraph')
+        for graph in cve_graphs + violation_graphs + [kyverno_graph]:
+            fields = {f['name']: f['value'] for f in graph['fields']}
+            self.assertEqual((fields['source'], fields['ds.0.missingdatafunc'], fields['lefty_unsigned']),
+                             ('1', '0', '1'))
+
     def test_create_and_explicit_idempotent_update(self):
-        calls = []
-        definition = {'name': dashboard.NAME, 'private': 1, 'pages': [{'name': 'Health'}]}
-
-        def api(method, params):
-            calls.append((method, params))
-            if method == 'dashboard.get':
-                return [{'dashboardid': '42', 'private': '1'}] if len(calls) > 1 else []
-            return {'dashboardids': ['42']}
-
-        self.assertEqual(dashboard.install(api, definition, None), {'dashboardids': ['42']})
-        with self.assertRaises(ValueError):
-            dashboard.install(api, definition, None)
+        definition = {'name': dashboard.NAME, 'private': 1, 'auto_start': 0, 'pages': [{'name': 'Overview'}]}
+        response = {'dashboardids': ['439']}
+        api = Mock(side_effect=[[], response])
+        self.assertEqual(dashboard.install(api, definition, None), response)
+        api.assert_called_with('dashboard.create', definition)
+        existing = {'dashboardid': '439', 'private': '1'}
+        api = Mock(side_effect=[[existing], response, [existing], response])
         for _ in range(2):
-            self.assertEqual(dashboard.install(api, definition, '42'), {'dashboardids': ['42']})
-        self.assertEqual(calls[-1], calls[-3])
-        self.assertNotIn('private', calls[-1][1])
+            self.assertEqual(dashboard.install(api, definition, '439'), response)
+            api.assert_called_with('dashboard.update', {'dashboardid': '439', 'pages': definition['pages']})
+        self.assertEqual([call.args[0] for call in api.call_args_list],
+                         ['dashboard.get', 'dashboard.update', 'dashboard.get', 'dashboard.update'])
+
+    def test_update_refuses_missing_mismatched_shared_or_ambiguous_dashboard(self):
+        target = {'dashboardid': '439', 'private': '1'}
+        for existing, dashboard_id in (
+            ([], '439'), ([target], None), ([target], '440'),
+            ([dict(target, private='0')], '439'),
+            ([target, dict(target, dashboardid='440')], '439'),
+        ):
+            with self.subTest(existing=existing, dashboard_id=dashboard_id):
+                api = Mock(return_value=existing)
+                with self.assertRaises(ValueError):
+                    dashboard.install(api, {'pages': []}, dashboard_id)
+                api.assert_called_once_with('dashboard.get', {
+                    'output': ['dashboardid', 'private'], 'filter': {'name': [dashboard.NAME]},
+                })
 
 
 if __name__ == '__main__':

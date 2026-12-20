@@ -467,7 +467,7 @@ Revert the promoted Central ingress rule through Git and confirm the Zabbix rout
 
 - Intended Wiki destination [Zabbix Security Operations](https://github.com/RovxBot/homelab-infra/wiki/Zabbix-Security-Operations)
 - Tracking [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) under [#2340](https://github.com/RovxBot/homelab-infra/issues/2340), with [Zabbix #2342](https://github.com/RovxBot/homelab-infra/issues/2342), [Kyverno #2139](https://github.com/RovxBot/homelab-infra/issues/2139), [Gatus #2134](https://github.com/RovxBot/homelab-infra/issues/2134) and [migration acceptance #2347](https://github.com/RovxBot/homelab-infra/issues/2347)
-- Status **implemented**, with owner-approved production qualification in progress. The owner confirmed all three reporting masters are operational, including policy violation reporting after the relative time filter correction, and all four Kubernetes coverage items returned two successful samples with expected values. Dashboard installation is pending. [PR #2629](https://github.com/RovxBot/homelab-infra/pull/2629)
+- Status **implemented**, with owner-approved production qualification in progress. The owner confirmed all three reporting masters and all four StackRox workload coverage items returned live data. The initial dashboard is installed as ID `439` and all four pages render. The revised layout awaits owner application and visual acceptance. [PR #2629](https://github.com/RovxBot/homelab-infra/pull/2629)
 
 StackRox owns investigations, vulnerability deferrals and false-positive decisions. Zabbix owns aggregate operational problems and acknowledgment. Use the authorized GitHub or private Gitea workflow for remediation. Keep values and evidence inside the private monitoring and investigation paths.
 
@@ -562,24 +562,21 @@ Review action tags `scope=security-operations`, `component=stackrox` and `signal
 
    For the `<1d` correction to an existing import, verify the export SHA-256 and preview the reimport with **Update existing** enabled and all **Delete missing** options off. The expected change is the request body of `stackrox.security.violation.snapshot`. Verify that template, item and trigger identities and existing history are preserved. Check two consecutive five-minute violation polls for `ok: 1`, fresh values for both recent counts and agreement with matching StackRox console filters.
 
-4. Render the dashboard with an expiring Zabbix API token allowed to read both hosts and their items. The preview resolves live item IDs and writes credential-free JSON. Review it privately. Use a dashboard owner token explicitly allowed to create/edit dashboards for the separate `--apply` invocation. Check private sharing, current sample times, open security problems, workload and runtime trend series, running Kyverno Pod denial counters and assurance observation/expiry. The Problems links open the Access-protected StackRox console. The dashboard combines existing data, including the existing Kyverno discovery series. Treat old Item value samples as historical whenever their response clocks, coverage or telemetry problems say otherwise.
+4. Follow [Update and review the dashboard](#update-and-review-the-dashboard) for dashboard-only changes. For an initial installation, omit `--dashboard-id` and use `--apply` only after confirming there is no dashboard with the generated name. The generator requires an explicit matching ID when that name already exists.
+5. Wait for two consecutive qualified production samples from each new master. Compare the same cluster, namespaces, states, severity, fixability, lifecycle stage and time window in the native console. Verify clock advancement, zero unsupported items, bounded poll latency, server queue and preprocessing impact. Confirm Kubernetes Collector desired and Ready counts and Sensor contact independently. Review scanner assessment, definition age and scan timestamp coverage separately. Preserve a sanitized evidence record with acceptance time, exported hash, sample clocks, match status and owner. Keep names, CVE IDs, private counts and notification payloads out of public issues.
+6. Confirm an aggregate open problem retains the same event ID after repeat polling and can be acknowledged privately. In production, with approval, observe a genuine finding's ordinary resolution or use a deliberately bounded reporting-token withdrawal and replacement to demonstrate API loss and fresh recovery. Verify that confirmed findings stay open through API failure, and that the existing health credential remains functional. Keep actual remediation, authenticated scan completeness, per-node event capture, notification delivery and retirement tracked until independently accepted.
 
-   ```bash
-   umask 077
-   read -rp 'Trusted HTTPS Zabbix API URL ending in /api_jsonrpc.php: ' zabbix_api
-   python3 scripts/zabbix/build_security_operations_dashboard.py \
-       --api-url "$zabbix_api" --output /tmp/zabbix-security-dashboard.json
-   python3 scripts/zabbix/build_security_operations_dashboard.py \
-       --api-url "$zabbix_api" --output /tmp/zabbix-security-dashboard.json --apply
-   ```
+### Update and review the dashboard
 
-   For production installation, use the existing Kubernetes port-forward from the owner's trusted workstation. Start it in a terminal and leave it running through preview and installation.
+The generator uses native Zabbix 8.0 Problems, Item history, Item value, Pie chart and Graph widgets. Field forms were checked against the 8.0.0 frontend source, which allows `decimal_places=0` on Item value despite the range listed in the API reference. [Item value form](https://github.com/zabbix/zabbix/blob/8.0.0/ui/widgets/item/includes/WidgetForm.php) · [Item history form](https://github.com/zabbix/zabbix/blob/8.0.0/ui/widgets/itemhistory/includes/WidgetForm.php) · [Pie chart fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/pie_chart) · [Graph fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/graph) · [Problems fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/problems)
+
+1. Before applying a revision, save the current dashboard API readback with pages, owner and sharing to approved private storage. From the owner's trusted workstation, open the existing Kubernetes port-forward and leave it running through preview and update. A trusted HTTPS Zabbix API URL ending in `/api_jsonrpc.php` also works without `--allow-loopback-http`.
 
    ```sh
    kubectl -n zabbix port-forward --address 127.0.0.1 svc/zabbix-frontend 8080:80
    ```
 
-   From the repository root in a second terminal on the same workstation, preview the dashboard. Enter the API token at the hidden prompt. The HTTP option allows only the literal host `127.0.0.1` and disables proxy use for this connection.
+2. From the repository root in a second terminal on the same workstation, preview the dashboard with an expiring API token that can read both source hosts and their items. Enter the token at the hidden prompt. The preview resolves existing item IDs and writes credential-free JSON. The HTTP option allows only the literal host `127.0.0.1` and disables proxy use for this connection.
 
    ```sh
    umask 077
@@ -589,17 +586,23 @@ Review action tags `scope=security-operations`, `component=stackrox` and `signal
        --output "$dashboard_dir/dashboard.json"
    ```
 
-   After reviewing the preview privately, apply it from the same terminal with the dashboard owner token. Record the reported dashboard ID and check private sharing in Zabbix.
+3. After owner approval, use an expiring dashboard owner token with edit access for the update. The generator requires an exact match to the existing private dashboard and replaces its pages. It leaves dashboard ownership, privacy, sharing and slideshow settings in place. This dashboard-only update requires no template reimport. Verify it reports `Dashboard ID 439` and the existing private dashboard remains the only matching dashboard.
 
    ```sh
    python3 scripts/zabbix/build_security_operations_dashboard.py \
        --api-url http://127.0.0.1:8080/api_jsonrpc.php --allow-loopback-http \
-       --output "$dashboard_dir/dashboard.json" --apply
+       --output "$dashboard_dir/dashboard.json" --apply --dashboard-id 439
    ```
 
-   For a later update, export the current dashboard API readback with pages and sharing into approved private storage. Pass `--apply --dashboard-id <id>` using the ID reported at creation. The update replaces the managed pages while preserving owner and sharing fields. Restrict any sharing to approved operators with access to both source hosts. Remove temporary JSON, expire the owner API token and stop the port-forward with Ctrl+C when finished.
-5. Wait for two consecutive qualified production samples from each new master. Compare the same cluster, namespaces, states, severity, fixability, lifecycle stage and time window in the native console. Verify clock advancement, zero unsupported items, bounded poll latency, server queue and preprocessing impact. Confirm Kubernetes Collector desired and Ready counts and Sensor contact independently. Review scanner assessment, definition age and scan timestamp coverage separately. Preserve a sanitized evidence record with acceptance time, exported hash, sample clocks, match status and owner. Keep names, CVE IDs, private counts and notification payloads out of public issues.
-6. Confirm an aggregate open problem retains the same event ID after repeat polling and can be acknowledged privately. In production, with approval, observe a genuine finding's ordinary resolution or use a deliberately bounded reporting-token withdrawal and replacement to demonstrate API loss and fresh recovery. Verify that confirmed findings stay open through API failure, and that the existing health credential remains functional. Keep actual remediation, authenticated scan completeness, per-node event capture, notification delivery and retirement tracked until independently accepted.
+4. Open all four pages at the usual operator viewport. Confirm status text, timestamps and graph legends are readable, counts display as whole numbers, and the dashboard owner and sharing match the saved readback. Check these panels against the existing item history and active problems.
+
+   - **Overview** starts with active security and evidence problems in descending severity, including suppressed problems. Use **Investigate in StackRox** from the Problems event menu where available. Compare the latest vulnerability poll to the adjacent coverage doughnut. The sectors count images with and without a scan timestamp. Scan age is tracked separately. The chart can retain the previous validated snapshot for up to 18 minutes after its sample clock. A failed poll or missing response row makes the chart historical. A validated poll with zero images represents an empty inventory.
+   - **Workload CVEs and scans** shows observed and fixable CVEs in separate graphs, with red for critical and orange for important. Inspect workload impact and stale scan counts in the latest-poll tables.
+   - **Deploy and runtime violations** compares active counts by stage using the same severity colours on both graphs. The 24-hour activity counts have their own latest-poll row. The graphs use history and leave detected gaps unfilled.
+   - **Kyverno** retains the per-Pod cumulative admission denial graph, admission coverage and independent assurance observations. Check active evidence problems and the observation time before acting on exception counts.
+   - **Evidence** is tied to poll clocks in the latest rows and cards. A failed poll has a mapped unknown response and blank dependent fields. A table with no recent samples or a card showing **No data** indicates unavailable evidence. An epoch date in definitions or Sensor contact is the source's missing-timestamp sentinel. A recent response confirms receipt and validation of that payload. Check the Sensor contact, definitions age and open telemetry problems separately.
+
+5. For a layout rollback, regenerate the prior reviewed layout with its generator revision and apply it to dashboard `439`. Compare the resulting pages and sharing to the saved readback. This replaces the page layout, including edits made directly in the UI. Remove the temporary preview JSON, expire the owner token and stop the port-forward with Ctrl+C when finished.
 
 ### Reporting rollback
 

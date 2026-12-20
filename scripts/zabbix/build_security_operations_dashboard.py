@@ -13,29 +13,28 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 from build_kyverno_assurance_profile import HOST as ASSURANCE_HOST, KEY as ASSURANCE
 from build_kyverno_profile import COVERAGE as KYVERNO_COVERAGE
-from stackrox_security import SEVERITIES, key
+from stackrox_security import SEVERITIES, SOURCES, key
 
 NAME = 'Homelab Security Operations'
 CLUSTER_HOST = 'cooked-k8s'
 CLUSTER_HOST_ID = '10821'
 INT, STRING, HOST, ITEM = 0, 1, 3, 4
-COLORS = ('CE312B', 'F18B17', '4578BD', '29A78D', '835EB2', '7C8B98')
+CRITICAL, HIGH, MEDIUM, LOW = 'BA2442', 'C46116', '8462AA', '4278B8'
+UNKNOWN, WARNING, FAILED, HEALTHY = 'E6EAF0', 'F9E2AC', 'F4C6CB', 'CDEADD'
+AGGREGATE_LAST = 7
+VULNERABILITY_AGE = SOURCES['vulnerability'][2]
+VIOLATION_AGE = SOURCES['violation'][2]
+SENSOR_AGE = SOURCES['sensor'][2]
 
-HEALTH = (
-    ('Central ping', 'stackrox.ping.available'),
-    ('Central database', 'stackrox.database.status'),
-    ('Scanner V4 assessment', 'stackrox.scanner.assessment'),
-    ('Scanner V4 definitions timestamp', 'stackrox.definitions.timestamp'),
-    ('Central Sensor health', key('sensor', 'state')),
-    ('Last Sensor contact', key('sensor', 'contact')),
-    ('Sensor API response', key('sensor', 'ok')),
-    ('Kyverno admission scrape coverage', KYVERNO_COVERAGE),
-)
+CENTRAL_PING = 'stackrox.ping.available'
+CENTRAL_DATABASE = 'stackrox.database.status'
+SCANNER_ASSESSMENT = 'stackrox.scanner.assessment'
+SCANNER_DEFINITIONS = 'stackrox.definitions.timestamp'
 KUBE = (
-    ('Collector Ready', 'kube.stackrox.collector.ready'),
+    ('Collector ready', 'kube.stackrox.collector.ready'),
     ('Collector desired', 'kube.stackrox.collector.desired'),
-    ('Sensor available replicas', 'kube.stackrox.sensor.available'),
-    ('Admission-control replicas', 'kube.stackrox.admission.available'),
+    ('Sensor available', 'kube.stackrox.sensor.available'),
+    ('Admission available', 'kube.stackrox.admission.available'),
 )
 ASSURANCE_ITEMS = (
     ('Exceptions due', ASSURANCE + 'counts.exceptionDue'),
@@ -53,29 +52,65 @@ def widget(kind, name, x, y, width, height, fields):
             'height': height, 'fields': fields}
 
 
+def recent_period(seconds):
+    return [field(STRING, 'time_period.from', f'now-{seconds}s'),
+            field(STRING, 'time_period.to', 'now')]
+
+
 def dashboard(items, hosts, visible_cluster):
-    def card(title, item_key, x, y, host=CLUSTER_HOST, width=18):
-        return widget('item', title, x, y, width, 4, [
+    def card(title, item_key, x, y, width, *, age, thresholds=(), host=CLUSTER_HOST, timestamp=False):
+        fields = [
             field(ITEM, 'itemid.0', items[host, item_key]),
             field(INT, 'show.0', 2), field(INT, 'show.1', 3),
+            field(INT, 'decimal_places', 0), field(INT, 'units_show', int(timestamp)),
+            field(INT, 'value_size', 21 if timestamp else 24),
+            field(INT, 'time_size', 18), field(INT, 'time_v_pos', 2),
+            field(INT, 'history', 1), field(INT, 'aggregate_function', AGGREGATE_LAST),
+            field(STRING, 'bg_color', UNKNOWN),
+            *recent_period(age),
+        ]
+        for i, (limit, color) in enumerate(thresholds):
+            fields.extend([field(STRING, f'thresholds.{i}.threshold', limit),
+                           field(STRING, f'thresholds.{i}.color', color)])
+        return widget('item', title, x, y, width, 2, fields)
+
+    def latest(title, columns, x, y, width, age):
+        # The dependents of a single master share a sample clock. Item History
+        # leaves discarded fields blank on the failed poll's row.
+        fields = [
+            field(INT, 'layout', 1), field(INT, 'show_lines', 1),
+            field(INT, 'show_timestamp', 1), field(INT, 'show_column_header', 1),
+            *recent_period(age),
+        ]
+        for i, (label, item_key) in enumerate(columns):
+            fields.extend([field(STRING, f'columns.{i}.name', label),
+                           field(ITEM, f'columns.{i}.itemid', items[CLUSTER_HOST, item_key]),
+                           field(INT, f'columns.{i}.history', 1)])
+        return widget('itemhistory', title, x, y, width, 2, fields)
+
+    def item_dataset(series):
+        fields = [field(INT, 'ds.0.dataset_type', 0)]
+        for i, (item_key, color) in enumerate(series):
+            fields.extend([field(ITEM, f'ds.0.itemids.{i}', items[CLUSTER_HOST, item_key]),
+                           field(STRING, f'ds.0.color.{i}', color)])
+        return fields
+
+    def graph(title, dataset, x, y, width, legend_rows):
+        return widget('svggraph', title, x, y, width, 6, [
+            field(INT, 'source', 1), field(STRING, 'lefty_min', '0'),
+            field(INT, 'lefty_unsigned', 1),
+            field(INT, 'legend', 1), field(INT, 'legend_lines', legend_rows),
+            field(INT, 'legend_columns', 1),
+            field(INT, 'ds.0.type', 2), field(INT, 'ds.0.width', 2),
+            field(INT, 'ds.0.fill', 0), field(INT, 'ds.0.transparency', 0),
+            field(INT, 'ds.0.missingdatafunc', 0), field(INT, 'ds.0.approximation', 4),
+            *dataset,
         ])
 
-    def cards(fields, y, host=CLUSTER_HOST):
-        return [card(title, k, x % 4 * 18, y + x // 4 * 4, host)
-                for x, (title, k) in enumerate(fields)]
-
-    def graph(title, series, x, y, width):
-        fields = [field(INT, 'ds.0.dataset_type', 0), field(INT, 'source', 1)]
-        for i, item_key in enumerate(series):
-            fields.extend([
-                field(ITEM, f'ds.0.itemids.{i}', items[CLUSTER_HOST, item_key]),
-                field(STRING, f'ds.0.color.{i}', COLORS[i]),
-            ])
-        return widget('svggraph', title, x, y, width, 8, fields)
-
-    def problems(title, y, tags, text=''):
+    def problems(title, y, height, tags, text=''):
         fields = [field(INT, 'show', 3), field(INT, 'evaltype', 2),
-                  field(INT, 'show_suppressed', 1)]
+                  field(INT, 'show_suppressed', 1), field(INT, 'sort_triggers', 1),
+                  field(INT, 'show_timeline', 0)]
         fields.extend(field(HOST, f'hostids.{i}', hosts[name])
                       for i, name in enumerate((CLUSTER_HOST, ASSURANCE_HOST)))
         for i, (tag, value) in enumerate(tags):
@@ -84,51 +119,119 @@ def dashboard(items, hosts, visible_cluster):
                            field(STRING, f'tags.{i}.value', value)])
         if text:
             fields.append(field(STRING, 'problem', text))
-        return widget('problems', title, 0, y, 72, 8, fields)
+        return widget('problems', title, 0, y, 72, height, fields)
 
-    health = cards(HEALTH, 0) + cards(KUBE, 8) + [
-        problems('Open security and evidence problems', 12,
-                 (('scope', 'security-operations'), ('component', 'stackrox'))),
-        problems('Open StackRox Kubernetes coverage problems', 20,
+    vuln_response = ('Response', key('vulnerability', 'ok'))
+    violation_response = ('Response', key('violation', 'ok'))
+    coverage = widget('piechart', 'Image scan coverage · last validated sample', 40, 4, 32, 4, [
+        field(INT, 'source', 1), field(INT, 'draw_type', 1),
+        field(INT, 'total_show', 1), field(INT, 'decimal_places', 0),
+        field(INT, 'legend', 1), field(INT, 'legend_value', 1),
+        field(INT, 'legend_lines', 2), field(INT, 'ds.0.aggregate_function', AGGREGATE_LAST),
+        *recent_period(VULNERABILITY_AGE),
+        *item_dataset([(key('vulnerability', 'scanned'), '398C80'),
+                       (key('vulnerability', 'unscanned'), HIGH)]),
+    ])
+    overview = [
+        problems('Active security and evidence problems', 0, 4,
+                 (('scope', 'security-operations'), ('component', 'stackrox'),
+                  ('component', 'kyverno-security'))),
+        latest('Latest vulnerability poll', (vuln_response,
+               ('Images in scope', key('vulnerability', 'images')),
+               ('Fixable critical CVEs', key('vulnerability', 'criticalFixable'))),
+               0, 4, 40, VULNERABILITY_AGE),
+        latest('Latest violation poll', (violation_response,
+               ('High / critical runtime · 24h', key('violation', 'runtimeHighRecent'))),
+               0, 6, 40, VIOLATION_AGE),
+        coverage,
+        card('Central ping', CENTRAL_PING, 0, 8, 14, age=150,
+             thresholds=((0, FAILED), (1, HEALTHY))),
+        card('Central database', CENTRAL_DATABASE, 14, 8, 18, age=150,
+             thresholds=((1, HEALTHY), (2, FAILED))),
+        card('Scanner V4 assessment', SCANNER_ASSESSMENT, 32, 8, 18, age=150,
+             thresholds=((1, WARNING), (2, FAILED), (3, HEALTHY))),
+        card('Definitions · epoch = unknown', SCANNER_DEFINITIONS, 50, 8, 22, age=150,
+             thresholds=((0, WARNING), (1, UNKNOWN)), timestamp=True),
+        latest('StackRox Sensor', (
+            ('Response', key('sensor', 'ok')),
+            ('Central health', key('sensor', 'state')),
+            ('Last contact (epoch = unknown)', key('sensor', 'contact')),
+        ), 0, 10, 72, SENSOR_AGE),
+        latest('StackRox workload availability', KUBE, 0, 12, 72, 300),
+        problems('Active StackRox workload availability problems', 14, 3,
                  (('scope', 'availability'),), 'StackRox'),
     ]
-    vulns = cards((
-        ('Vulnerability and scan API response', key('vulnerability', 'ok')),
-        ('Images with critical or important CVEs', key('vulnerability', 'affectedImages')),
-        ('Deployments with critical or important CVEs', key('vulnerability', 'affectedDeployments')),
-        ('Oldest reported image scan', key('vulnerability', 'oldest')),
-        ('Images in scope', key('vulnerability', 'images')),
-        ('Images with a scan timestamp', key('vulnerability', 'scanned')),
-        ('Images without a scan timestamp', key('vulnerability', 'unscanned')),
-        ('Images with scans at least 7 days old', key('vulnerability', 'stale')),
-    ), 0)
-    vuln_counts = tuple((title, key('vulnerability', metric)) for title, metric in (
-        ('Critical CVEs', 'critical'), ('Important CVEs', 'important'),
-        ('Fixable critical CVEs', 'criticalFixable'), ('Fixable important CVEs', 'importantFixable'),
-    ))
-    vulns += cards(vuln_counts, 8)
-    vulns += [graph('Observed workload CVEs by severity and fixability',
-                    [item_key for _, item_key in vuln_counts], 0, 12, 72)]
-    violations = cards((
-        ('Violation API response', key('violation', 'ok')),
-        ('Critical deploy violations with activity in 24h', key('violation', 'deployCriticalRecent')),
-        ('High or critical runtime violations with activity in 24h', key('violation', 'runtimeHighRecent')),
-    ), 0)
-    for i, stage in enumerate(('deploy', 'runtime')):
-        violations.append(graph(f'Active {stage} policy violations',
-                                [key('violation', stage + level.title()) for level in SEVERITIES],
-                                36 * i, 4, 36))
-    kyverno = cards(ASSURANCE_ITEMS, 0, ASSURANCE_HOST)
-    kyverno.append(widget('svggraph', 'Observed admission denials per Pod (cumulative)', 0, 4, 72, 8, [
-        field(INT, 'source', 1), field(STRING, 'ds.0.hosts.0', visible_cluster),
-        field(STRING, 'ds.0.items.0', 'Kyverno *: Observed admission denials, cumulative'),
-        field(STRING, 'ds.0.color', COLORS[0]),
-    ]))
-    return {'name': NAME, 'private': 1, 'auto_start': 0, 'pages': [
+
+    vuln_counts = (
+        ('Critical', 'critical'), ('Important', 'important'),
+        ('Fixable critical', 'criticalFixable'), ('Fixable important', 'importantFixable'),
+    )
+    vulns = [
+        latest('Observed workload CVEs · latest poll', (vuln_response, *(
+            (title, key('vulnerability', metric)) for title, metric in vuln_counts
+        )), 0, 0, 72, VULNERABILITY_AGE),
+        latest('Workloads with critical or important CVEs · latest poll', (
+            vuln_response, ('Affected images', key('vulnerability', 'affectedImages')),
+            ('Affected deployments', key('vulnerability', 'affectedDeployments')),
+        ), 0, 2, 72, VULNERABILITY_AGE),
+        latest('Image scan inventory · latest poll', (
+            vuln_response, ('In scope', key('vulnerability', 'images')),
+            ('With scan', key('vulnerability', 'scanned')),
+            ('Without scan', key('vulnerability', 'unscanned')),
+            ('Scan age ≥7 days', key('vulnerability', 'stale')),
+            ('Oldest scan', key('vulnerability', 'oldest')),
+        ), 0, 4, 72, VULNERABILITY_AGE),
+        graph('Observed CVEs by severity', item_dataset([
+            (key('vulnerability', 'important'), HIGH), (key('vulnerability', 'critical'), CRITICAL),
+        ]), 0, 6, 36, 2),
+        graph('Fixable observed CVEs by severity', item_dataset([
+            (key('vulnerability', 'importantFixable'), HIGH),
+            (key('vulnerability', 'criticalFixable'), CRITICAL),
+        ]), 36, 6, 36, 2),
+    ]
+
+    violations = [latest('Active violations with activity in 24h · latest poll', (
+        violation_response, ('Critical deploy', key('violation', 'deployCriticalRecent')),
+        ('High / critical runtime', key('violation', 'runtimeHighRecent')),
+    ), 0, 0, 72, VIOLATION_AGE)]
+    severity_colors = {'low': LOW, 'medium': MEDIUM, 'high': HIGH, 'critical': CRITICAL}
+    for x, stage in ((0, 'deploy'), (36, 'runtime')):
+        levels = [(level, key('violation', stage + level.title())) for level in SEVERITIES]
+        violations.extend([
+            latest(f'Active {stage} · latest poll',
+                   [(level.title(), item_key) for level, item_key in reversed(levels)],
+                   x, 2, 36, VIOLATION_AGE),
+            graph(f'Active {stage} violations by severity', item_dataset([
+                (item_key, severity_colors[level]) for level, item_key in levels
+            ]), x, 4, 36, len(levels)),
+        ])
+
+    kyverno = [
+        card('Exceptions due', ASSURANCE_ITEMS[0][1], 0, 0, 16, age=4500,
+             thresholds=((1, WARNING),), host=ASSURANCE_HOST),
+        card('Expired exceptions', ASSURANCE_ITEMS[1][1], 16, 0, 16, age=4500,
+             thresholds=((1, FAILED),), host=ASSURANCE_HOST),
+        card('Assurance observed at', ASSURANCE_ITEMS[2][1], 32, 0, 20, age=4500,
+             host=ASSURANCE_HOST, timestamp=True),
+        card('Admission coverage · 1 = complete', KYVERNO_COVERAGE, 52, 0, 20, age=95,
+             thresholds=((0, WARNING), (1, HEALTHY))),
+        graph('Observed admission denials per Pod (cumulative)', [
+            field(STRING, 'ds.0.hosts.0', visible_cluster),
+            field(STRING, 'ds.0.items.0', 'Kyverno *: Observed admission denials, cumulative'),
+            field(STRING, 'ds.0.color', CRITICAL),
+        ], 0, 2, 72, 3),
+    ]
+    pages = [
         {'name': title, 'widgets': widgets}
-        for title, widgets in (('Health and problems', health), ('Workload CVEs and scans', vulns),
+        for title, widgets in (('Overview', overview), ('Workload CVEs and scans', vulns),
                                ('Deploy and runtime violations', violations), ('Kyverno', kyverno))
-    ]}
+    ]
+    for page_index, page in enumerate(pages):
+        for widget_index, panel in enumerate(page['widgets']):
+            if panel['type'] in ('itemhistory', 'problems', 'svggraph'):
+                # The native forms use unique five-character references for widget outputs.
+                panel['fields'].append(field(STRING, 'reference', f'S{page_index:02d}{widget_index:02d}'))
+    return {'name': NAME, 'private': 1, 'auto_start': 0, 'pages': pages}
 
 
 def resolve(api):
@@ -139,7 +242,11 @@ def resolve(api):
         hosts[row['host']] = row
     if set(hosts) != {CLUSTER_HOST, ASSURANCE_HOST} or hosts[CLUSTER_HOST]['hostid'] != CLUSTER_HOST_ID:
         raise ValueError('Required Zabbix hosts are missing or cooked-k8s does not match host 10821')
-    cluster_keys = [k for _, k in HEALTH + KUBE] + [
+    cluster_keys = [
+        CENTRAL_PING, CENTRAL_DATABASE, SCANNER_ASSESSMENT, SCANNER_DEFINITIONS,
+        key('sensor', 'state'), key('sensor', 'contact'), key('sensor', 'ok'), KYVERNO_COVERAGE,
+        *(k for _, k in KUBE),
+    ] + [
         key(source, metric) for source, metrics in {
             'vulnerability': ('ok', 'affectedImages', 'affectedDeployments', 'oldest', 'images',
                               'scanned', 'unscanned', 'stale', 'critical', 'important',
@@ -203,9 +310,7 @@ def install(api, definition, dashboard_id):
         if (len(existing) != 1 or existing[0]['dashboardid'] != dashboard_id
                 or str(existing[0]['private']) != '1'):
             raise ValueError('Existing dashboard must be private and explicitly matched with --dashboard-id')
-        # Omit sharing and owner fields on update. Replace only generated configuration.
-        definition = {k: v for k, v in definition.items() if k != 'private'}
-        return api('dashboard.update', {'dashboardid': dashboard_id, **definition})
+        return api('dashboard.update', {'dashboardid': dashboard_id, 'pages': definition['pages']})
     if dashboard_id:
         raise ValueError('Specified dashboard is missing or has a different name')
     return api('dashboard.create', definition)
