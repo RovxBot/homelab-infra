@@ -330,7 +330,7 @@ class NativeAPIImportContract(unittest.TestCase):
                                  ('10', '', [], '1h', '1m'))
             added_keys = ['kube.metrics.snapshot', 'kube.usage.healthy', 'kube.stackrox.collector.ready',
                           'kube.stackrox.collector.desired', 'kube.stackrox.sensor.available',
-                          'kube.stackrox.admission-control.available']
+                          'kube.stackrox.admission.available']
             added = self.call('item.get', {'templateids': [template['templateid']],
                 'filter': {'key_': added_keys}, 'output': ['itemid', 'uuid', 'key_', 'status']}, session)
             self.assertCountEqual([item['key_'] for item in added], added_keys)
