@@ -33,10 +33,13 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertEqual(self.values['replicas'], 1)
         self.assertEqual(self.values['updateStrategy'], 'Recreate')
 
-    def test_api_identity_has_only_health_access(self):
+    def test_api_identity_has_only_health_and_metrics_list_access(self):
         docs = list(yaml.safe_load_all((ROOT / 'infra/zabbix/kubernetes/api-reader.yaml').read_text()))
         self.assertFalse(docs[0]['automountServiceAccountToken'])
-        self.assertEqual(docs[1]['rules'], [{'nonResourceURLs': ['/livez', '/readyz'], 'verbs': ['get']}])
+        self.assertEqual(docs[1]['rules'], [
+            {'nonResourceURLs': ['/livez', '/readyz'], 'verbs': ['get']},
+            {'apiGroups': ['metrics.k8s.io'], 'resources': ['nodes', 'pods'], 'verbs': ['list']},
+        ])
         self.assertEqual(docs[2]['subjects'][0]['name'], docs[0]['metadata']['name'])
 
     def test_api_projection_is_explicit_rotating_and_server_only(self):
@@ -49,7 +52,7 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertEqual(projection['sources'][0], {'serviceAccountToken': {
             'path': 'token', 'expirationSeconds': 600}})
         self.assertEqual(projection['sources'][1]['configMap']['name'], 'kube-root-ca.crt')
-        self.assertEqual(volumes['api-request']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '1Mi'})
+        self.assertEqual(volumes['api-request']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '4Mi'})
         self.assertEqual(pod['securityContext']['fsGroup'], pod['securityContext']['runAsGroup'])
         mounts = {m['name']: m for m in pod['containers'][0]['volumeMounts']}
         self.assertTrue(mounts['api-credential']['readOnly'])

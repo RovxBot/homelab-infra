@@ -108,7 +108,104 @@ def stackrox_enrollment():
         }
 
 
-def build(raw, *, stackrox=False):
+def utilisation_profile(template, changes):
+    master = 'kube.metrics.snapshot'
+    component = {'tag': 'component', 'value': 'actual-usage'}
+    template['items'].append({
+        'uuid': master, 'name': 'Kubernetes actual usage snapshot', 'type': 'EXTERNAL',
+        'key': master, 'delay': '60s', 'timeout': '12s', 'history': '0',
+        'value_type': 'TEXT', 'status': 'DISABLED',
+        'preprocessing': [{'type': 'JAVASCRIPT', 'parameters': [
+            Path(__file__).with_name('kubernetes_utilisation.js').read_text()]}],
+        'description': 'Two bulk Metrics API lists plus state inventory. Enable after server rollout.',
+    })
+    fields = (
+        ('cpu', 'Actual CPU', '!core', 'CPU cores averaged over the Metrics API window.'),
+        ('memory', 'Actual memory working set', 'B', 'Memory working set in bytes.'),
+        ('cpu_percent', 'Actual CPU / allocatable', '%', 'Percent of allocatable CPU.'),
+        ('memory_percent', 'Actual memory working set / allocatable', '%', 'Percent of allocatable memory.'),
+        ('complete', 'Actual usage coverage', '', '1 = complete, 0 = incomplete or no eligible usage.'),
+    )
+
+    def dependent(item, title, path, field, node=False):
+        label, unit, meaning = next(f[1:] for f in fields if f[0] == field)
+        item.pop('params', None)
+        item.update(name=title + ': ' + label, type='DEPENDENT', status='ENABLED',
+                    value_type='UNSIGNED' if field == 'complete' else 'FLOAT',
+                    units=unit, history='7d', trends='0' if field == 'complete' else '90d',
+                    master_item={'key': master},
+                    preprocessing=[{'type': 'JSONPATH', 'parameters': [path],
+                                    'error_handler': 'DISCARD_VALUE'}],
+                    description=meaning + (' Node denominator.' if node and unit == '%' else
+                                           ' Cluster denominator.' if unit == '%' else ''),
+                    tags=[*item.get('tags', []), component])
+        changes.append({'key': item['key'], 'source': master})
+
+    cluster_keys = ('cpu_usage', 'memory_usage', 'cpu_utilization', 'memory_utilization')
+    namespace_keys = ('cpu_total', 'memory_usage', 'cpu_usage', 'memory_usage_percentage')
+    namespace_rule = next(d for d in template['discovery_rules'] if d['key'] == 'kube.namespace.discovery')
+    for items, scope, keys, suffix, path, title in (
+        (template['items'], 'cluster', cluster_keys, '', '$.cluster', 'Cluster'),
+        (namespace_rule['item_prototypes'], 'namespace', namespace_keys, '[{#NAMESPACE}]',
+         '$.namespace["{#NAMESPACE}"]', 'Namespace {#NAMESPACE}'),
+    ):
+        for key, (field, *_rest) in zip(keys, fields):
+            item = next(i for i in items if i['key'] == f'kube.{scope}.{key}{suffix}')
+            dependent(item, title, path + '.' + field, field)
+        key = f'kube.usage.{scope}.complete{suffix}'
+        coverage = {'key': key, 'uuid': key}
+        dependent(coverage, title, path + '.complete', 'complete')
+        items.append(coverage)
+
+    for scope in ('node', 'workload'):
+        key = f'kube.usage.discovery[{scope}]'
+        rule = {
+            'uuid': key, 'key': key, 'name': f'Actual usage: {scope} discovery', 'type': 'DEPENDENT',
+            'master_item': {'key': master}, 'lifetime_type': 'DELETE_AFTER', 'lifetime': '100d',
+            'enabled_lifetime_type': 'DISABLE_IMMEDIATELY',
+            'preprocessing': [
+                {'type': 'JSONPATH', 'parameters': [f'$.{scope}Discovery']},
+                {'type': 'DISCARD_UNCHANGED_HEARTBEAT', 'parameters': ['1h']},
+            ],
+            'lld_macro_paths': [{'lld_macro': '{#USAGEID}', 'path': '$.id'}],
+            'item_prototypes': [],
+        }
+        for field, *_rest in fields:
+            key = f'kube.usage.{scope}.{field}["{{#USAGEID}}"]'
+            item = {'key': key, 'uuid': key}
+            dependent(item, scope.capitalize() + ' {#USAGEID}',
+                      f'$.{scope}["{{#USAGEID}}"].{field}', field, node=scope == 'node')
+            rule['item_prototypes'].append(item)
+        template['discovery_rules'].append(rule)
+
+    for field, label in (
+        ('healthy', 'All utilisation inputs complete'), ('nodeMissing', 'Nodes missing usable samples'),
+        ('podMissing', 'Eligible Pods missing usable samples'), ('unmatchedPods', 'Pod samples missing inventory'),
+        ('unattributedPods', 'Eligible Pods missing owner inventory'),
+    ):
+        key = 'kube.usage.' + field
+        item = {
+            'uuid': key, 'key': key, 'name': label, 'type': 'DEPENDENT', 'value_type': 'UNSIGNED',
+            'history': '7d', 'trends': '0', 'master_item': {'key': master}, 'tags': [component],
+            'preprocessing': [{'type': 'JSONPATH', 'parameters': ['$.{}'.format(field)]}],
+        }
+        if field == 'healthy':
+            path = '/Kubernetes Cluster by HTTP/' + key
+            item['triggers'] = [{
+                'uuid': key + '.trigger', 'name': 'Kubernetes actual usage coverage incomplete or stale',
+                'expression': (f'nodata({path},5m,"strict")=1 or '
+                               f'(count({path},5m)>=3 and count({path},#3,"eq",0)=3)'),
+                'recovery_mode': 'RECOVERY_EXPRESSION',
+                'recovery_expression': (f'count({path},3m)>=3 and count({path},#3,"eq",1)=3 '
+                                        f'and nodata({path},90s,"strict")=0'),
+                'status': 'DISABLED', 'priority': 'WARNING',
+                'tags': [{'tag': 'scope', 'value': 'availability'}],
+            }]
+        template['items'].append(item)
+    changes.append({'key': master, 'status': 'disabled until approved activation'})
+
+
+def build(raw, *, stackrox=False, utilisation=False):
     if hashlib.sha256(raw).hexdigest() != SHA256:
         raise ValueError('Input is not the qualified Zabbix 8.0.0 export')
     data = yaml.safe_load(raw)
@@ -202,6 +299,8 @@ def build(raw, *, stackrox=False):
                 for item in stackrox_enrollment():
                     template['items'].append(item)
                     changes.append({'key': item['key'], 'source': 'kube.state.metrics'})
+            if utilisation:
+                utilisation_profile(template, changes)
             template['macros'] = [m for m in template['macros'] if m['macro'] != '{$KUBE.API.TOKEN}']
             template['valuemaps'].append({
                 'uuid': uuid.uuid5(uuid.NAMESPACE_URL, 'homelab-http-health-status').hex,
@@ -217,7 +316,9 @@ def build(raw, *, stackrox=False):
             discovery['host_prototypes'][0]['host'] = 'cooked-k8s Node {#UUID}'
             discovery['host_prototypes'][0]['name'] = 'cooked-k8s Node {#NAME}'
         template['description'] = ('Local cluster-state profile derived from exact Zabbix 8.0.0. '
-                                   'Usage/exporter checks disabled. See qualification for #2343.')
+                                   + ('Metrics API pilot. See the resource utilisation runbook.'
+                                      if utilisation and not node else
+                                      'Usage/exporter checks disabled. See qualification for #2343.'))
         template.pop('readme', None)
         template.pop('vendor', None)
         # Avoid vendor dashboards suggesting that disabled usage/Secret checks work.
@@ -251,8 +352,9 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--report', type=Path, required=True)
     parser.add_argument('--stackrox', action='store_true', help='Monitor enrolled StackRox workloads')
+    parser.add_argument('--utilisation', action='store_true', help='Include opt-in Metrics API utilisation')
     args = parser.parse_args()
-    data, changes = build(args.source.read_bytes(), stackrox=args.stackrox)
+    data, changes = build(args.source.read_bytes(), stackrox=args.stackrox, utilisation=args.utilisation)
     args.output.write_text(serialize(data))
     args.report.write_text(json.dumps({'source': SOURCE, 'sha256': SHA256, 'changes': changes}, indent=2) + '\n')
     print(f'Native profile written; {len(changes)} explicit item changes; no API calls')
