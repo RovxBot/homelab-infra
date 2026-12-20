@@ -45,6 +45,25 @@ def pod_inventory(namespace, name, kind, owner, phase='Running', node='metal0'):
             sample('pod_container_state_started', 1797728210, container='app', **labels))
 
 
+def completed_job_inventory(count):
+    """Generate retained KSM series for completed CronJob runs."""
+    for index in range(count):
+        job = f'backup-verification-{29800000 + index}'
+        labels = {'namespace': 'batch', 'pod': f'{job}-p{index:04x}',
+                  'uid': f'340f076a-2a7a-44b4-8151-{index:012x}'}
+        yield (sample('pod_info', node=f'metal{index % 8}', host_ip='192.0.2.10',
+                      pod_ip='198.51.100.4', created_by_kind='Job', created_by_name=job,
+                      host_network='false', priority_class='', **labels) +
+               sample('pod_created', 1797728200, **labels) +
+               ''.join(sample('pod_status_phase', int(phase == 'Succeeded'), phase=phase, **labels)
+                       for phase in ('Pending', 'Running', 'Succeeded', 'Failed', 'Unknown')) +
+               sample('pod_owner', owner_kind='Job', owner_name=job,
+                      owner_is_controller='true', **labels) +
+               sample('pod_container_status_running', 0, container='verify-backup', **labels) +
+               sample('job_owner', namespace='batch', job_name=job, owner_kind='CronJob',
+                      owner_name='backup-verification', owner_is_controller='true'))
+
+
 class MetricsSnapshot(unittest.TestCase):
     def setUp(self):
         self.nodes = metrics_list('NodeMetricsList', [])
@@ -97,6 +116,21 @@ process.stdout.write(new Function('value', source)(fs.readFileSync(0, 'utf8')));
         self.assertEqual(data['workload']['test/Deployment/web']['memory'], 64 * 1024**2 + 100_000_000)
         self.assertEqual(data['workload']['batch/CronJob/schedule']['cpu'], 1.25)
         self.assertNotIn('cpu', data['namespace']['idle'])
+
+    def test_preprocessing_consumes_large_retained_inventory(self):
+        tail = sample('namespace_created', 1797728200, namespace='end-of-snapshot')
+        budget = 1024**2 - len(self.inventory) - len(tail)
+        for job in completed_job_inventory(1_000):
+            if budget < len(job):
+                break
+            self.inventory += job
+            budget -= len(job)
+        self.inventory += tail
+        self.assertGreater(len(self.inventory.encode()), 1_040_000)
+        data = self.run_snapshot()
+        self.assertEqual(data['healthy'], 1)
+        self.assertEqual(data['cluster']['cpu'], 6)
+        self.assertIn('end-of-snapshot', data['namespace'])
 
     def test_partial_node_and_pod_coverage_emit_gaps_for_affected_rollups(self):
         self.nodes['items'][0]['timestamp'] = '2026-12-20T01:58:20Z'
@@ -243,11 +277,11 @@ class MetricsProfile(unittest.TestCase):
             temp = Path(directory)
             helper = temp / 'kube.metrics.snapshot'
             (temp / 'token').write_text('test.projected.token\n')
-            retained = 'kube_node_info{node="sample"} 1\n'
+            retained = ''.join(completed_job_inventory(265))
+            self.assertGreaterEqual(len(retained.encode()), 439_000)
             discarded = 'kube_unused_metric{label="excluded"} 1\n'
-            repeats, padding = divmod(2_050_204 - len(retained) - 2, len(discarded))
-            (temp / 'inventory-response').write_text(
-                retained + discarded * repeats + '#' + ' ' * padding + '\n')
+            inventory_response = temp / 'inventory-response'
+            inventory_response.write_text(retained + discarded)
             wget = temp / 'wget'
             wget.write_text('''#!/bin/sh
 for arg do
@@ -301,3 +335,20 @@ esac
             for flag in ('--no-proxy', '--max-redirect=0', '--no-netrc'):
                 self.assertIn(flag, source)
             self.assertNotIn('--no-check-certificate', source)
+
+            repeats, padding = divmod(2_058_695 - len(retained) - 2, len(discarded))
+            inventory_response.write_text(
+                retained + discarded * repeats + '#' + ' ' * padding + '\n')
+            streamed = subprocess.run(['sh', str(helper)], text=True, capture_output=True)
+            self.assertEqual(streamed.returncode, 0)
+            self.assertEqual(streamed.stdout, result.stdout)
+            self.assertEqual(list(temp.glob('request.*')), [])
+
+            oversized = ''.join(completed_job_inventory(800))
+            self.assertGreater(len(oversized.encode()), 1024**2)
+            inventory_response.write_text(oversized)
+            result = subprocess.run(['sh', str(helper)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, 'Kubernetes API transport or credential file unavailable\n')
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(list(temp.glob('request.*')), [])

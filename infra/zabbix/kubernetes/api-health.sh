@@ -39,7 +39,8 @@ if [ "$endpoint" = metrics ]; then
             "https://kubernetes.default.svc/apis/metrics.k8s.io/v1beta1/$1"
     )
     fetch_inventory() (
-        ulimit -f 512 || exit 1
+        # The pinned server's /bin/sh uses 512-byte blocks. Cap retained inventory at 1 MiB.
+        ulimit -f 2048 || exit 1
         # Only selected inventory is passed to Zabbix. The marker preserves
         # Wget's status across the POSIX pipeline. Never send the API token here.
         {
