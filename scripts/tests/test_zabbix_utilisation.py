@@ -243,6 +243,11 @@ class MetricsProfile(unittest.TestCase):
             temp = Path(directory)
             helper = temp / 'kube.metrics.snapshot'
             (temp / 'token').write_text('test.projected.token\n')
+            retained = 'kube_node_info{node="sample"} 1\n'
+            discarded = 'kube_unused_metric{label="excluded"} 1\n'
+            repeats, padding = divmod(2_050_204 - len(retained) - 2, len(discarded))
+            (temp / 'inventory-response').write_text(
+                retained + discarded * repeats + '#' + ' ' * padding + '\n')
             wget = temp / 'wget'
             wget.write_text('''#!/bin/sh
 for arg do
@@ -260,24 +265,38 @@ case "$url" in
   */v1beta1/pods) grep -qx 'header = Authorization: Bearer test.projected.token' "$config" || exit 1
     printf 'discard me' > "$output"
     exit 8 ;;
-  */metrics?*) [ "$config" = /dev/null ] || exit 1
-    printf 'kube_node_info{node="sample"} 1\nkube_unused_metric{secret="excluded"} 1\n' ;;
+  */metrics?*) [ -f "$config" ] || exit 2
+    [ ! -s "$config" ] || exit 1
+    [ "$(stat -c %a "$config")" = 600 ] || exit 1
+    [ "$(stat -c %a "${config%/*}")" = 700 ] || exit 1
+    cat "INVENTORY_RESPONSE" ;;
   *) exit 1 ;;
 esac
-'''.replace('CALL_LOG', str(temp / 'log')))
+'''.replace('CALL_LOG', str(temp / 'log'))
+                .replace('INVENTORY_RESPONSE', str(temp / 'inventory-response')))
             wget.chmod(0o755)
             helper.write_text(source.replace('/usr/bin/wget', str(wget))
                               .replace('/var/run/zabbix-api-request', directory)
                               .replace('/var/run/zabbix-api', directory))
-            result = subprocess.run(['sh', str(helper)], text=True, capture_output=True, check=True)
+            result = subprocess.run(['sh', str(helper)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout)
             self.assertEqual(result.stdout, '--nodes--\n{"node":"test"}\n--pods--\nnull\n'
-                                            '--inventory--\nkube_node_info{node="sample"} 1\n')
-            calls = (temp / 'log').read_text().splitlines()
-            self.assertEqual(len(calls), 3)
-            self.assertEqual(sum(line.startswith('https://kubernetes.default.svc/apis/metrics.k8s.io/v1beta1/')
-                                 and line.endswith('/ca.crt') for line in calls), 2)
-            self.assertTrue(any('/metrics?resources=' in line and '|/dev/null|' in line
-                                and line.endswith('/metrics.crt') for line in calls))
+                                            '--inventory--\n' + retained)
+            call_lines = (temp / 'log').read_text().splitlines()
+            self.assertEqual(len(call_lines), 3)
+            calls = {url: (Path(config), ca) for url, config, ca in
+                     (line.split('|') for line in call_lines)}
+            api = 'https://kubernetes.default.svc/apis/metrics.k8s.io/v1beta1/'
+            nodes_config, nodes_ca = calls[api + 'nodes']
+            self.assertEqual(nodes_ca, str(temp / 'ca.crt'))
+            self.assertEqual(calls[api + 'pods'], (nodes_config, nodes_ca))
+            inventory_config, inventory_ca = calls[
+                'https://zabbix-kube-state-metrics.zabbix.svc:8080/metrics?'
+                'resources=nodes,namespaces,pods,replicasets,jobs']
+            self.assertEqual(inventory_ca, '/var/lib/zabbix/ssl/ssl_ca/metrics.crt')
+            self.assertNotEqual(inventory_config, nodes_config)
+            self.assertEqual(inventory_config.parent, nodes_config.parent)
+            self.assertEqual(inventory_config.parent.parent, temp)
             self.assertEqual(list(temp.glob('request.*')), [])
             for flag in ('--no-proxy', '--max-redirect=0', '--no-netrc'):
                 self.assertIn(flag, source)

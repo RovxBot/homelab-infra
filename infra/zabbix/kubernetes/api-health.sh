@@ -30,6 +30,8 @@ wget_once() {
         --no-cookies --no-cache --tries=1 --timeout=3 --max-redirect=0 "$@"
 }
 if [ "$endpoint" = metrics ]; then
+    inventory_config="$request_dir/wget-inventory.conf"
+    : >"$inventory_config" || fail
     fetch_metrics() (
         ulimit -f 512 || exit 1
         wget_once --config="$config" --ca-certificate=/var/run/zabbix-api/ca.crt \
@@ -41,7 +43,7 @@ if [ "$endpoint" = metrics ]; then
         # Only selected inventory is passed to Zabbix. The marker preserves
         # Wget's status across the POSIX pipeline. Never send the API token here.
         {
-            wget_once --config=/dev/null \
+            wget_once --config="$inventory_config" \
                 --ca-certificate=/var/lib/zabbix/ssl/ssl_ca/metrics.crt \
                 --output-document=- \
                 'https://zabbix-kube-state-metrics.zabbix.svc:8080/metrics?resources=nodes,namespaces,pods,replicasets,jobs' \
