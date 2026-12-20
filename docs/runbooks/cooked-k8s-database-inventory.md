@@ -43,14 +43,14 @@ Trivy 0.77.0 ran registry-based scans for linux/amd64 on 20 December 2026 with a
 | ID | Critical | High | Findings and disposition |
 | --- | ---: | ---: | --- |
 | A | 23 (20) | 236 (149) | First priority with the active incident. Fixable critical records include Go runtime, OpenSSL, GnuTLS and Perl packages. Move the workload off PG14 under #2642. |
-| B | 2 (2) | 200 (200) | Fixable critical CVE-2025-68121 (gosu runtime) and CVE-2026-144304 (certifi). Prioritize unsupported 8.0 under #2644. |
+| B | 2 (2) | 200 (200) | Fixable critical CVE-2025-68121 (gosu runtime) and CVE-2026-144304 (certifi). Prioritize unsupported 8.0 under #2644. The 8.4.13.1 candidate at `sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac` scanned at 2 critical and 46 high, all listed as fixable. Both critical IDs remain. |
 | C | 2 (2) | 46 (46) | Same two fixable critical IDs as B. Confirm applicability and qualify a patched 9.7 image under #2643. |
 | D | 4 (1) | 127 (37) | Fixable critical CVE-2025-68121 in gosu. Verify a patched 17.x rebuild under #2643. |
-| E | 1 (1) | 70 (70) | Fixable critical CVE-2025-68121 in gosu. The current PG15.20 Alpine tag index is `sha256:9f9b6c9c97a79617de42441adbb44f5723c6dcc3d42855f4166cad35c0a98fee`. Scan before proposing a pin. |
+| E | 1 (1) | 70 (70) | Fixable critical CVE-2025-68121 in gosu. The current PG15.20 Alpine tag index is `sha256:9f9b6c9c97a79617de42441adbb44f5723c6dcc3d42855f4166cad35c0a98fee`. This candidate scanned at 1 critical and 39 high, all listed as fixable. The Go critical remains. Trivy reported missing advisory details for CVE-2026-155441 on both Wger image scans. |
 | F | 0 | 9 (9) | BusyBox package findings CVE-2026-124747, CVE-2026-140044 and CVE-2026-38754. Track a patched 8.12 build under #2643. |
 | G, H | unknown | unknown | Trivy does not support OS vulnerability analysis for these CentOS Stream 9 images. The pinned image RPM databases identify postgresql-server 15.19-1.module_el9+1446+dd47b873 on both operands. Use vendor/StackRox CVE coverage and confirm running version at qualification. |
 
-No unrelated database migration was initiated. Schedule any later maintenance around [Talos/Kubernetes #2639](https://github.com/RovxBot/homelab-infra/issues/2639).
+Fleet remediation remains in planning. Schedule later maintenance around [Talos/Kubernetes #2639](https://github.com/RovxBot/homelab-infra/issues/2639).
 
 ## Immich PostgreSQL 19 candidates
 
