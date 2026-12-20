@@ -6,6 +6,7 @@ from pathlib import Path
 
 from build_infrastructure_profile import uid
 from build_kubernetes_profile import serialize
+import stackrox_security
 
 TEMPLATE = 'Homelab Security - StackRox'
 GROUP = 'Templates/Homelab'
@@ -240,7 +241,7 @@ def triggers():
                   f'{fresh(source)} and {last(source)}>=2', 'INFO')
 
 
-def build():
+def build(*, security_operations=False):
     template = {
         'uuid': uid(TEMPLATE), 'template': TEMPLATE, 'name': TEMPLATE,
         'description': 'Operational health from Central. Use existing Kubernetes deployment telemetry alongside this template.',
@@ -256,16 +257,33 @@ def build():
             for name, labels in MAPS.values()
         ],
     }
+    problems = list(triggers())
+    if security_operations:
+        template['macros'].append({
+            'macro': stackrox_security.REPORT_TOKEN, 'type': 'SECRET_TEXT',
+            'description': 'Dedicated scoped StackRox Security Operations token',
+        })
+        for source in stackrox_security.SOURCES:
+            template['items'].extend(stackrox_security.items(source, URL, TIMESTAMP))
+        for name, labels in stackrox_security.VALUE_MAPS.items():
+            template['valuemaps'].append({
+                'uuid': uid(name), 'name': name,
+                'mappings': [{'value': str(code), 'newvalue': label}
+                             for code, label in enumerate(labels)],
+            })
+        problems.extend(stackrox_security.triggers(TEMPLATE))
     return {'zabbix_export': {'version': '8.0',
                               'template_groups': [{'uuid': uid('group'), 'name': GROUP}],
-                              'templates': [template], 'triggers': list(triggers())}}
+                              'templates': [template], 'triggers': problems}}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--security-operations', action='store_true',
+                        help='Include the separately approved Security Operations reporting')
     args = parser.parse_args()
-    args.output.write_text(serialize(build()), encoding='utf-8')
+    args.output.write_text(serialize(build(security_operations=args.security_operations)), encoding='utf-8')
 
 
 if __name__ == '__main__':
