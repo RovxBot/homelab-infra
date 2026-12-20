@@ -13,7 +13,7 @@ data:
   REDIS_HOSTNAME: "immich-redis"
   REDIS_PORT: "6379"
   # Immich settings
-  UPLOAD_LOCATION: "/usr/src/app/upload"
+  IMMICH_MEDIA_LOCATION: "/data"
   IMMICH_MACHINE_LEARNING_URL: "http://immich-machine-learning:3003"
   # Timezone
   TZ: "Australia/Melbourne"
