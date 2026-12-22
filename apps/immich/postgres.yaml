@@ -29,6 +29,15 @@ spec:
       containers:
         - name: postgres
           image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+          # A missing or incorrect restore must never fall through to initdb.
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              if [ "$(cat "$PGDATA/PG_VERSION" 2>/dev/null)" != 19 ]; then
+                echo "Expected a PostgreSQL 19 cluster on the upgraded claim" >&2
+                exit 1
+              fi
+              exec /usr/local/bin/immich-docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
