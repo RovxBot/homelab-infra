@@ -1,6 +1,7 @@
 """Guard the additive storage and isolated workload for WotLK MySQL staging."""
 
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -34,6 +35,72 @@ class BenchmarkTests(unittest.TestCase):
         for bad in ("11\t1000000000", "11\t1000000000\n11\t3000000000"):
             with self.assertRaises(benchmark.Stop):
                 benchmark.commit([bad], 2)
+
+
+class VerifierServiceTests(unittest.TestCase):
+    pod = dict(metadata=dict(name=benchmark.VERIFIER, uid="verifier-uid",
+                             labels={benchmark.VERIFIER_LABEL: "restore"}),
+               status=dict(podIPs=[dict(ip="192.0.2.1"), dict(ip="2001:db8::1")]))
+
+    def check(self, *slices, services=()):
+        resources = {"services": {"items": list(services)}, "endpointslices": {"items": list(slices)}}
+        benchmark.no_service(resources.__getitem__, self.pod)
+
+    def test_null_and_empty_endpoints(self):
+        for endpoints in (None, []):
+            with self.subTest(endpoints=endpoints):
+                self.check(dict(endpoints=endpoints))
+
+    def test_unrelated_endpoints(self):
+        self.check(dict(endpoints=[dict(addresses=["192.0.2.2"],
+                                        targetRef=dict(name="other", uid="other-uid")),
+                                   dict(addresses=["192.0.2.3"])]))
+
+    def test_verifier_address_is_rejected(self):
+        for address in ("192.0.2.1", "2001:db8::1"):
+            with self.subTest(address=address), self.assertRaisesRegex(benchmark.Stop, "exposes it"):
+                self.check(dict(endpoints=None), dict(endpoints=[dict(addresses=[address])]))
+
+    def test_verifier_target_ref_is_rejected_by_name_or_uid(self):
+        for ref in (dict(name=benchmark.VERIFIER), dict(uid="verifier-uid")):
+            with self.subTest(ref=ref), self.assertRaisesRegex(benchmark.Stop, "exposes it"):
+                self.check(dict(endpoints=[dict(addresses=["192.0.2.2"], targetRef=ref)]))
+
+    def test_matching_service_is_rejected_with_no_endpoints(self):
+        with self.assertRaisesRegex(benchmark.Stop, "Service selects staging"):
+            self.check(dict(endpoints=None), services=[dict(spec=dict(selector=self.pod["metadata"]["labels"]))])
+
+    def test_malformed_endpoint_collections_are_rejected(self):
+        malformed_slices = [{}, None] + [dict(endpoints=value) for value in ({}, "", False, 0, [None])]
+        for endpoint_slice in malformed_slices:
+            with self.subTest(endpoint_slice=endpoint_slice), \
+                    self.assertRaisesRegex(benchmark.Stop, "EndpointSlice"):
+                self.check(endpoint_slice)
+        for items in (None, {}, ""):
+            with self.subTest(items=items), self.assertRaisesRegex(benchmark.Stop, "EndpointSlice list"):
+                resources = {"services": dict(items=[]), "endpointslices": dict(items=items)}
+                benchmark.no_service(resources.__getitem__, self.pod)
+
+    def test_malformed_endpoint_fields_are_rejected(self):
+        for endpoint in ({}, dict(addresses="192.0.2.1"), dict(addresses=[]),
+                         dict(addresses=[None]), dict(addresses=["192.0.2.2"], targetRef=None),
+                         dict(addresses=["192.0.2.2"], targetRef=dict(uid=123))):
+            with self.subTest(endpoint=endpoint), self.assertRaisesRegex(benchmark.Stop, "EndpointSlice"):
+                self.check(dict(endpoints=[endpoint]))
+
+    def test_unexpected_error_names_check_and_omits_exception_details(self):
+        def get(_kind):
+            raise TypeError("private response contents")
+
+        args = ["guard", "--context", "test", "--static", "--check-storage", "verifier",
+                "--claim", benchmark.STATIC_CLAIM, "--claim-uid", "claim-uid",
+                "--pod", benchmark.VERIFIER, "--pod-uid", "verifier-uid"]
+        with patch.object(sys, "argv", args), patch.object(
+            benchmark.Staging, "verify", side_effect=lambda **_: benchmark.no_service(get, self.pod)
+        ), self.assertRaises(SystemExit) as error:
+            benchmark.main()
+        self.assertRegex(str(error.exception), r"^Benchmark stopped on unexpected staging evidence "
+                         r"in no_service \(line \d+, TypeError\)$")
 
 
 class StaticRestoreTests(unittest.TestCase):

@@ -64,6 +64,8 @@ lh replicas -l "longhornvolume=$V" >"$D/replicas.json"
 
 The verifier guard checks the Cilium agent's realized ingress and egress denies, no Service selection or EndpointSlice membership, the CSI attachment on the Pod node, healthy Longhorn state and three independent running replicas mapped to engine RW entries. Check startup logs privately for completed InnoDB recovery and ready-for-connections. If crash recovery ran, require the matching completion and inspect warnings. Stop on corruption, forced recovery, unexpected initialization, upgrade, or errors. Record the engine's `lastRestoredBackup` if populated. Longhorn can clear that field when restarting an already restored engine. The persistent `fromBackup` must still match the approved backup URL byte for byte.
 
+An EndpointSlice with a null or empty endpoint list contributes no endpoints. Malformed EndpointSlice evidence stops the guard. Unexpected errors report the failing check and exception type without printing the raw error or API response. Require a successful guard receipt before continuing to SQL verification.
+
 ```bash
 { printf 'set -- %q\n' "${EXPECTED:?}"; cat scripts/wotlk_mysql_verify_restore.sh; } |
   k -n wotlk exec -i "$POD" -c mysql -- bash -s >"$D/inventory.checked"
