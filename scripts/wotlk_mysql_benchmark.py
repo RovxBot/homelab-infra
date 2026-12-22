@@ -7,11 +7,13 @@ from pathlib import Path
 import re
 import sys
 import time
+from traceback import walk_tb
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
 from scripts.wotlk_mysql_migration import (
-    GIB, IMAGE, LH, NEW, OLD, SOCKET_ONLY, Cluster, Stop, bound, controller, name, require, run,
+    GIB, IMAGE, LH, NEW, OLD, SOCKET_ONLY, Cluster, Stop, bound, controller, endpoint_slice_entries,
+    name, require, run,
 )
 
 
@@ -252,7 +254,7 @@ def no_service(get, pod):
             and all(not (addresses & set(ep["addresses"]))
                     and ep.get("targetRef", {}).get("name") != name(pod)
                     and ep.get("targetRef", {}).get("uid") != pod["metadata"]["uid"]
-                    for sl in get("endpointslices")["items"] for ep in sl["endpoints"]),
+                    for _, ep in endpoint_slice_entries(get)),
             "a Service selects staging or an EndpointSlice exposes it")
 
 
@@ -557,8 +559,13 @@ def main():
         else:
             report = benchmark(target, args.clients, args.transactions, args.warmup)
         print(json.dumps(report, indent=2))
-    except (Stop, KeyError, ValueError, IndexError, TypeError, OSError) as error:
-        sys.exit(str(error) if isinstance(error, Stop) else "Benchmark stopped on unexpected staging evidence")
+    except Stop as error:
+        sys.exit(str(error))
+    except (AttributeError, KeyError, ValueError, IndexError, TypeError, OSError) as error:
+        check, line = [(frame.f_code.co_name, line) for frame, line in walk_tb(error.__traceback__)
+                       if frame.f_globals is globals() and not frame.f_code.co_name.startswith("<")][-1]
+        sys.exit(f"Benchmark stopped on unexpected staging evidence in {check} (line {line}, "
+                 f"{type(error).__name__})")
 
 
 if __name__ == "__main__":
