@@ -1,5 +1,4 @@
-# Only the two API health requests retained by the cluster-state profile.
-# Explicitly projected into only the server; it cannot read objects.
+# Projected only into the server. Health checks and bulk resource metrics.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -14,6 +13,9 @@ metadata:
 rules:
   - nonResourceURLs: [/livez, /readyz]
     verbs: [get]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [list]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

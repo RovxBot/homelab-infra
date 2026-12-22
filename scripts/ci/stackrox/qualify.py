@@ -26,6 +26,8 @@ OTHER = "system:serviceaccount:stackrox:qualification-writer"
 GUARD = "stackrox-pods"
 HARDENING = "platform-pod-standards-require-runtime-hardening"
 CA_HASH = "app.stackrox.io/config-hash"
+DS_GENERATION = "deprecated.daemonset.template.generation"
+POD_GENERATION = "pod-template-generation"
 
 
 def source(work, repository, commit):
@@ -85,7 +87,40 @@ def render(work):
     images = {c["image"] for d in workloads for key in ("containers", "initContainers")
               for c in d["spec"]["template"]["spec"].get(key, [])}
     assert images == set(pins.values()), "Rendered operand images differ from Flux pins"
+    check_enrollment(workloads, docs)
     return output
+
+
+def check_enrollment(workloads, docs):
+    expected = {
+        "sensor": {"sensor": ("750m", "2Gi", "2", "4Gi")},
+        "admission-control": {"admission-control": ("50m", "128Mi", "250m", "512Mi")},
+        "collector": {"collector": ("60m", "384Mi", "750m", "1Gi"),
+                      "compliance": ("60m", "384Mi", "500m", "512Mi")},
+    }
+    operands = {d["metadata"]["name"]: d for d in workloads if d["metadata"]["name"] in expected}
+    assert set(operands) == set(expected)
+    for name, workload in operands.items():
+        pod = workload["spec"]["template"]["spec"]
+        assert workload["kind"] == ("DaemonSet" if name == "collector" else "Deployment")
+        assert workload["spec"].get("replicas") == (None if name == "collector" else 1)
+        assert not pod.get("overhead") and not pod.get("resources")
+        containers = {c["name"]: c["resources"] for c in pod["containers"]}
+        assert set(containers) == set(expected[name])
+        for container, (cpu, memory, cpu_limit, memory_limit) in expected[name].items():
+            assert containers[container] == {"requests": {"cpu": cpu, "memory": memory},
+                                             "limits": {"cpu": cpu_limit, "memory": memory_limit}}
+        init = {c["name"]: c["resources"] for c in pod.get("initContainers", [])}
+        assert init == ({"crs": {"requests": {"cpu": "400m", "memory": "200Mi"},
+                               "limits": {"cpu": "1000m", "memory": "1Gi"}}} if name == "sensor" else {})
+    webhook, = (d for d in docs if d["kind"] == "ValidatingWebhookConfiguration")
+    hook, = webhook["webhooks"]
+    assert hook["name"] == "k8sevents.stackrox.io" and hook["failurePolicy"] == "Ignore"
+    rule, = hook["rules"]
+    assert rule["operations"] == ["CONNECT"]
+    assert hook["clientConfig"]["service"]["path"] == "/events"
+    assert not any(d["kind"] in {"MutatingWebhookConfiguration", "HorizontalPodAutoscaler"} for d in docs)
+    print("Rendered enrollment at eight nodes: 1760m/8320Mi requests; 12250m/16896Mi limits")
 
 
 def admission_shapes(work, rendered):
@@ -116,12 +151,16 @@ def change(document, path, value):
 
 
 def corpus(documents):
-    ds, = (d for d in documents if d["kind"] == "DaemonSet")
-    assert ds["metadata"]["name"] == "collector"
-    pods = {d["metadata"]["labels"]["app"]: d for d in documents if d["kind"] == "Pod"}
-    assert set(pods) == {"collector", "central", "central-db", "central-worker", "config-controller",
+    ds, rolled_ds = (d for d in documents if d["kind"] == "DaemonSet")
+    assert all(d["metadata"]["name"] == "collector" for d in (ds, rolled_ds))
+    assert [d["metadata"]["annotations"][DS_GENERATION] for d in (ds, rolled_ds)] == ["1", "2"]
+    collector, rolled_pod = (d for d in documents if d["kind"] == "Pod"
+                             and d["metadata"]["labels"]["app"] == "collector")
+    assert [d["metadata"]["labels"][POD_GENERATION] for d in (collector, rolled_pod)] == ["1", "2"]
+    pods = {d["metadata"]["labels"]["app"]: d for d in documents
+            if d["kind"] == "Pod" and d["metadata"]["labels"]["app"] != "collector"}
+    assert set(pods) == {"central", "central-db", "central-worker", "config-controller",
                          "scanner-v4-db", "scanner-v4-indexer", "scanner-v4-matcher", "sensor", "admission-control"}
-    collector = pods.pop("collector")
     central = pods["central"]
     cases = []
 
@@ -145,14 +184,15 @@ def corpus(documents):
     add("operator-reconcile", ds, OPERATOR, "pass", operation="UPDATE", old=ds, exception=True)
     ds_ca = ("spec", "template", "metadata", "annotations", CA_HASH)
     pod_ca = ("metadata", "annotations", CA_HASH)
-    add("operator-ca-rotation", change(ds, ds_ca, "a" * 64), OPERATOR, "pass",
+    add("operator-ca-rotation", rolled_ds, OPERATOR, "pass",
         operation="UPDATE", old=ds, exception=True)
-    add("daemon-invalid-ca-hash", change(ds, ds_ca, "invalid"), OPERATOR)
+    add("daemon-invalid-ca-hash", change(ds, ds_ca, "invalid"), OPERATOR, hardening="fail")
     add("daemon-missing-ca-hash", change(ds, ds_ca[:-1], {
         k: v for k, v in ds["spec"]["template"]["metadata"]["annotations"].items() if k != CA_HASH
-    }), OPERATOR)
+    }), OPERATOR, hardening="fail")
     add("daemon-status", ds, DAEMON, None, operation="UPDATE", old=ds, subresource="status")
     add("collector-create", collector, DAEMON, "pass")
+    add("collector-create-after-rollout", rolled_pod, DAEMON, "pass")
     add("collector-new-ca-hash", change(collector, pod_ca, "a" * 64), DAEMON, "pass")
     add("collector-invalid-ca-hash", change(collector, pod_ca, "invalid"), DAEMON)
     add("collector-ca-hash-label", change(
@@ -223,10 +263,28 @@ def corpus(documents):
     ):
         add("daemon-" + name, change(ds, ("spec", "template", "metadata") + path, value), OPERATOR)
         add("pod-" + name, change(collector, ("metadata",) + path, value), DAEMON)
-    add("legacy-daemon-generation", change(ds, ("metadata", "annotations", "deprecated.daemonset.template.generation"), "1"),
-        OPERATOR)
+    daemon_generation = ("metadata", "annotations", DS_GENERATION)
+    pod_generation = ("metadata", "labels", POD_GENERATION)
+    add("daemon-missing-generation", change(ds, daemon_generation[:-1], {
+        k: v for k, v in ds["metadata"]["annotations"].items() if k != DS_GENERATION
+    }), OPERATOR, hardening="fail")
+    add("daemon-wrong-initial-generation", change(ds, daemon_generation, "2"), OPERATOR, hardening="fail")
+    add("daemon-invalid-generation", change(rolled_ds, daemon_generation, "02"), OPERATOR,
+        operation="UPDATE", old=ds, hardening="skip")
+    add("daemon-generation-overflow", change(rolled_ds, daemon_generation, "9223372036854775808"),
+        OPERATOR, operation="UPDATE", old=ds, hardening="skip")
+    add("daemon-template-generation-label", change(
+        ds, ("spec", "template", "metadata", "labels", POD_GENERATION), "1"), OPERATOR, hardening="fail")
+    add("collector-missing-generation", change(collector, pod_generation[:-1], {
+        k: v for k, v in collector["metadata"]["labels"].items() if k != POD_GENERATION
+    }), DAEMON)
+    add("collector-invalid-generation", change(collector, pod_generation, "01"), DAEMON)
+    add("collector-generation-overflow", change(collector, pod_generation, "9223372036854775808"), DAEMON)
+    add("collector-update-generation", change(scheduled, pod_generation, "2"), OTHER,
+        operation="UPDATE", old=scheduled)
     add("daemon-surge", change(ds, ("spec", "updateStrategy", "rollingUpdate", "maxSurge"), 1), OPERATOR)
     add("daemon-selector", change(ds, ("spec", "selector", "matchLabels", "service"), "other"), OPERATOR)
+    add("daemon-revision-history", change(ds, ("spec", "revisionHistoryLimit"), 11), OPERATOR, hardening="fail")
     add("collector-owner-forged", change(collector, ("metadata", "ownerReferences", 0, "apiVersion"), "other/v1"), DAEMON)
     add("collector-owner-missing", change(collector, ("metadata", "ownerReferences"), []), DAEMON)
     add("collector-token-projection", change(
@@ -303,6 +361,7 @@ def evaluate(work, cases):
         [work / "evaluate", FOUNDATION / "guard.yaml", target, FOUNDATION / "collector-exception.yaml"],
         input="".join(json.dumps(case) + "\n" for case, *_ in cases), text=True,
     )
+    print("Pinned Kyverno webhook accepted the Collector PolicyException without warnings")
     (work / "results.jsonl").write_text(responses)
     def statuses(results, name):
         return [rule["Status"] for rule in results.get(name, [])]
@@ -317,7 +376,8 @@ def evaluate(work, cases):
         if (statuses(active, GUARD) != expected_guard or statuses(staged, GUARD) != expected_guard
                 or excepted != exception
                 or any(rule["Excepted"] for rule in staged.get(GUARD, []))
-                or (active_hardening and statuses(active, HARDENING) != [active_hardening])):
+                or (active_hardening and statuses(active, HARDENING) != [active_hardening])
+                or (active_hardening and not exception and statuses(staged, HARDENING) != [active_hardening])):
             failures.append(case["name"])
     if failures:
         raise SystemExit(f"{len(failures)} case(s) differed from expectations: {', '.join(failures)}. See {work}/results.jsonl")

@@ -58,6 +58,8 @@ KYVERNO_PATHS = ('infra/kyverno/', 'infra/kyverno-policies/',
 COMPONENT_SCRIPT_PATHS = {
     'test_zabbix*.py': {
         'scripts/zabbix/build_kubernetes_profile.py',
+        'scripts/zabbix/kubernetes_utilisation.js',
+        'scripts/tests/test_zabbix_utilisation.py',
         'scripts/zabbix/build_infrastructure_profile.py',
         'scripts/zabbix/build_kyverno_profile.py',
         'scripts/zabbix/build_private_dns_profile.py',
@@ -78,6 +80,9 @@ COMPONENT_SCRIPT_PATHS = {
         'scripts/tests/fixtures/zabbix/infrastructure_sources.py',
         'scripts/tests/fixtures/zabbix/qualify_infrastructure.py',
         'scripts/zabbix/build_stackrox_profile.py',
+        'scripts/zabbix/stackrox_security.py',
+        'scripts/zabbix/build_security_operations_dashboard.py',
+        'scripts/tests/test_zabbix_security_operations.py',
         'scripts/tests/fixtures/zabbix/qualify_stackrox.py',
         'scripts/tests/test_zabbix_stackrox.py',
         'scripts/zabbix/build_access_bundle.py',
