@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wotlk-mysql-staging-config
+data:
+  zz-staging.cnf: |
+    [mysqld]
+    innodb_buffer_pool_size = 3G
+    innodb_flush_log_at_trx_commit = 1
+    sync_binlog = 1
+    log_bin = binlog
+    innodb_doublewrite = ON
+    binlog_expire_logs_seconds = 86400
+    max_binlog_size = 256M
