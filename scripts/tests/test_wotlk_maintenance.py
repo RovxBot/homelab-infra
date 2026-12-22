@@ -24,12 +24,11 @@ def resources(path, kind):
 
 
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_game_writers_restored_with_registration_security_hold_and_staging_offline(self):
+    def test_game_writers_restored_with_registration_security_hold(self):
         for path, kind, expected in (
             ("apps/wotlk", "Deployment", {"wotlk-authserver": 1, "wotlk-worldserver": 1}),
             ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
-            ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 0}),
         ):
             with self.subTest(path=path, kind=kind):
                 specs = resources(Path(path), kind)

@@ -533,8 +533,8 @@ def main():
     for key in ("pod", "pod-uid", "claim", "claim-uid"):
         parser.add_argument("--" + key)
     parser.add_argument("--static", action="store_true", help="use the approved #2644 static restore")
-    parser.add_argument("--check-storage", choices=("unbound", "detached", "verifier"),
-                        help="read-only preflight or running verifier check for the static restore")
+    parser.add_argument("--check-storage", choices=("unbound", "detached", "verifier", "staging"),
+                        help="read-only preflight or runtime check for the static restore")
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--transactions", type=int, default=2000, help="per client")
     parser.add_argument("--warmup", type=int, default=200, help="per client")
@@ -554,6 +554,9 @@ def main():
             report = target.check_detached(unbound=args.check_storage == "unbound")
         elif args.check_storage == "verifier":
             report = target.verify(verifier=True)
+        elif args.check_storage == "staging":
+            report = target.verify()
+            require_server(target)
         elif args.auction_exclusions:
             report = auction(target, json.loads(args.auction_exclusions.read_text()))
         else:

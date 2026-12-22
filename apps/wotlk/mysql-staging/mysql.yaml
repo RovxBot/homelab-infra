@@ -5,7 +5,7 @@ metadata:
   labels:
     homelab.cooked.beer/owner: sam
 spec:
-  replicas: 0
+  replicas: 1
   revisionHistoryLimit: 0
   strategy:
     type: Recreate
@@ -98,5 +98,4 @@ spec:
             name: wotlk-mysql-staging-config
         - name: data
           persistentVolumeClaim:
-            # Replace with the exact reviewed, independently restored claim in the activation PR.
-            claimName: wotlk-mysql-staging-unprovisioned
+            claimName: wotlk-mysql-staging-20261222

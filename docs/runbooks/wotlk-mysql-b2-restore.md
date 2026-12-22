@@ -6,11 +6,15 @@
 
 The owner restored existing B2 backup `system-backup-3da929b2a7834ac5` from production volume `pvc-95171bd8-4907-4f53-8442-ea0ac206addc`. The verified snapshot timestamp is `2026-12-20T04:17:48Z`. The backup completed at `2026-12-20T06:24:26Z` with 100% progress and no error. The restored volume `wotlk-mysql-staging-20261222`, UID `37e8926a-8395-4e0c-9fb3-caf3ff5cd866`, completed its restore at `2026-12-22T13:23:29Z`. The exact private B2 URL matched. It was detached and unbound with 20 GiB capacity and 11,316,236,288 allocated bytes. Longhorn reported V1, disk selector `wotlk-mysql`, data locality disabled, encryption false and an empty recurring job selector. Its replicas on metal0, metal6 and metal7 had healthy timestamps, empty failure timestamps and were stopped while detached. [Qualification record](https://github.com/RovxBot/homelab-infra/issues/2644)
 
-Post-merge verification for [#2668](https://github.com/RovxBot/homelab-infra/pull/2668) at `e5e80cb4f651a2f62e487481823e91668b342e55` confirmed the staging Deployment and its sole ReplicaSet reference `wotlk-mysql-staging-unprovisioned` and the dedicated ConfigMap. No staging pods were running. Production MySQL, Authserver and Worldserver were healthy with zero restarts. The static binding and socket validation below are pending owner approval and execution. [Merged commit](https://github.com/RovxBot/homelab-infra/commit/e5e80cb4f651a2f62e487481823e91668b342e55)
+The owner accepted the independent restore qualification on 23 December 2026 ACDT after PR #2673 merged at `21d9e978e2aada4cf10d54f33a0026b5051f5f85`. The 20 GiB RWO static PV and PVC bound with Retain. The verifier on metal7 passed realized Cilium deny-all, Service and EndpointSlice exclusion, CSI attachment and three healthy RW replicas on metal0, metal6 and metal7. MySQL 8.0.46 completed InnoDB initialization and XA recovery with port 0. Source UUID, full durability, disabled events and replication, and root and application socket authentication passed. Native `CHECK TABLE` passed for all 528 base tables (auth 28, characters 144, playerbots 30, world 326). The exact current production base-table inventory matched. The owner accepted that inventory in place of continuous historical DDL evidence for this staging restore only. Historical schema continuity and row equality remain unverified. [Owner acceptance and runtime evidence](https://github.com/RovxBot/homelab-infra/issues/2644#issuecomment-7972010207)
+
+Socket shutdown was requested at 23:26:42Z on 22 December. The owner transcript recorded `Shutdown complete` at 23:26:44Z and the saved Pod termination JSON recorded Succeeded/Completed, exit 0 and zero restarts. The `mysqladmin` exec returned 137. The completed verifier was later absent and its removal mechanism is unverified. A later redirect may have truncated the local shutdown log. The original transcript and saved termination JSON preserve the evidence. The final detached guard passed with the PV and PVC still Bound, and production MySQL, Authserver and Worldserver were Ready with zero restarts. The verifier deny-all policy was retained. [Shutdown and detach evidence](https://github.com/RovxBot/homelab-infra/issues/2644#issuecomment-7972010207)
 
 ### Preflight and prebind after owner approval
 
-Use the reviewed checkout, the explicit approved Kubernetes context `CTX`, and a new private directory `D` on the approved encrypted vault verified as described in [Prepare the private evidence](#prepare-the-private-evidence). Set `EXPECTED` from the independently verified source MySQL UUID and put the reviewed capture-era sorted schema and base-table inventory in `$D/baseline`. Establish the inventory from capture-era evidence or a verified inventory with continuous DDL coverage back through the snapshot. Stop if that evidence is missing. Keep receipts, logs, URLs, UUID of the MySQL instance, inventory and stderr in the vault. Run each gate separately. Stop on any error.
+These prebind and verifier steps record the qualification procedure. For the already qualified static claim, proceed to [post-merge runtime acceptance](#post-merge-runtime-acceptance).
+
+Use the reviewed checkout, the explicit approved Kubernetes context `CTX`, and a new private directory `D` on the approved encrypted vault verified as described in [Prepare the private evidence](#prepare-the-private-evidence). Set `EXPECTED` from the independently verified source MySQL UUID and put the reviewed sorted schema and base-table inventory in `$D/baseline`. Require capture-era evidence or a verified inventory with continuous DDL coverage back through the snapshot unless the owner approves a staging-only exception. Keep receipts, logs, URLs, UUID of the MySQL instance, inventory and stderr in the vault. Run each gate separately. Stop on any error outside the shutdown handling below.
 
 Use the regular gap between backups and confirm no running or scheduled-during-the-window SystemBackup, volume backup, restore, rebuild or maintenance will affect the operation. Check expected production workloads before and after. The storage guard checks the exact B2 readback and the live production StatefulSet, Pod, PVC, PV and Longhorn identities. It examines volume labels, selectors and the default recurring-job group. A default membership with an empty group is acceptable. A job in that group, or any inherited job membership, is a stop condition. Resolve discrepancies through owner review without modifying shared settings or schedules. [Longhorn recurring jobs](https://longhorn.io/docs/1.13.1/snapshots-and-backups/scheduling-backups-and-snapshots/)
 
@@ -79,38 +83,149 @@ Successful validation includes the pinned server version, expected server UUID, 
 
 ### Shut down and confirm detach before staging activation
 
-Use the approved Pod UID and socket shutdown. Capture evidence before removing the terminated Pod. Confirm `Shutdown complete` and exit code zero, then remove only that Pod with UID and resourceVersion preconditions. Keep the PV, PVC and restored Longhorn volume. Retain the verifier deny policy through detach. Once the owner approves removing the verifier policy, it can be removed by its creation UID using the same precondition procedure. Recheck production binding, Ready state and restarts.
+Check whether the approved verifier still exists using `k -n wotlk get "pod/$POD" --ignore-not-found -o name`. Successful empty output means it is absent. An API error stops the gate. If it is running, use the approved Pod UID and socket shutdown. Skip the shutdown request if it has already completed. Exec exit 137 during shutdown can occur when the container exits while the client is still attached. Require independent proof of clean server termination for both exit 0 and exit 137. Any other exec exit status stops the gate.
 
 ```bash
 storage_guard --check-storage verifier --pod "$POD" --pod-uid "$POD_UID" >"$D/pre-shutdown.json"
+shutdown_rc=0
 k -n wotlk exec "$POD" -c mysql -- sh -ec '
   MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqladmin --no-defaults --protocol=socket \
-    --socket=/tmp/verify.sock -uroot shutdown'
+    --socket=/tmp/verify.sock -uroot shutdown' || shutdown_rc=$?
+printf '%s\n' "$shutdown_rc" >"$D/mysqladmin-shutdown.exit"
+[[ $shutdown_rc == 0 || $shutdown_rc == 137 ]]
+```
+
+For a verifier still present, wait for Succeeded and capture logs and Pod status. Capture into temporary files first and preserve existing receipts. If the verifier disappears during polling or capture, recheck absence and use the saved-evidence procedure below. Remove the Pod only after verifying termination evidence against its approved UID. Retain the PV, PVC, Longhorn volume and verifier deny-all policy.
+
+```bash
 k -n wotlk wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$POD" --timeout=6m
-k -n wotlk logs "$POD" -c mysql >"$D/shutdown.log"
-grep -q 'Shutdown complete' "$D/shutdown.log"
-k -n wotlk get "pod/$POD" -o json >"$D/static-pod.stopped.json"
+(
+  capture=$(mktemp -d "$D/shutdown.XXXXXX")
+  trap 'rm -f "$capture/log" "$capture/pod.json"; rmdir "$capture"' EXIT
+  k -n wotlk logs "$POD" -c mysql >"$capture/log"
+  grep -q 'Shutdown complete' "$capture/log"
+  k -n wotlk get "pod/$POD" -o json >"$capture/pod.json"
+  ln "$capture/log" "$D/shutdown.log"
+  ln "$capture/pod.json" "$D/static-pod.stopped.json"
+)
 jq -e --arg uid "$POD_UID" '
   select(.metadata.uid==$uid and (.metadata.deletionTimestamp|not)
-    and .status.phase=="Succeeded" and .status.containerStatuses[0].state.terminated.exitCode==0)
+    and .status.phase=="Succeeded" and
+    any(.status.containerStatuses[]; .name=="mysql" and .restartCount==0
+        and .state.terminated.reason=="Completed" and .state.terminated.exitCode==0))
   | {apiVersion:"v1", kind:"DeleteOptions", preconditions:(.metadata|{uid,resourceVersion})}
 ' "$D/static-pod.stopped.json" >"$D/pod-delete.json"
 k delete --raw "/api/v1/namespaces/wotlk/pods/$POD" -f "$D/pod-delete.json" >"$D/pod-delete.receipt.json"
 k -n wotlk wait --for=delete "pod/$POD" --timeout=6m
+```
+
+If the completed verifier is already absent, skip log collection and deletion. Use the saved Pod termination JSON to verify the approved UID, Succeeded/Completed, exit 0 and zero restarts. Independently verify the corresponding `Shutdown complete` message from saved logs or the original transcript. Stop if either receipt is missing. Run the following detached gate in either case while staging is still at zero and recheck production binding, Ready state and restarts.
+
+```bash
+verifier=$(k -n wotlk get "pod/$POD" --ignore-not-found -o name)
+[[ -z $verifier ]]
 k -n longhorn-system wait --for=jsonpath='{.status.state}'=detached "volumes.longhorn.io/$V" --timeout=6m
-storage_guard --check-storage detached >"$D/final-detached.json"
+(set -o noclobber; storage_guard --check-storage detached >"$D/final-detached-recheck.json")
 k -n wotlk get pod -o json >"$D/workloads.after.json"
 ```
 
-Attach the reviewed shutdown, detach, production health and schema verification results to the activation review. Use a separate GitOps PR to set the staging Deployment to one replica with claim `wotlk-mysql-staging-20261222` and the same pinned MySQL 8.0 image. Use the exact PVC UID recorded above and the approved staging Pod UID for the benchmark.
+### Post-merge runtime acceptance
+
+Run after the reviewed activation PR merges and Flux reconciles. Use the approved `CTX`, the original private restore evidence directory `RESTORE_D`, and a fresh private vault directory `D`. Set `MERGED` to the approved merge SHA. Use the PVC UID from the original create receipt. Inspect the same Flux inventory as before activation and confirm production claim and StorageClass ownership. If Flux already applied a later revision, verify it includes the activation merge before proceeding.
 
 ```bash
-python3 -m scripts.wotlk_mysql_benchmark --context "$CTX" --static \
-  --pod "$STAGING_POD" --pod-uid "$STAGING_POD_UID" --claim "$V" --claim-uid "$CLAIM_UID" \
-  --clients 8 --transactions 2000 --warmup 200 >"$D/benchmark-80-baseline-8c-run1.json"
+source scripts/wotlk-b2-steps.sh
+V=wotlk-mysql-staging-20261222
+CLAIM_UID=$(jq -er --arg v "$V" 'select(.metadata.name==$v) | .metadata.uid | select(length>0)' \
+  "$RESTORE_D/static-pvc.created.json")
+k -n flux-system get kustomization.kustomize.toolkit.fluxcd.io wotlk-mysql-staging \
+  -o json >"$D/flux-staging.json"
+jq -e --arg rev "main@sha1:$MERGED" '
+  .metadata.generation as $generation |
+  .status.lastAppliedRevision==$rev and
+  any(.status.conditions[]; .type=="Ready" and .status=="True"
+      and .observedGeneration==$generation) and
+  any(.status.inventory.entries[]; .id=="wotlk_wotlk-mysql-data__PersistentVolumeClaim") and
+  any(.status.inventory.entries[]; .id=="_longhorn-wotlk-mysql-retain_storage.k8s.io_StorageClass")
+' "$D/flux-staging.json"
 ```
 
-## 22 December 2026 — MySQL 8.4 staging qualification
+```bash
+k -n wotlk rollout status deployment/wotlk-mysql-staging --timeout=10m
+verifier=$(k -n wotlk get "pod/$V-verify" --ignore-not-found -o name)
+[[ -z $verifier ]]
+k -n wotlk get ciliumnetworkpolicy "$V-verify-deny-all" -o json >"$D/verifier-deny-policy.json"
+k -n wotlk get pods -l homelab.cooked.beer/wotlk-mysql-staging=restore -o json >"$D/staging-pods.json"
+jq -e '
+  (.items | length)==1 and
+  (.items[0] | .status.phase=="Running" and
+    any(.status.conditions[]; .type=="Ready" and .status=="True") and
+    any(.status.containerStatuses[]; .name=="mysql" and .ready and .restartCount==0))
+' "$D/staging-pods.json"
+STAGING_POD=$(jq -er '.items[0].metadata.name' "$D/staging-pods.json")
+STAGING_POD_UID=$(jq -er '.items[0].metadata.uid' "$D/staging-pods.json")
+staging_guard() {
+  python3 -m scripts.wotlk_mysql_benchmark --context "$CTX" --static \
+    --pod "$STAGING_POD" --pod-uid "$STAGING_POD_UID" --claim "$V" --claim-uid "$CLAIM_UID" "$@"
+}
+staging_guard --check-storage staging >"$D/staging-accepted.json"
+jq -e --arg v "$V" '.restore_handle==$v and .replica_nodes==["metal0","metal6","metal7"]' \
+  "$D/staging-accepted.json"
+k -n wotlk logs "$STAGING_POD" -c mysql >"$D/staging-startup.log"
+```
+
+Confirm the recorded Pod node is approved, the actual image ID is the expected amd64 image for the pinned digest, and the logs show startup from the restored files, completed InnoDB startup and port 0. Stop on restarts, unexpected initialization, corruption, forced recovery or upgrade. The runtime guard checks the approved Pod and storage identities, Service and EndpointSlice exclusion, realized Cilium denies, CSI attachment, RW replicas and headroom, socket-only server, disabled events and replication, durability and COMMIT instrumentation. Confirm root version and source UUID plus application socket authentication. Set `EXPECTED` from the previously approved private UUID receipt.
+
+```bash
+k -n wotlk exec -i "$STAGING_POD" -c mysql -- bash -s -- "$EXPECTED" \
+  >"$D/staging-authentication.txt" <<'SQL_CHECK'
+set -euo pipefail
+test "$(cat /proc/1/comm)" = mysqld
+client=(mysql --no-defaults --protocol=socket -BN)
+identity=$(MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "${client[@]}" -uroot \
+  -e 'SELECT VERSION(), @@server_uuid, @@read_only, @@super_read_only')
+[[ $identity == '8.0.46'$'\t'"$1"$'\t0\t0' ]]
+[[ -n $MYSQL_USER && $MYSQL_USER != root && -n $MYSQL_PASSWORD ]]
+for db in acore_auth acore_characters acore_playerbots acore_world; do
+  account=$(MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
+    -e "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1), DATABASE()")
+  [[ $account == "$MYSQL_USER"$'\t'"$db" ]]
+  printf '%s authentication passed\n' "$db"
+done
+SQL_CHECK
+
+production_health() {
+  for app in wotlk-mariadb wotlk-authserver wotlk-worldserver; do
+    k -n wotlk get pods -l "app=$app" -o json |
+      jq -e '(.items | length)==1 and (.items[0] |
+        (.metadata.deletionTimestamp | not) and
+        any(.status.conditions[]; .type=="Ready" and .status=="True") and
+        (.status.containerStatuses | length)>0 and
+        all(.status.containerStatuses[]; .restartCount==0))' || return
+  done
+}
+production_health >"$D/production-before-baseline.txt"
+```
+
+### MySQL 8.0 baseline
+
+Run after independent runtime acceptance. Use only the guarded staging Pod and verify node CPU/memory headroom, actual replica filesystem headroom and the backup and maintenance window before each trial. The benchmark writes only disposable `wotlk_bench_*` schemas. Use the same node, replicas and settings across trials. Run each pair of `clients` (1, 8, 16) and `trial` (1, 2, 3) separately after checking headroom. Stop on guard failure, changed placement or resource pressure. Keep the reports private and record aggregate results in #2644.
+
+```bash
+clients=8
+trial=1
+staging_guard --check-storage staging >"$D/pre-baseline-${clients}c-run$trial.json"
+cmp "$D/staging-accepted.json" "$D/pre-baseline-${clients}c-run$trial.json"
+(set -o noclobber; staging_guard --clients "$clients" --transactions 2000 --warmup 200 \
+  >"$D/benchmark-80-baseline-${clients}c-run$trial.json")
+production_health >"$D/production-after-baseline-${clients}c-run$trial.txt"
+```
+
+If acceptance fails, stop before benchmarking. Use a reviewed GitOps scale-to-zero change and verify clean shutdown and detach before any further use of the claim. Retain the storage and deny policies.
+
+## 22 December 2026 — MySQL 8.4 staging qualification plan
+
+This plan predates the static restore qualification. Use the post-merge procedure above for the MySQL 8.0 baseline. Any 8.4 trial requires separate review.
 
 Owner activation and independent acceptance are pending. Diagnostics at 12:37 UTC showed production `wotlk-mariadb-0` Ready on metal4 with the 20 GiB retained claim `wotlk/wotlk-mysql-data`. The dormant Deployment was at zero replicas, but its old template referenced the same claim and ConfigMap in the same namespace. The staged GitOps change gives it a dedicated `wotlk-mysql-staging-config` and an unprovisioned claim name. The existing Flux inventory continues to own the production PVC and StorageClass. The staging Deployment remains at zero, has no Service, disables both MySQL TCP listeners and uses the existing Cilium deny-all selector. Leaving the staging namespace as `wotlk` lets it reuse the approved recovery workflow and read the restored MySQL account credentials from the existing Secret. The original 80 GiB source has been retired. [Retirement evidence](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664684296)
 

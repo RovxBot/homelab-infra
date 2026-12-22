@@ -1,5 +1,8 @@
 """Guard the additive storage and isolated workload for WotLK MySQL staging."""
 
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -24,10 +27,31 @@ def documents(path):
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_static_staging_check_runs_runtime_and_sql_guards_without_benchmark(self):
+        args = ["guard", "--context", "test", "--static", "--check-storage", "staging",
+                "--claim", benchmark.STATIC_CLAIM, "--claim-uid", "claim-uid",
+                "--pod", benchmark.STAGING + "-abc", "--pod-uid", "pod-uid"]
+        placement = {"restore_handle": benchmark.STATIC_CLAIM, "image": benchmark.IMAGE}
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), redirect_stdout(output), \
+                patch.object(benchmark.Staging, "verify", autospec=True, return_value=placement) as verify, \
+                patch.object(benchmark, "require_server") as server, \
+                patch.object(benchmark, "benchmark") as run_benchmark:
+            benchmark.main()
+            verify.assert_called_once()
+            target, = verify.call_args.args
+            self.assertTrue(target.static)
+            self.assertEqual((target.claim, target.claim_uid, target.pod, target.uid),
+                             (benchmark.STATIC_CLAIM, "claim-uid", benchmark.STAGING + "-abc", "pod-uid"))
+            server.assert_called_once_with(target)
+            run_benchmark.assert_not_called()
+        self.assertEqual(json.loads(output.getvalue()), placement)
+
     def test_refuses_production_and_unprovisioned_claim_names_before_any_reads(self):
         for name in ("wotlk-mysql-data", "wotlk-mariadb-data", "wotlk-mysql-staging-unprovisioned"):
-            with self.assertRaises(benchmark.Stop):
-                benchmark.verify_binding(self.fail, name, "test-uid")
+            for static in (False, True):
+                with self.subTest(name=name, static=static), self.assertRaises(benchmark.Stop):
+                    benchmark.verify_binding(self.fail, name, "test-uid", static=static)
 
     def test_commit_metrics_require_all_distinct_events_per_connection(self):
         result = benchmark.commit(["11\t1000000000\n15\t3000000000", "11\t2000000000\n15\t6000000000"], 4)
@@ -220,7 +244,8 @@ class StaticRestoreTests(unittest.TestCase):
         attachment = dict(metadata={}, spec=dict(source=dict(persistentVolumeName=self.handle),
                          attacher="driver.longhorn.io", nodeName=node), status=dict(attached=True))
         replicas = [dict(metadata=dict(name=f"replica-{n}"), status=dict(currentState="running"),
-                         spec=dict(active=True, nodeID=n, volumeName=self.handle, healthyAt="verified"))
+                         spec=dict(active=True, nodeID=n, volumeName=self.handle, healthyAt="verified",
+                                   diskID=f"disk-{n}"))
                     for n in ("metal0", "metal6", "metal7")]
         engine = dict(metadata={}, spec=dict(active=True, nodeID=node, volumeName=self.handle),
                       status=dict(currentState="running", replicaModeMap={
@@ -232,14 +257,25 @@ class StaticRestoreTests(unittest.TestCase):
             ("engines.longhorn.io", benchmark.LH): [engine],
             ("replicas.longhorn.io", benchmark.LH): replicas,
         }
+        disk_status = {n: dict(diskUUID=f"disk-{n}", storageAvailable=100 * benchmark.GIB,
+                              storageMaximum=200 * benchmark.GIB,
+                              conditions=[dict(type="Ready", status="True")])
+                       for n in ("metal0", "metal6", "metal7")}
 
         def get(kind, *selection, namespace="wotlk"):
+            if kind == "settings.longhorn.io":
+                self.assertEqual(selection, ("storage-minimal-available-percentage",))
+                return dict(value="25")
+            if kind == "nodes.longhorn.io":
+                replica_node, = selection
+                return dict(status=dict(diskStatus={"mysql": disk_status[replica_node]}),
+                            spec=dict(disks={"mysql": dict(tags=["wotlk-mysql"], allowScheduling=True)}))
             if selection:
                 self.assertEqual(selection, ("-l", selector))
             return dict(items=inventory[kind, namespace])
 
         def verify():
-            return benchmark.verify_attached(get, self.pv, self.volume, pod)
+            return benchmark.verify_attached(get, self.pv, self.volume, pod, static=True)
 
         self.assertEqual(verify(), ["metal0", "metal6", "metal7"])
         for obj, field, wrong in (
@@ -251,6 +287,7 @@ class StaticRestoreTests(unittest.TestCase):
             (engine["status"], "rebuildStatus", {"replica-metal7": {"isRebuilding": True}}),
             (replicas[0]["spec"], "failedAt", "failed"),
             (replicas[0]["spec"], "nodeID", "metal6"),
+            (disk_status["metal0"], "storageAvailable", 69 * benchmark.GIB),
         ):
             with self.subTest(field=field, wrong=wrong), patch.dict(obj, {field: wrong}):
                 with self.assertRaises(benchmark.Stop):
@@ -341,17 +378,17 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "storage.yaml", "mysql.yaml", "config.yaml", "networkpolicy.yaml",
         ])
 
-    def test_restore_deployment_is_scaled_down_and_cannot_mount_production_claim(self):
+    def test_restore_deployment_runs_pinned_mysql_on_the_static_claim(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         self.assertEqual(workload["kind"], "Deployment")
         spec = workload["spec"]
-        self.assertEqual(spec["replicas"], 0)
+        self.assertEqual(spec["replicas"], 1)
         self.assertEqual(spec["revisionHistoryLimit"], 0)
         self.assertEqual(spec["strategy"], {"type": "Recreate"})
         pod = spec["template"]["spec"]
         self.assertEqual(pod["volumes"], [
             {"name": "config", "configMap": {"name": "wotlk-mysql-staging-config"}},
-            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-staging-unprovisioned"}},
+            {"name": "data", "persistentVolumeClaim": {"claimName": benchmark.STATIC_CLAIM}},
         ])
         staging_config, = documents(f"{STAGING}/config.yaml")
         self.assertEqual(staging_config["metadata"]["name"], pod["volumes"][0]["configMap"]["name"])
@@ -359,6 +396,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertNotEqual(production_claim["metadata"]["name"],
                             pod["volumes"][1]["persistentVolumeClaim"]["claimName"])
         mysql, = pod["containers"]
+        self.assertEqual(mysql["image"], benchmark.IMAGE)
         self.assertNotIn("MYSQL_ROOT_HOST", {env["name"] for env in mysql["env"]})
         for gate in ("test -s auto.cnf", "test -s ibdata1", "test -d mysql",
                      "--skip-networking", "--mysqlx=0", "--event-scheduler=DISABLED", "--skip-replica-start"):
