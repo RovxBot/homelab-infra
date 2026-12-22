@@ -23,6 +23,7 @@ SCANNER = '/v1/integrationhealth/imageintegrations'
 
 def serve():
     token = (FIXTURE / 'token').read_text()
+    report_token = (FIXTURE / 'report-token').read_text()
 
     class Central(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -56,6 +57,23 @@ def serve():
                 code, body = 401, '{}'
             else:
                 code, body = controls.get('responses', {}).get(self.path, (200, json.dumps(payloads[self.path])))
+            self.respond(code, body)
+
+        def do_POST(self):
+            size = int(self.headers.get('Content-Length', 0))
+            if self.path != '/api/graphql' or not 0 < size <= 4096:
+                self.respond(404, '{}')
+                return
+            query = json.loads(self.rfile.read(size))['query']
+            response = json.loads((FIXTURE / 'controls.json').read_text())['reporting']
+            source = ('sensor' if 'clusters(query:' in query else
+                      'vulnerability' if 'imageCVECount(' in query else 'violation')
+            code, data = response[source]
+            if self.headers.get('Authorization') != 'Bearer ' + report_token:
+                code = 403
+            self.respond(code, json.dumps(data))
+
+        def respond(self, code, body):
             body = body.encode()
             self.send_response(code)
             self.send_header('Content-Type', 'application/json')
@@ -77,7 +95,7 @@ def docker(*args, data=None):
     return result.stdout
 
 
-def qualify(work, web, profile, wait):
+def qualify(work, web, profile, wait, *, security_operations=False):
     changed_at = 0
 
     def control(**state):
@@ -174,6 +192,10 @@ def qualify(work, web, profile, wait):
     assert {t['templateid'] for t in linked['parentTemplates']} == {existing, added}
     assert template(profile.TEMPLATE) == added
     assert_baseline()
+
+    if security_operations:
+        qualify_reporting(work, profile, wait, api, control, import_profile, item, exact, host, group)
+        return
 
     fast = copy.deepcopy(exact)
     for check in fast['zabbix_export']['templates'][0]['items']:
@@ -327,7 +349,112 @@ def qualify(work, web, profile, wait):
     print('TLS hostname rejection and verified recovery passed.', flush=True)
 
 
-def main():
+def qualify_reporting(work, profile, wait, api, control, import_profile, item, baseline, host, group):
+    import build_security_operations_dashboard as dashboard
+    import stackrox_security as reporting
+
+    def source_snapshot(fixable=0, *, status=200, partial=False, coverage=True):
+        now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+        counts = dict.fromkeys(reporting.VULNERABILITY, 0) | {
+            'critical': fixable, 'criticalFixable': fixable, 'images': 1,
+            'affectedImages': int(fixable > 0), 'affectedDeployments': int(fixable > 0),
+            'rows': [{'id': 'private-fixture-image', 'scanTime': now if coverage else None}],
+        }
+        if partial:
+            counts.pop('important')
+        control(scanner='HEALTHY', reporting={
+            'vulnerability': [status, {'data': counts}],
+            'violation': [200, {'data': dict.fromkeys(reporting.VIOLATION, 0)}],
+            'sensor': [200, {'data': {'clusters': [{'name': 'cooked-k8s', 'healthStatus': {
+                'sensorHealthStatus': 'HEALTHY', 'lastContact': now,
+            }}]}}],
+        })
+
+    source_snapshot(fixable=2)
+    api('usermacro.create', {'hostid': host, 'macro': reporting.REPORT_TOKEN, 'type': 1,
+                             'value': (work / 'report-token').read_text()})
+    exact = profile.build(security_operations=True)
+    import_profile(exact)
+
+    def inherited_items():
+        return api('item.get', {'hostids': [host], 'output': ['key_', 'itemid'], 'sortfield': 'key_'})
+
+    imported = inherited_items()
+    import_profile(exact)
+    assert inherited_items() == imported
+    assert item(profile.key('ping'))['itemid']
+
+    fast = copy.deepcopy(exact)
+    for check in fast['zabbix_export']['templates'][0]['items']:
+        if check['type'] == 'HTTP_AGENT':
+            check['delay'] = '5s'
+    for trigger in fast['zabbix_export']['triggers'][len(baseline['zabbix_export']['triggers']):]:
+        expressions = [trigger] + trigger.get('dependencies', [])
+        for expression in expressions:
+            for field in ('expression', 'recovery_expression'):
+                for _, _, window in reporting.SOURCES.values():
+                    expression[field] = expression[field].replace(f',{window}s', ',18s')
+    import_profile(fast)
+    assert inherited_items() == imported
+
+    def sample(field, expected):
+        wait(lambda: item(reporting.key('vulnerability', field))['lastvalue'] == str(expected))
+
+    def events(name):
+        return api('problem.get', {'hostids': [host], 'recent': False,
+                                   'output': ['eventid', 'name'], 'search': {'name': [name]}})
+
+    critical = 'Fixable critical workload CVEs active'
+    unavailable = 'Workload vulnerability and scan reporting unavailable'
+    coverage = 'Image scan coverage incomplete or stale'
+    sample('criticalFixable', 2)
+    opened = wait(lambda: events(critical))
+    assert len(opened) == 1
+    source_snapshot(fixable=3)
+    sample('criticalFixable', 3)
+    assert events(critical) == opened
+
+    source_snapshot(status=403)
+    sample('ok', 0)
+    wait(lambda: events(unavailable))
+    assert events(critical) == opened
+    assert item(reporting.key('vulnerability', 'criticalFixable'))['lastvalue'] == '3'
+
+    previous = int(item(reporting.key('vulnerability', 'ok'))['lastclock'])
+    source_snapshot(partial=True)
+    wait(lambda: int(item(reporting.key('vulnerability', 'ok'))['lastclock']) > previous)
+    assert events(critical) == opened
+    assert events(unavailable)
+
+    source_snapshot(coverage=False)
+    sample('criticalFixable', 0)
+    wait(lambda: events(coverage) and not events(unavailable))
+    assert events(critical) == opened
+
+    source_snapshot()
+    wait(lambda: not events(coverage) and not events(critical))
+    assert api('event.get', {'eventids': [opened[0]['eventid']], 'output': ['r_eventid']})[0]['r_eventid'] != '0'
+    print('Reporting import and reimport, HTTP 403, partial data, deduplication and fresh recovery passed.',
+          flush=True)
+
+    # Create disposable source items only for the profiles the reporting fixture
+    # does not import. Dashboard fields still reference real native item IDs.
+    assurance = api('host.create', {'host': dashboard.ASSURANCE_HOST, 'groups': [{'groupid': group}]})['hostids'][0]
+    for host_id, keys in ((host, [key for _, key in dashboard.KUBE] + [dashboard.KYVERNO_COVERAGE]),
+                          (assurance, [key for _, key in dashboard.ASSURANCE_ITEMS])):
+        api('item.create', [{'hostid': host_id, 'key_': key, 'name': key,
+                             'type': 2, 'value_type': 3} for key in keys])
+    dashboard.CLUSTER_HOST_ID = host
+    definition = dashboard.resolve(api)
+    dashboard_id, = dashboard.install(api, definition, None)['dashboardids']
+    assert dashboard.install(api, definition, dashboard_id)['dashboardids'] == [dashboard_id]
+    readback, = api('dashboard.get', {'dashboardids': [dashboard_id], 'selectPages': 'extend'})
+    assert [p['name'] for p in readback['pages']] == [p['name'] for p in definition['pages']]
+    assert [len(p['widgets']) for p in readback['pages']] == [len(p['widgets']) for p in definition['pages']]
+    print('Native dashboard creation, references, update and readback passed.', flush=True)
+
+
+def main(*, security_operations=False):
     from qualify_infrastructure import PINS, ROOT, wait
 
     sys.path.insert(0, str(ROOT / 'scripts/zabbix'))
@@ -341,6 +468,8 @@ def main():
         (work / 'controls.json').write_text('{}')
         (work / 'token').touch(mode=0o600)
         (work / 'token').write_text(secrets.token_urlsafe(32))
+        (work / 'report-token').touch(mode=0o600)
+        (work / 'report-token').write_text(secrets.token_urlsafe(32))
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                         '-subj', '/CN=' + HOSTNAME, '-addext', 'subjectAltName=DNS:' + HOSTNAME,
                         '-keyout', work / 'tls.key', '-out', work / 'tls.crt'],
@@ -365,7 +494,7 @@ def main():
             run('central', '--network-alias', HOSTNAME, '--network-alias', 'wrong-stackrox',
                 '-v', tmp + ':/fixture:ro', '-v', str(Path(__file__).resolve()) + ':/fixture.py:ro',
                 PINS['fixture'], 'python', '/fixture.py', '--serve')
-            qualify(work, web, profile, wait)
+            qualify(work, web, profile, wait, security_operations=security_operations)
         finally:
             for name in reversed(containers):
                 docker('rm', '-fv', name)
@@ -374,4 +503,9 @@ def main():
 
 
 if __name__ == '__main__':
-    serve() if sys.argv[1:] == ['--serve'] else main()
+    if sys.argv[1:] == ['--serve']:
+        serve()
+    elif sys.argv[1:] in ([], ['--security-operations']):
+        main(security_operations=bool(sys.argv[1:]))
+    else:
+        sys.exit('Expected optional --security-operations')

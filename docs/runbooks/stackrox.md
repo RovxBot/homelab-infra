@@ -1,8 +1,34 @@
 # StackRox detection and recovery
 
-Proposed Wiki page **StackRox detection and recovery** · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
+Published Wiki [StackRox](https://github.com/RovxBot/homelab-infra/wiki/StackRox) · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
 
-**Status — Central and Scanner V4 deployed. Native Zabbix health remains staged for owner activation; the first-consumer private path is implemented pending production acceptance. SecuredCluster remains inactive.** [Merged PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). Foundation live-object checks passed; operator 5.0.1 installed and Ready on metal5, with zero restarts at 06:09 UTC on 13 December 2026. Exact live RBAC and CRD readback remains an owner gate. All three claims are Bound and healthy; owner verified three distinct running replicas per claim on metal5/6/7 extra disks. On 14 December 2026, all 50 Flux Kustomizations were Ready following [#2550](https://github.com/RovxBot/homelab-infra/pull/2550). The owner confirmed native Entra sign-in via the Access-protected console. SecuredCluster, runtime and restore acceptance remain separately gated. Snapshot cleanup is complete; the owner approved foundation-only enrollment on 13 December 2026. Runtime deployment and privileges remain separately gated.
+**Stage 1 status — qualified.** [PR #2621](https://github.com/RovxBot/homelab-infra/pull/2621) merged at `bd33828f92d59b85dbf31b626827c9a7755afddd`. Owner readback confirmed the expected PSA labels, the generation 3 `Fail`/`Deny` guard with both conditions True, seven existing Ready pods and three Bound claims. On 19 December 2026 at 22:21 UTC, read-only diagnostics reported the foundation, operator, certificates and Central Flux Kustomizations Ready and Healthy at `a52af54e88d8f4934cd866abdf13bbbf928cdde4`. Recheck foundation readiness before promoting the enrollment PR.
+
+**Backup decision.** The owner accepted the residual risk of proceeding before the first verified StackRox B2 recovery points and corresponding system archive. Existing recovery acceptance stands. Verify the ordinary scheduled capture as a [follow-up](#scheduled-backup-verification), independently of activation. [#2621](https://github.com/RovxBot/homelab-infra/pull/2621#issuecomment-7875628720) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345#issuecomment-7875628259) · [#2432](https://github.com/RovxBot/homelab-infra/issues/2432#issuecomment-7875627842) · [#2346](https://github.com/RovxBot/homelab-infra/issues/2346)
+
+**Status — Central and Scanner V4 deployed. Native Zabbix health is active and collecting over the accepted private DNS path; the Scanner V4 assessment is still uninitialized. SecuredCluster enrollment is in progress.** [Merged PR #2473](https://github.com/RovxBot/homelab-infra/pull/2473) contains the [delivery inputs](https://github.com/RovxBot/homelab-infra/tree/qualification/2344-stackrox-5-0-1/infra/stackrox). Foundation live-object checks passed; operator 5.0.1 installed and Ready on metal5, with zero restarts at 06:09 UTC on 13 December 2026. The manager and operand RBAC qualification is recorded under [#2344](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7669131892); any remaining exact-object readback gates are tracked separately and are not waived by monitoring activation. All three claims are Bound and healthy; owner verified three distinct running replicas per claim on metal5/6/7 extra disks. On 14 December 2026, all 50 Flux Kustomizations were Ready following [#2550](https://github.com/RovxBot/homelab-infra/pull/2550). The owner confirmed native Entra sign-in via the Access-protected console. SecuredCluster, runtime and restore acceptance remain separately gated. Snapshot cleanup is complete; the owner approved foundation-only enrollment on 13 December 2026. Runtime deployment and privileges remain separately gated.
+
+## cooked-k8s SecuredCluster enrollment
+
+[Merged PR #2620](https://github.com/RovxBot/homelab-infra/pull/2620) staged the operator-managed SecuredCluster for the Central name `cooked-k8s`. Activation enrolled the stage, the encrypted registration credential and the exact Collector exception. On 19 December 2026, Sensor and admission control were Ready with successful CRS initialization and all seven Central and Scanner workloads healthy. The two Kyverno policies denied Collector CREATE, leaving 9 of 17 expected Pods Ready. The generation handling correction is qualified offline. Production admission and runtime acceptance are pending. [Production denial evidence](https://github.com/RovxBot/homelab-infra/issues/2344#issuecomment-7876594174)
+
+| Rendered enrollment workload | Copies at eight nodes | CPU request / limit (m) per container | RAM request / limit (MiB) per container |
+| --- | ---: | ---: | ---: |
+| Sensor | 1 | 750 / 2000 | 2048 / 4096 |
+| Admission control | 1 | 50 / 250 | 128 / 512 |
+| Collector | 8 | 60 / 750 | 384 / 1024 |
+| Compliance | 8 | 60 / 500 | 384 / 512 |
+| **Enrollment total** | **10 pods** | **1760 / 12250** | **8320 / 16896** |
+
+Sensor's sequential CRS init is 400m/200Mi requests and 1000m/1024Mi limits. Its regular container dominates both scheduling dimensions. The Collector and compliance containers share one Pod per node. The pinned render produces no separate node-inventory container. The existing sibling Central and Scanner V4 remain in use.
+
+The 19 December assessment budgeted 60m/384Mi **per Collector Pod**, including compliance. This draft budgets 60m/384Mi **per container**. The eight-node increase over that model is 480m/3072Mi, giving modeled normal cluster requests of 23.622 CPU and about 58.49 GiB. At seven nodes enrollment requests are 1640m/7552Mi. The additional 420m/2688Mi leaves about 4.253 CPU and 7.647 GiB in the modeled worst metal4-loss case. These aggregates use the recorded baseline and the owner's CI reservation waiver. Scheduler placement, pinned-workload availability, historical peaks and live storage rebuild remain outside this verification. Enrollment has no incremental PVC in the offline render. [Capacity evidence and assumptions](https://github.com/RovxBot/homelab-infra/issues/2341#issuecomment-7858689106)
+
+**Privilege gate.** Stage 1 sets PSA enforcement to privileged on `stackrox` and retains restricted audit and warn. The fail-closed Kyverno guard enforces restricted controls on ordinary Pods and checks the approved Collector DaemonSet and Pod fingerprints. The exact exception covers runtime hardening for the operator-created, two-container Collector DaemonSet. CORE_BPF Collector is privileged and compliance runs as UID 0. The existing Sensor cluster-wide Secret reads and operator cluster-scoped create permissions remain part of the reviewed 5.0.1 RBAC contract. [Existing privilege qualification](https://github.com/RovxBot/homelab-infra/pull/2537)
+
+**Connectivity.** Use the existing Cilium policy. Collector and admission control reach Sensor over Service port 443 to TCP 8443. Sensor reaches Central and the shared Scanner V4 indexer on TCP 8443 after translation. Sensor and admission control use DNS 53 and narrowly scoped Kubernetes API access on TCP 6443. The control plane and kubelet need the existing admission 8443 and Sensor 9443 paths. Review actual source identities, TLS and denials after translation, and verify existing registry DNS/HTTPS allowlists with approved authenticated scans. Zabbix uses its existing kube-state-metrics poll. Enrollment requires no new ingress or Zabbix Central API permission.
+
+**Offline verification.** The pinned render checked the four container budgets, single Deployment replicas, Sensor init, and the fail-open CONNECT-only webhook. Kubeconform strict mode validated all 67 Kubernetes-native rendered objects and the Central and SecuredCluster inputs against the pinned operator schemas. The shared renderer also emitted an OpenShift ConsolePlugin outside the Talos schema check. The pinned CEL corpus passed 159 cases. Restricted PSA accepted nine Deployment templates and rejected Collector. Runtime registration, cert rotation, Cilium identity realization, eBPF and scan coverage, native Zabbix ingestion, and Flux/operator uninstall still require production acceptance.
 
 ## What the 2026-12-13 offline render established
 
@@ -42,8 +68,228 @@ Each step requires a separately reviewed Git change against main after the owner
 3. Enrol `operator`. Verify manager Ready, all three CRDs Established and the post-rendered RBAC. Reject the original wildcard manager role. Check six immutable image references and the two CR selectors. Operator writes for workloads are scoped to stackrox. Its cache and Sensor informers still need **cluster-wide Secret reads**. Kubernetes cannot name-limit create on cluster roles, bindings or validating webhooks. Owner explicitly accepted the cluster-wide Secret reads and cluster-scoped creation permissions on 13 December 2026 for the reviewed narrowed RBAC. This does not approve the Collector privilege gate, unrelated permission escalation or enrollment of the operands. The foundation reported Ready and Healthy at 83f66388 (05:49:36 UTC); confirm the live namespace labels, scoped policies and exact assurance inventory before promoting the operator. Check anti-escalation, CR finalizers, watches and certificate refresh. Stop on forbidden operations and review the specific missing permission.
 4. Enrol `certificates` with the encrypted DNS credential below. Delegate only the ACME challenge through the existing Cloudflare DNS-01 CNAME design. Read-only Cloudflare verification confirmed `_acme-challenge.stackrox.internal.cooked.beer` is a DNS-only CNAME to `stackrox.samflix.win`. Owner reused the existing DNS-01 token in the namespace-local encrypted `stackrox-dns01` input; rotate all copies together. No new Cloudflare token or public origin is required. Flux certificate health check passed at e8d2e3de on 13 December 2026 at 06:22:06 UTC. Verify Issuer, Certificate, hostname chain and renewal readiness. Keep the private origin free of public address records.
 5. Enrol `central` with the encrypted administrator input. Verify all seven Deployments, exactly three Bound claims, replica placement and inclusion in normal B2 backups. Check Central serves the origin certificate and responds at `/v1/ping`. Record the first completed recovery points privately. Before registration, check policies for runtime response actions and leave monitoring only.
-6. Confirm `stackrox-pods` is Ready and fails closed for direct Pods, extra controllers, host namespaces, writable host mounts and unapproved privilege. Verify the Talos controller identities match the guard. Only then, with explicit owner approval, enable the commented Collector PSA patch and add `collector-exception.yaml` to the foundation resources in the same reviewed PR; add `stackrox-collector-runtime` to the assurance `EXCEPTIONS` and update the exact inventory tests. PSA is namespace-wide, so this changes enforce to privileged only for `stackrox` while restricted audit/warn and the Pod guard remain. The only runtime exception is the pinned two-container DaemonSet. The seven named servers retain readiness probes. Keep the namespace closed to interactive workload writers.
-7. Generate a single-cluster CRS and enrol `secured-cluster`. Keep both CRs in stackrox and retain the sibling Central. [AutoSense](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/securedcluster/scanner/auto_sense.go) enables Sensor local scanning while suppressing duplicate scanner resources. Confirm one connected cluster named `home`, one indexer, one matcher and one scanner DB. Verify all eight Collector pods Ready and current CORE_BPF events on both kernel cohorts. BTF availability alone cannot establish collection.
+6. Verify the merged [Stage 1 PSA adjustment](#stage-1-namespace-psa-adjustment). The owner accepted the revised capacity, established recovery capability and narrowly scoped Collector privileges. The generation 3 guard qualification confirmed `Fail`/`Deny`, the approved controller identity and updated Collector fingerprints, and denials for an unauthorized direct Pod, Collector DaemonSet and `collector-config` override. Confirm the foundation and its dependent StackRox stages are Ready after reconciliation.
+7. [PR #2624](https://github.com/RovxBot/homelab-infra/pull/2624) enrolled the SecuredCluster stage with the age-encrypted single-cluster credential, the Collector exception and the updated assurance inventory. Verify the [Collector exception server-side dry-run](#collector-exception-pre-merge-dry-run) before merging the admission correction. Require a healthy foundation and passing CI before promotion. The operator and existing Central stay in place for rollback.
+8. Run the [Collector workload dry-run](#collector-workload-dry-run) and [enrollment health checks](#enrollment-health-checks) at the approved revision. Confirm Central has exactly one connected `cooked-k8s` registration and one shared Scanner V4 indexer, matcher and DB. Verify eight desired and eight Ready Collector Pods on distinct nodes, fresh CORE_BPF evidence across both kernel cohorts, fresh inventory and authenticated vulnerability results, and normal workload admission with blocking disabled. Verify new Zabbix signals and fresh recovery after an approved observation of failure. Keep evidence in the existing private workflow.
+
+### Collector exception pre-merge dry-run
+
+Kyverno 1.20.0 admits the request filters in `spec.matchConditions` and compiles the unchanged Collector fingerprint expression in `spec.validations`. The runtime-hardening exception is granted only if the request matches and that compensating control passes. [Pinned Kyverno validator](https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/validation/exception/validate.go)
+
+From the corrective PR checkout, use the owner's kubeconfig context for `cooked-k8s` and submit only the exception for server-side validation.
+
+```bash
+kubectl --namespace kyverno apply --server-side --dry-run=server \
+  --field-manager=kustomize-controller --warnings-as-errors \
+  -f infra/stackrox/foundation/collector-exception.yaml -o yaml
+```
+
+Require exit status zero and a returned `PolicyException/stackrox-collector-runtime` with `spec.validations` containing the fingerprint expression. After merge, follow the readiness and runtime checks in step 8 for the corrected revision.
+
+### Collector generation in validating admission
+
+The pinned StackRox operator applies the overlay, label and CA-hash post-renderers. The CA reconciler hashes the current runtime CA, the CRS CA or the legacy Sensor CA. The harness uses a synthetic CA and the existing fingerprints normalize the resulting 64-character hexadecimal annotation. The production operator readback matched the pinned 5.0.1 image. The repository's Kyverno mutation for the Longhorn registrar is scoped to its own DaemonSet. [Operator post-renderers](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/reconciler/reconciler_factory.go) · [CA source selection](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/operator/internal/securedcluster/extensions/sensor_ca_hash.go)
+
+Kubernetes 1.34.1 initializes the internal DaemonSet template generation in its REST strategy. When it converts the object for validating admission, the generation appears as the top-level annotation `deprecated.daemonset.template.generation: "1"`. Both policies at #2626 rejected its presence before the fingerprint could pass. The DaemonSet controller copies it into the `pod-template-generation` label on Pods. The old Pod fingerprint included that label and denied the controller-generated Pod in replay. The old harness defaulted the external DaemonSet and supplied a nil generation to the controller's Pod builder. [Registry order](https://github.com/kubernetes/kubernetes/blob/v1.34.1/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go) · [DaemonSet strategy](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/registry/apps/daemonset/strategy.go) · [API conversion](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/apis/apps/v1/conversion.go) · [Controller Pod builder](https://github.com/kubernetes/kubernetes/blob/v1.34.1/pkg/controller/daemon/util/daemonset_util.go)
+
+The guard and exception require generation `1` on DaemonSet CREATE and a canonical positive int64 generation on UPDATE. The Pod guard checks the controller label's format, excludes that key from the fingerprint input and still freezes the entire label map on Pod UPDATE. Both fingerprint constants and the hashed DaemonSet spec are preserved. The regression harness uses the pinned Kubernetes REST preparation, version conversion and controller utilities, then evaluates the result with pinned Kyverno CEL. The corrected corpus passed 169 cases on 20 December 2026 Adelaide time, including an initial rollout, a CA rotation, and denials for wrong writers, invalid generation metadata and drift in the hashed template. Replay against #2626 denied both the DaemonSet and its generated Pod. The live admission body was unavailable. From the corrective checkout, run `python3 scripts/ci/stackrox/qualify.py "$(mktemp -d)"` to reproduce the offline check with Go 1.27.3+, curl, OpenSSL and PyYAML.
+
+### Collector workload dry-run
+
+Use the owner's authenticated `cooked-k8s` context with permission to read the named Helm release and impersonate the exact operator service account and its groups. Copy the operator-managed release revision for the attempt under review from `helm -n stackrox history stackrox-secured-cluster-services`. Use the failed revision for the baseline and the reconciled revision for qualification. Run in Bash with Helm, kubectl, jq and Python with PyYAML. The filter writes only Collector to a private temporary file and the trap removes it.
+
+```bash
+set -euo pipefail
+umask 077
+kubectl config current-context
+kubectl version -o json | jq -r '.serverVersion.gitVersion'
+: "${release_revision:?Set the reviewed numeric Helm revision}"
+collector=$(mktemp)
+trap 'rm -f "$collector"' EXIT
+helm -n stackrox get manifest stackrox-secured-cluster-services --revision "$release_revision" |
+  python3 -c '
+import json, sys, yaml
+collector, = [obj for obj in yaml.safe_load_all(sys.stdin)
+              if obj and obj.get("apiVersion") == "apps/v1" and obj.get("kind") == "DaemonSet"
+              and obj["metadata"].get("namespace") == "stackrox"
+              and obj["metadata"]["name"] == "collector"]
+json.dump(collector, sys.stdout)
+' > "$collector"
+
+as_operator() {
+  kubectl -n stackrox \
+    --as=system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager \
+    --as-group=system:serviceaccounts --as-group=system:serviceaccounts:stackrox-operator \
+    --as-group=system:authenticated "$@"
+}
+if result=$(as_operator create --dry-run=server -f "$collector" -o name 2>&1); then
+  printf '%s\n' "$result"
+else
+  printf '%s\n' "$result" >&2
+fi
+```
+
+At #2626, expect the positive manifest to be denied by both Kyverno policies. After the corrective GitOps revision is applied, require the same CREATE dry-run to succeed. If the live Collector already exists, CREATE returns `AlreadyExists` after validating admission. Also require a successful dry-run UPDATE in that case. Keep the same private file and shell for both checks.
+
+```bash
+rv=$(kubectl -n stackrox get daemonset collector -o jsonpath='{.metadata.resourceVersion}')
+jq --arg rv "$rv" '.metadata.resourceVersion = $rv' "$collector" |
+  as_operator replace --dry-run=server -f - -o name
+```
+
+After the corrective revision is applied, submit a valid but unapproved change using the same CREATE request. Require denial by both `stackrox-pods` and `platform-pod-standards-require-runtime-hardening`. A forbidden impersonation request, a schema error or an existence conflict is insufficient evidence for this negative case.
+
+```bash
+jq '.spec.revisionHistoryLimit = ((.spec.revisionHistoryLimit // 10) + 1)' "$collector" |
+  as_operator create --dry-run=server -f - -o name
+```
+
+### Enrollment health checks
+
+Set `revision` to the approved reconciled main revision in Flux format. Require each check to return true.
+
+```bash
+set -euo pipefail
+: "${revision:?Set the approved main@sha1 revision}"
+kubectl -n flux-system get kustomization stackrox-secured-cluster -o json |
+  jq -e --arg revision "$revision" '
+    .status.lastAppliedRevision == $revision and .status.lastAttemptedRevision == $revision
+    and .status.observedGeneration == .metadata.generation
+    and any(.status.conditions[]; .type == "Ready" and .status == "True")'
+
+kubectl -n stackrox get securedcluster stackrox-secured-cluster-services -o json |
+  jq -e '
+    .status.conditions as $conditions
+    | .spec.admissionControl.enforcement == "Disabled"
+    and all(["Available", "Deployed", "Initialized"][]; . as $t
+      | any($conditions[]; .type == $t and .status == "True"))
+    and all(["Irreconcilable", "ReleaseFailed", "Progressing", "ProxyConfigFailed", "Paused"][]; . as $t
+      | any($conditions[]; .type == $t and .status == "False"))'
+
+ds=$(kubectl -n stackrox get daemonset collector -o json)
+jq -e '.status.observedGeneration == .metadata.generation
+  and .status.desiredNumberScheduled == 8 and .status.updatedNumberScheduled == 8
+  and .status.numberReady == 8 and .status.numberAvailable == 8
+  and (.status.numberMisscheduled // 0) == 0' <<< "$ds"
+kubectl -n stackrox get pods -l app=collector -o json |
+  jq -e --arg uid "$(jq -r '.metadata.uid' <<< "$ds")" '
+    [.items[] | select(.metadata.deletionTimestamp == null
+      and any(.metadata.ownerReferences[]?; .controller and .uid == $uid))] as $pods
+    | ($pods | length) == 8
+    and all($pods[]; .status.phase == "Running"
+      and any(.status.conditions[]; .type == "Ready" and .status == "True"))
+    and ([$pods[].spec.nodeName] | unique | length) == 8'
+```
+
+### Stage 1 namespace PSA adjustment
+
+The foundation patch sets `pod-security.kubernetes.io/enforce=privileged` on `stackrox`. Audit and warn stay `restricted` and all PSA version labels stay `latest`. All three PSA modes stay `restricted` on `stackrox-operator`. The existing Kyverno guard continues to enforce ordinary Pod restrictions and the exact Collector fingerprints. See the [PSA mode definitions](https://kubernetes.io/docs/concepts/security/pod-security-admission/#pod-security-admission-labels-for-namespaces).
+
+#### Post-merge verification
+
+Run the following checks in the approved read-only context from the repository root. Set `revision` to the reviewed reconciled main revision that includes Stage 1, in Flux format (`main@sha1:<full commit SHA>`). Compare the live guard spec with the qualified spec if a pre-merge capture is available. For a rollback, use the reviewed rollback revision and set `enforcement=restricted`.
+
+```bash
+set -euo pipefail
+guard_spec() {
+  kubectl -n stackrox get namespacedvalidatingpolicies.policies.kyverno.io stackrox-pods -o json |
+    jq -eS 'select(.metadata.generation == 3 and .status.conditionStatus.ready == true
+      and (.status.conditionStatus.conditions | length > 0 and all(.status == "True"))
+      and .spec.failurePolicy == "Fail" and .spec.validationActions == ["Deny"]
+      and .spec.evaluation.admission.enabled == true) | .spec'
+}
+revision=REPLACE_WITH_FLUX_MAIN_REVISION
+enforcement=privileged
+for stage in foundation operator certificates central; do
+  kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io "stackrox-$stage" -o json |
+    jq -e --arg revision "$revision" '.status.lastAppliedRevision == $revision
+      and .status.lastAttemptedRevision == $revision
+      and .status.observedGeneration == .metadata.generation
+      and any(.status.conditions[]; .type == "Ready" and .status == "True")'
+done
+kubectl get namespace stackrox stackrox-operator -o json |
+  jq -e --arg enforcement "$enforcement" '(.items | length == 2) and all(.items[];
+    .metadata.name as $name | .metadata.labels
+    | .["pod-security.kubernetes.io/enforce"] == (if $name == "stackrox" then $enforcement else "restricted" end)
+      and .["pod-security.kubernetes.io/audit"] == "restricted"
+      and .["pod-security.kubernetes.io/warn"] == "restricted"
+      and .["pod-security.kubernetes.io/enforce-version"] == "latest"
+      and .["pod-security.kubernetes.io/audit-version"] == "latest"
+      and .["pod-security.kubernetes.io/warn-version"] == "latest")'
+guard_after=$(guard_spec)
+if [[ -n ${guard_before:-} ]]; then
+  test "$guard_before" = "$guard_after"
+fi
+
+absent() {
+  local names
+  names=$(kubectl get "$@" --ignore-not-found -o name) && test -z "$names"
+}
+absent -n kyverno policyexceptions.policies.kyverno.io/stackrox-collector-runtime
+absent -n flux-system kustomizations.kustomize.toolkit.fluxcd.io/stackrox-secured-cluster
+kubectl -n stackrox get securedclusters.platform.stackrox.io -o json | jq -e '.items == []'
+absent -n stackrox deployment/sensor deployment/admission-control daemonset/collector
+absent validatingwebhookconfiguration/stackrox
+
+for deployment in central central-db central-worker config-controller scanner-v4-db scanner-v4-indexer scanner-v4-matcher; do
+  kubectl -n stackrox rollout status "deployment/$deployment" --timeout=60s
+done
+kubectl -n stackrox get pvc central-db central-db-backup scanner-v4-db -o json |
+  jq -e '(.items | length == 3) and all(.items[]; .status.phase == "Bound")'
+```
+
+#### Stage 1 rollback
+
+Open a rollback PR from current `main`. Remove the `patches:` entry that loads `collector-psa.patch.yaml` in `infra/stackrox/foundation/kustomization.yaml` and restore the restricted `stackrox` expectation in `scripts/ci/tests/test_stackrox_qualification.py`. For a squash merge, these two edits can be prepared by reverting the squash commit and keeping the runbook from current `main`.
+
+```bash
+stage_one_sha=REPLACE_WITH_STAGE_ONE_SQUASH_SHA
+git revert --no-commit "$stage_one_sha"
+git restore --source=HEAD --staged --worktree -- docs/runbooks/stackrox.md
+kustomize build infra/stackrox/foundation
+python3 -m unittest discover -s scripts/ci/tests -p 'test_stackrox_qualification.py' -v
+```
+
+Confirm both rendered namespaces enforce `restricted` before merging the rollback PR. Wait for Flux and rerun the post-merge commands with the rollback revision and `enforcement=restricted`. Keep the guard, Central, Scanner, Cilium and RBAC in place. Removing the patch makes Flux reapply the restricted label from the base namespace even with foundation pruning disabled.
+
+### Scheduled backup verification
+
+Verify the ordinary scheduled capture under [#2432](https://github.com/RovxBot/homelab-infra/issues/2432) as an operational follow-up. Use the approved read-only access path and confirm the intended cluster context. In Bash with `kubectl` and `jq`, set `backup_job` to the Job from the ordinary weekly Longhorn capture. Record the archive UID and the three Backup names and UIDs in the private evidence. Each snapshot must be from the selected scheduled capture window.
+
+```bash
+set -euo pipefail
+kubectl config current-context
+backup_job=REPLACE_WITH_SCHEDULED_LONGHORN_JOB_NAME
+job_uid=$(kubectl -n longhorn-system get job "$backup_job" -o json |
+  jq -er 'select(any(.metadata.ownerReferences[]?;
+    .kind == "CronJob" and .name == "longhorn-weekly-system-backup")) | .metadata.uid')
+capture_started=$(kubectl -n longhorn-system get "systembackups.longhorn.io/weekly-$job_uid" -o json |
+  jq -er 'select(.metadata.labels["homelab.cooked.beer/weekly-system-backup"] == "true"
+    and .spec.volumeBackupPolicy == "always" and .status.state == "Ready")
+    | .metadata.creationTimestamp')
+kubectl -n longhorn-system get "systembackups.longhorn.io/weekly-$job_uid" \
+  -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,STATE:.status.state
+for claim in central-db central-db-backup scanner-v4-db; do
+  volume=$(kubectl -n stackrox get pvc "$claim" -o json |
+    jq -er 'select(.status.phase == "Bound") | .spec.volumeName | select(length > 0)')
+  backup=$(kubectl -n longhorn-system get volumes.longhorn.io "$volume" -o json |
+    jq -er 'select(.status.robustness == "healthy") | .status.lastBackup | select(length > 0)')
+  kubectl -n longhorn-system get backups.longhorn.io "$backup" -o json |
+    jq -er --arg volume "$volume" --arg since "$capture_started" '
+      select(.metadata.labels["backup-target"] == "default" and .status.volumeName == $volume
+        and .status.state == "Completed" and .status.progress == 100 and (.status.error // "") == ""
+        and .status.snapshotCreatedAt >= $since)
+      | [.status.volumeName, .metadata.name, .metadata.uid, .status.snapshotCreatedAt] | @tsv'
+done
+```
+
+Confirm the recorded snapshot timestamps against the scheduled run. Record success or gaps in the private operational evidence.
+
+### Enrollment rollback
+
+1. Through a reviewed GitOps rollback, remove `secured-cluster.yaml` from the stage resources and remove the stage's `healthChecks` and `healthCheckExprs` that target its disappearing operands. Retain the encrypted registration Secret and Collector exception during cleanup. The enrollment stage prunes the SecuredCluster and gives the existing operator time to remove its Helm-owned Sensor, admission control, Collector, webhook and RBAC. Update the StackRox regression expectations for the cleanup stage. Verify the CR and operands are gone, including the cluster-scoped webhook. Check Central, Scanner V4, ordinary admission and the three storage claims. If cleanup stalls, keep the operator and guard available and review finalizer or RBAC errors before proceeding.
+2. Remove the enrollment Flux Kustomization from the home root and remove the Collector exception from the assurance allowlist. Restore the pre-enrollment StackRox and assurance inventory expectations. With `WaitForTermination` the stage prunes the remaining registration Secret and exception. Verify their removal, then revert the foundation PSA patch to restore restricted enforcement. Verify Kyverno assurance and keep the original Central monitoring enabled. Disable the four optional enrollment items and triggers in Zabbix if they were imported, preserving their history.
+3. Review any remaining Central registration and retained evidence with the owner. Revoke the single-cluster credential through the supported owner workflow after confirming nothing relies on it. Historical Central data and existing PVCs are outside the enrollment rollback.
 
 ## Credentials on the owner's trusted workstation
 
@@ -66,23 +312,60 @@ kubectl create secret generic stackrox-admin -n stackrox --dry-run=client -o yam
 
 Uncomment only the matching resource under certificates or central at its gate. All three secret-bearing stages use SOPS. Never store decrypted output or log Secret contents. A failed pipeline can leave an incomplete file. Inspect encryption status before staging.
 
-After Central is healthy, use an approved owner-only loopback forward to `service/central` port 443 on local port 18443. Verify SNI and trust with `curl --fail --resolve stackrox.internal.cooked.beer:18443:127.0.0.1 https://stackrox.internal.cooked.beer:18443/v1/ping`. Obtain a short-lived authorized Central token privately and point `ROX_API_TOKEN_FILE` at its protected file. In the same shell use matching roxctl 5.0.1. Its [CRS output](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/clusterinit/backend/render.go) is already a Kubernetes Secret. Preserve the encoded key.
+After Central is healthy, start the approved owner-only forward in a private terminal on the intended cluster context.
 
 ```bash
-export ROX_API_TOKEN_FILE="${ROX_API_TOKEN_FILE:?}"
-roxctl -e 127.0.0.1:18443 --server-name stackrox.internal.cooked.beer \
-  central crs generate "home-$(date -u +%Y%m%d%H%M%S)" --max-clusters 1 --valid-for 24h --output - |
-  python3 -c 'import sys,yaml
-try: d=yaml.safe_load(sys.stdin)
-except yaml.YAMLError: sys.exit("Invalid CRS document")
-if not isinstance(d,dict) or d.get("kind")!="Secret" or d["metadata"]["name"]!="cluster-registration-secret" or not d["data"].get("crs"):
-    sys.exit("Unexpected registration input")
-d["metadata"]["namespace"]="stackrox"
-yaml.safe_dump(d,sys.stdout)' |
-  seal_stackrox_secret secrets/stackrox-registration.enc.yaml
+kubectl -n stackrox port-forward --address 127.0.0.1 service/central 18443:443
 ```
 
-Uncomment its resource in the SecuredCluster Kustomization. Revoke the temporary API token and close the forward. Check registration consumption and runtime `tls-cert-*` refresh. The operator still reads the CRS for its CA during reconciliation. Retain the encrypted input and verify reconciliation after expiry. Issue a fresh bounded CRS for an approved rebootstrap. Check affected registered clusters before revocation. Keep registry credentials in Central with read-only package scope and rotate independently.
+In a private shell at the root of the draft PR checkout, set `ROX_API_TOKEN_FILE` to a protected file holding an authorized short-lived Central API token. Use roxctl 5.0.1, SOPS, `jq` and Python with PyYAML. The command preserves the base64 `data.crs` value from roxctl and sends the plaintext only through the pipeline. [Pinned CRS output format](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/clusterinit/backend/render.go)
+
+```bash
+(
+  set +x
+  set +o history
+  set -euo pipefail
+  umask 077
+  output=secrets/stackrox-registration.enc.yaml
+  test ! -e "$output"
+  test -r "${ROX_API_TOKEN_FILE:?Set the path to the protected API token file}"
+  curl -fsS --noproxy '*' --resolve stackrox.internal.cooked.beer:18443:127.0.0.1 \
+    https://stackrox.internal.cooked.beer:18443/v1/ping >/dev/null
+  encrypted=$(mktemp secrets/.stackrox-registration.XXXXXXXX)
+  trap 'unlink -- "$encrypted"' EXIT
+  roxctl -e 127.0.0.1:18443 --server-name stackrox.internal.cooked.beer \
+    --token-file "$ROX_API_TOKEN_FILE" \
+    central crs generate "cooked-k8s-$(date -u +%Y%m%d%H%M%S)" \
+    --max-clusters 1 --valid-for 24h --output - |
+    python3 -c 'import sys, yaml
+try:
+    secret = yaml.safe_load(sys.stdin)
+    if (secret["apiVersion"] != "v1" or secret["kind"] != "Secret"
+        or secret["metadata"]["name"] != "cluster-registration-secret"
+        or set(secret["data"]) != {"crs"} or "stringData" in secret):
+        sys.exit("Unexpected StackRox registration Secret")
+    crs = secret["data"]["crs"]
+    if not isinstance(crs, str) or not crs:
+        sys.exit("Unexpected StackRox registration Secret")
+except (KeyError, TypeError, yaml.YAMLError):
+    sys.exit("Unexpected StackRox registration Secret")
+secret["metadata"]["namespace"] = "stackrox"
+yaml.safe_dump(secret, sys.stdout)' |
+    sops --config .sops.yaml encrypt --filename-override "$output" \
+      --input-type yaml --output-type yaml /dev/stdin >| "$encrypted"
+  sops filestatus --input-type yaml "$encrypted" | jq -e '.encrypted == true' >/dev/null
+  ln -T -- "$encrypted" "$output"
+)
+```
+
+Uncomment `../../../secrets/stackrox-registration.enc.yaml` in `infra/stackrox/secured-cluster/kustomization.yaml`. Run the StackRox regression suite before committing both files to the draft PR. The registration test requires the encrypted `data.crs` in the enrollment render and the existing age recipient.
+
+```bash
+python3 -m unittest discover -s scripts/ci/tests -p 'test_stackrox_qualification.py' -v &&
+  git add -- secrets/stackrox-registration.enc.yaml infra/stackrox/secured-cluster/kustomization.yaml
+```
+
+Revoke the temporary API token and close the forward. After rollout, check registration consumption and runtime `tls-cert-*` refresh. The operator still reads the CRS for its CA during reconciliation. Retain the encrypted input and verify reconciliation after expiry. Issue a fresh bounded CRS for an approved rebootstrap. Check affected registered clusters before revocation. Keep registry credentials in Central with read-only package scope and rotate independently.
 
 ## Admission, network and availability acceptance
 
@@ -99,7 +382,7 @@ The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforceme
 
 * **Console** — `stackrox.cooked.beer` behind Cloudflare Access, restricted to the owner operator group with Entra MFA, no bypass. On 14 December 2026 the owner configured Central's separate tenant-specific OIDC provider, and Entra registration and assignment were independently verified. Cloudflare policy simulation allowed one and denied one; an authenticated browser reached the tunnel's intentional 404 at 10:12 UTC. PR #2550 activated the verified-TLS route before the final 404, with scoped Cloudflared egress and Central ingress at translated TCP 8443. Origin SNI remains `stackrox.internal.cooked.beer`; no direct origin DNS record or external Service. The ingress rule is part of the existing foundation policy rather than a separate non-pruned object. The owner confirmed native OIDC login. Role mapping, unauthenticated challenge, direct-origin denial, certificate validation, logout and renewal remain acceptance gates. Retain break-glass local admin. To roll back, remove the public console DNS record first (retain Access protection), then revert this GitOps change and verify the route and both network allows are absent; foundation has pruning disabled, so removing a standalone policy from composition alone would not revoke access. Preserve the existing MCP connector and tiers. No runtime/Collector or storage gate change.
 * **Gatus** — after both listeners are healthy, append the patch below to `infra/observability/kustomization.yaml`. Confirm healthy TCP checks and the existing failure/recovery routing. Keep diagnostics and scan contents out of alerts. TCP does not prove freshness.
-* **Zabbix** — use existing Deployment discovery, Flux health, certificate and Longhorn coverage. Follow the native health procedure below for Central and Scanner V4. After eight-node acceptance, generate the optional Collector coverage check with the commands below. Review the import diff against the installed profile and import only the approved change through the existing owner workflow. Verify the number-ready series, missing-data alarm and recovery. Keep unrelated template changes out.
+* **Zabbix** — use existing Deployment discovery, Flux health, certificate and Longhorn coverage. Follow the native health procedure below for Central and Scanner V4. At enrollment acceptance, generate the optional Kubernetes profile signals below. The four items track ready and desired Collector nodes (eight each) and available Sensor and admission replicas (one each). Review the import diff against the installed profile and import only the approved additive change through the existing owner workflow with Delete missing disabled. Confirm each exact series, the five-minute missing-data alarm, and recovery on three fresh expected samples. Check Central connection and runtime freshness independently.
 
 ```yaml
 patches:
@@ -110,6 +393,8 @@ patches:
       name: gatus
       namespace: monitoring
 ```
+
+### Kubernetes coverage items
 
 ```bash
 work=$(mktemp -d)
@@ -147,9 +432,9 @@ After polling resumed, the fixture exercised HTTP 403 and 503, malformed data, s
 
 Local regression validation passed five StackRox Zabbix tests, six StackRox qualification tests and 61 CI selector tests.
 
-The earlier offline Cilium patch render added exactly the proposed ingress rule, and the CoreDNS guard matched the live Corefile in a read-only lookup. Production reachability, positive and negative policy verdicts, and activation remain owner gates.
+The first-consumer ingress rule is active in the owning StackRox foundation policy. The owner verified the private hostname using normal TLS, the Cilium-allowed Zabbix-to-Central TCP 8443 path, and explicit denied paths from the frontend identity; the native Zabbix template was then activated. The controlled CoreDNS fixture established non-leakage with a synthetic upstream, but direct production DNS query-payload leakage was not independently observed. See [#2554](https://github.com/RovxBot/homelab-infra/issues/2554) and [#2345](https://github.com/RovxBot/homelab-infra/issues/2345).
 
-### Import and activate after owner approval
+### Import, verify and activate with owner approval
 
 1. Generate the template and run the focused tests with Python, PyYAML and Node.js. The disposable native qualification also needs Docker and OpenSSL. In Zabbix, import the YAML under **Data collection → Templates**. In the import preview, enable **Create new** only for template groups. Enable creation and updates for the template, items, triggers and value maps. Leave **Delete missing** off. Confirm the preview contains just the StackRox template in `Templates/Homelab` and the token macro is an empty **Secret text** declaration.
 
@@ -166,6 +451,8 @@ The earlier offline Cilium patch render added exactly the proposed ingress rule,
 4. With approved read-only access to the Zabbix server pod, compare `getent hosts stackrox.internal.cooked.beer` with the current Central Service address. Run the template’s anonymous ping HTTP item test from the Zabbix server against the exact HTTPS hostname with peer and hostname verification enabled. Require the projected result `1`. Confirm TCP 8443 and both identities in Cilium verdicts, test denial from an approved pod outside the Central allowlist and confirm public resolvers have no origin address. Verify the Cloudflare console, Zabbix frontend/MCP and existing Kubernetes collection still work. Remove any temporary test resources. [CoreDNS exact name rewrite](https://coredns.io/plugins/rewrite/) · [Cilium default enforcement](https://docs.cilium.io/en/stable/security/policy/intro/)
 5. Open existing host `cooked-k8s` (10821) through the private Zabbix UI. Record its current linked templates. Set a host macro `{$STACKROX.TOKEN}` of type **Secret text** with the scoped Central credential. Then add **Homelab Security - StackRox** to the existing set of templates and save. The host continues to be monitored directly by the Zabbix server. Leave the default HTTPS URL in place. Preserve existing host settings, macros and template links. In **Latest data**, confirm all seven dependent values and advancing collection clocks after configuration sync. Verify existing Deployment history and template links. Review notification routing for `component=stackrox`. Keep the uninitialized event open until a fresh actual assessment arrives. Use the private Central console for details. [Zabbix secret macros](https://www.zabbix.com/documentation/8.0/en/manual/config/macros/secret_macros)
 
+Production acceptance on 19 December 2026: the owner confirmed anonymous verified-TLS ping projected `1`, then configured the scoped Secret text macro and template linkage. Read-only Zabbix MCP returned five consecutive one-minute samples on all seven dependent items, 12/12 items enabled and supported, zero item errors, and a correctly open Scanner V4 `UNINITIALIZED` problem (event 891). Scanner assessment recovery, notification delivery and cluster vulnerability/runtime coverage remain separate gates. [Live ingestion evidence](https://github.com/RovxBot/homelab-infra/issues/2345#issuecomment-7856593957).
+
 ### Rotate the token
 
 Create a replacement API token in Central with the same `Zabbix-Monitoring` role and an approved expiry. Replace the host-level Secret text value in the private Zabbix UI. Wait for a new post-change sample on all six dependents of the four protected polls and verify they contain validated evidence. Revoke the old token after the check. If validation fails while the old token is valid, restore it from the approved vault, verify collection and revoke the replacement. Keep token values out of templates, shell history, logs, tickets and exported troubleshooting bundles. The anonymous ping can stay up during token loss.
@@ -175,6 +462,151 @@ Create a replacement API token in Central with the same `Zabbix-Monitoring` role
 Disable the five `stackrox.*.http` items and the StackRox triggers on `cooked-k8s` to retain the dependent item IDs, history and event records. If detaching the template, use **Unlink** to keep its inherited entities and history. Avoid **Unlink and clear**. Verify existing Kubernetes collection continues and revoke the StackRox token, then remove its host macro.
 
 Revert the promoted Central ingress rule through Git and confirm the Zabbix route is denied while the existing console path works. Revert the Zabbix Pod DNS override and its resolver dependency if withdrawing first-consumer adoption. Recheck ordinary Kubernetes DNS and existing telemetry. Keep the shared private alias, resolver and independent Gatus/Zabbix monitoring available; do not edit the Talos CoreDNS ConfigMap. Foundation uses in-place policy reconciliation because pruning is disabled.
+
+## Zabbix Security Operations reporting
+
+- Intended Wiki destination [Zabbix Security Operations](https://github.com/RovxBot/homelab-infra/wiki/Zabbix-Security-Operations)
+- Tracking [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) under [#2340](https://github.com/RovxBot/homelab-infra/issues/2340), with [Zabbix #2342](https://github.com/RovxBot/homelab-infra/issues/2342), [Kyverno #2139](https://github.com/RovxBot/homelab-infra/issues/2139), [Gatus #2134](https://github.com/RovxBot/homelab-infra/issues/2134) and [migration acceptance #2347](https://github.com/RovxBot/homelab-infra/issues/2347)
+- Status **implemented**, with owner-approved production qualification in progress. The owner confirmed all three reporting masters and all four StackRox workload coverage items returned live data. The initial dashboard is installed as ID `439` and all four pages render. The revised layout awaits owner application and visual acceptance. [PR #2629](https://github.com/RovxBot/homelab-infra/pull/2629)
+
+StackRox owns investigations, vulnerability deferrals and false-positive decisions. Zabbix owns aggregate operational problems and acknowledgment. Use the authorized GitHub or private Gitea workflow for remediation. Keep values and evidence inside the private monitoring and investigation paths.
+
+### Signal scope and polling cost
+
+| Signal | StackRox 5.0.1 contract and interpretation |
+| --- | --- |
+| Workload CVEs and fixability | The Central console's GraphQL API at `POST /api/graphql` uses `imageCVECount` to count distinct CVE names matching each filter. Each bucket uses the exact `Severity` enum, `Vulnerability State:OBSERVED`, and, for the fixable subset, `Fixable:true`. One CVE can match multiple severity buckets across separate records. These counts are independent of the number of affected images or image/CVE combinations. Approved deferrals and false positives leave the observed scope. That transition represents disposition in StackRox and can occur without an image change. [Resolver and scope](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/image_cve_core.go) · [Distinct count implementation](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/views/imagecve/view_impl.go) |
+| Affected inventory | `imageCount` and `deploymentCount` each count entities once for the combined observed critical/important filter. The cluster filter and access scope are `cooked-k8s` across all its namespaces. Console views may add system-namespace, activity or state filters. Match these filters explicitly during acceptance. [Console count queries](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/ui/apps/platform/src/Containers/Vulnerabilities/WorkloadCves/Overview/VulnerabilitiesOverview.tsx) |
+| Scan coverage | `imageCount` establishes the inventory cardinality. One bounded `images` page at offset 0 requests only ID and scan timestamp, capped at 250 image records. The parser checks count equality and unique IDs, discards IDs, counts null timestamps separately and flags scans at least seven days old. Above the cap, or on an incomplete, inconsistent or duplicate page, the sample is unknown. This bounds work and avoids mixing live offset pages. A scan timestamp establishes Central's stored scan record. Authenticated scanning and image visibility beyond Central's enrolled workload inventory require independent evidence. [Pagination](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/inputtypes/pagination.go) · [Scan timestamp](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/images_v2.go) |
+| Policy violations | `violationCount` counts active Central alert entities by low, medium, high and critical policy severity, separately for `DEPLOY` and `RUNTIME`. Central owns alert deduplication and resolution. Separate 24-hour activity counts use `Violation Time:<1d` in `deployCriticalRecent` (active critical deploy) and `runtimeHighRecent` (active high or critical runtime). Central rejected `<24h` during production qualification. The timestamp is mutable, while first occurrence is a separate field without a supported count filter for this use. There is no first-seen CVE or violation metric in this profile. [Violation resolver](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/violations.go) · [Violation timestamps](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/proto/storage/alert.proto) · [Relative time query](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/pkg/search/postgres/query/time_query.go) |
+| Coverage and freshness | The cluster query requests only name, Central's Sensor health enum and last-contact timestamp. One result with the exact name is required. Continue using the four existing Kubernetes items for Collector desired/Ready, Sensor and admission-control availability. Admission pod availability is compatible with detection-only mode. Continue using the existing definitions timestamp and Scanner V4 assessment. Runtime counts describe recorded policy alerts. Per-node event capture and Cilium enforcement health have no qualified aggregate in this dashboard. [Cluster resolver](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/clusters.go) · [Cluster health schema](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/proto/storage/cluster.proto) |
+
+The three masters add 46 verified-TLS HTTP requests per hour at steady state, excluding operator tests. Workload queries run every 15 minutes, violations every five minutes and Sensor health every two minutes. Each has a ten-second timeout, no redirects and a 128 KiB preprocessing bound. Central's API limiter defaults to disabled across the server. Budget for up to three coincident requests from this profile and inspect the deployed limiter and ordinary Central/Zabbix load during acceptance. A throttled or failed request records unknown evidence. The masters retain only projected aggregate JSON for one day. Dependent items retain 30 days of history and numeric count trends for 90 days. The theoretical ceiling is 7,584 history rows/day at steady cadence, before housekeeping overrides. Current count dashboards use history so gaps remain visible. [Central limiter settings](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/pkg/env/rate_limit.go)
+
+### Owner permission and API qualification
+
+1. In private Central, open **Platform Configuration → Access Control**. Create a permission set named `Zabbix-Security-Reporting` granting **Read** on exactly **Alert**, **Cluster**, **Deployment**, and **Image**. Leave every other resource at **No access**, including Secret, Administration, Integration, Access, Detection and CVE. The GraphQL resolvers authorize count and scan fields against Image, affected deployments against Deployment, violations against Alert and cluster health against Cluster. Permissions are resource-level and also permit other reads of those resources inside the access scope. [Resolver authorization](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/central/graphql/resolvers/resolver.go) · [Resource scope definitions](https://github.com/stackrox/stackrox/blob/082610631e11bef530bb3fb2b5d8bae7fe54ce51/pkg/sac/resources/list.go)
+2. Under **Access Scopes**, create `Zabbix-cooked-k8s`. Include only cluster `cooked-k8s`, with all namespaces in that cluster and no global namespace selector or other cluster. In **Roles**, create `Zabbix-Security-Reporting` with that permission set and scope. Review the effective scope before issuing a token. A narrower namespace assignment can yield a valid lower count, so a successful response alone cannot prove all intended namespaces were queried.
+3. In **Platform Configuration → Integrations → API Token**, generate an expiring token selecting only the new role. Store it in the approved vault. The existing Administration Read and Integration Read token stays on `{$STACKROX.TOKEN}`. Put the reporting token only in `{$STACKROX.REPORTING.TOKEN}` as a host-level Zabbix **Secret text** macro after approval. Keep both credentials out of template exports, API logs, shell arguments and tickets.
+4. Before the production import, run the following read-only qualification from the trusted private network, with the same Central TLS trust as Zabbix. The commands use the actual generated query and preprocessing script and print just sanitized aggregates. An HTTP authorization failure or GraphQL error blocks activation for that source. Compare the two initial vulnerability snapshots and the violation/health replies privately with console filters and timestamps. If the inventory exceeds 250 records, qualify a new bounded approach before enabling reporting.
+
+```bash
+set -eu
+umask 077
+work=$(mktemp -d)
+trap 'unset reporting_token; rm -rf "$work"' EXIT
+PYTHONPATH=scripts/zabbix python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+from build_stackrox_profile import TIMESTAMP
+from stackrox_security import SOURCES, graphql_body, parser
+
+work = Path(sys.argv[1])
+for source in SOURCES:
+    (work / (source + '.json')).write_text(graphql_body(source))
+    project = 'function project(value) {\n' + parser(source, TIMESTAMP) + '\n}\n'
+    (work / (source + '.js')).write_text(project + '''
+try {
+    const result = JSON.parse(project(require("fs").readFileSync(0, "utf8")));
+    if (result.ok !== 1) throw Error();
+    console.log(JSON.stringify(result));
+} catch (_) {
+    console.error("Reporting response did not qualify");
+    process.exitCode = 1;
+}
+''')
+PY
+IFS= read -rsp 'StackRox reporting token: ' reporting_token
+printf '\n'
+[[ $reporting_token =~ ^[A-Za-z0-9._-]+$ ]]
+set -o pipefail
+for source in vulnerability violation sensor; do
+    printf '%s\n' "$source"
+    printf 'header = "Authorization: Bearer %s"\n' "$reporting_token" |
+        curl -qfsS --config - --max-time 10 --proto '=https' \
+            --header 'Content-Type: application/json' --data-binary @"$work/$source.json" \
+            https://stackrox.internal.cooked.beer/api/graphql |
+        node "$work/$source.js"
+done
+```
+
+### Proposed problems and recovery
+
+All new alerts use one native problem identity per trigger. Two valid polls within the specified freshness window must agree for finding or recovery decisions. Source warnings suppress dependent transitions during a known collection outage. Invalid payloads refresh only the evidence state. An old count during an outage is historical evidence. A valid zero is distinguishable from unknown and from stale polling. Sensor trust additionally requires a current `HEALTHY` enum and last contact under five minutes old.
+
+| Native problem | Proposed severity and opening condition | Recovery gate |
+| --- | --- | --- |
+| Fixable critical workload CVEs active | High after two positive polls (15-minute cadence). The initial baseline qualifies. | Two valid zeros, two complete nonempty scan inventories with timestamps younger than seven days, fresh definitions under 24 hours and current Sensor contact. |
+| Critical deploy violations active | High after two positive five-minute polls, including findings already present at activation. | Two valid zeros with current Sensor contact. |
+| High or critical runtime violations active | High after two positive five-minute polls. Use the 24-hour widget to triage recent activity. | Two valid zeros with current Sensor contact. Time aging alone leaves active violations in the aggregate. |
+| Sensor unhealthy or contact stale | High after two two-minute responses agree that Sensor health is outside the accepted state or contact is stale. | Two healthy responses with current last contact. |
+| Image scan coverage incomplete or stale | Warning after two polls with a gap, an empty inventory or a scan at least seven days old. | Two complete, nonempty, fresh scan inventories and current Sensor contact. |
+| Reporting unavailable, per source | Warning after two invalid samples or strict no-data beyond 18 minutes for vulnerability, 390 seconds for violations, or 180 seconds for Sensor. | Two fresh validated responses for that source. |
+| Existing coverage and definitions problems | The Kubernetes profile alerts after three polling failures or five minutes without telemetry. Definitions use the existing 24-hour Warning and 48-hour High thresholds. | Existing template recovery expressions apply. |
+
+Review action tags `scope=security-operations`, `component=stackrox` and `signal` privately before routing. During qualification, exclude the reporting events from outbound actions. For the approved route, use **Alerts → Actions → Trigger actions** with private recipient media and an action condition matching the scope and component. Acknowledge in **Monitoring → Problems**, assign triage through the approved private route and use native operation steps for owner escalation if the problem remains open. Configure recovery operations only after demonstrating fresh recovery. Zabbix acknowledgment, maintenance or suppression changes operator handling. Confirm the native StackRox resolution or risk disposition before recording remediation. Use **Investigate in StackRox** from the dashboard's Problems event menu to open the relevant native console.
+
+### Import, render and accept
+
+1. Run the focused tests and generate the template. Record the commit and export SHA-256 for owner-approved production qualification.
+
+   ```sh
+   python3 -m unittest discover -s scripts/tests -p test_zabbix_security_operations.py
+   python3 -m unittest discover -s scripts/tests -p test_zabbix_stackrox.py
+   python3 scripts/zabbix/build_stackrox_profile.py --security-operations --output /tmp/stackrox-security.yaml
+   sha256sum /tmp/stackrox-security.yaml
+   ```
+
+2. Obtain owner approval for the Zabbix changes. Record the IDs and history clocks on host `cooked-k8s` (10821), link state of the original health template and presence of the four Kubernetes coverage items. Confirm the Kyverno host items and the independent `homelab-kyverno-assurance` host. If missing, follow the existing import and acceptance steps for the [Kubernetes coverage](#kubernetes-coverage-items) and [Kyverno profiles](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/zabbix-kyverno-security.md).
+3. In **Data collection → Templates → Import**, select the generated file. Use **Create new** for template groups, and **Create new** plus **Update existing** for templates, items, triggers and value maps. Leave all **Delete missing** options off. Confirm the diff adds the three masters and their dependents, the reporting triggers and empty Secret text macro only. On host 10821 create the reporting macro with the approved credential. Preserve the existing health macro, TLS URL and links. Reimport the same file and verify template, item and trigger identities and existing history remain intact.
+
+   For the `<1d` correction to an existing import, verify the export SHA-256 and preview the reimport with **Update existing** enabled and all **Delete missing** options off. The expected change is the request body of `stackrox.security.violation.snapshot`. Verify that template, item and trigger identities and existing history are preserved. Check two consecutive five-minute violation polls for `ok: 1`, fresh values for both recent counts and agreement with matching StackRox console filters.
+
+4. Follow [Update and review the dashboard](#update-and-review-the-dashboard) for dashboard-only changes. For an initial installation, omit `--dashboard-id` and use `--apply` only after confirming there is no dashboard with the generated name. The generator requires an explicit matching ID when that name already exists.
+5. Wait for two consecutive qualified production samples from each new master. Compare the same cluster, namespaces, states, severity, fixability, lifecycle stage and time window in the native console. Verify clock advancement, zero unsupported items, bounded poll latency, server queue and preprocessing impact. Confirm Kubernetes Collector desired and Ready counts and Sensor contact independently. Review scanner assessment, definition age and scan timestamp coverage separately. Preserve a sanitized evidence record with acceptance time, exported hash, sample clocks, match status and owner. Keep names, CVE IDs, private counts and notification payloads out of public issues.
+6. Confirm an aggregate open problem retains the same event ID after repeat polling and can be acknowledged privately. In production, with approval, observe a genuine finding's ordinary resolution or use a deliberately bounded reporting-token withdrawal and replacement to demonstrate API loss and fresh recovery. Verify that confirmed findings stay open through API failure, and that the existing health credential remains functional. Keep actual remediation, authenticated scan completeness, per-node event capture, notification delivery and retirement tracked until independently accepted.
+
+### Update and review the dashboard
+
+The generator uses native Zabbix 8.0 Problems, Item history, Item value, Pie chart and Graph widgets. Field forms were checked against the 8.0.0 frontend source, which allows `decimal_places=0` on Item value despite the range listed in the API reference. [Item value form](https://github.com/zabbix/zabbix/blob/8.0.0/ui/widgets/item/includes/WidgetForm.php) · [Item history form](https://github.com/zabbix/zabbix/blob/8.0.0/ui/widgets/itemhistory/includes/WidgetForm.php) · [Pie chart fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/pie_chart) · [Graph fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/graph) · [Problems fields](https://www.zabbix.com/documentation/8.0/en/manual/api/reference/dashboard/widget_fields/problems)
+
+1. Before applying a revision, save the current dashboard API readback with pages, owner and sharing to approved private storage. From the owner's trusted workstation, open the existing Kubernetes port-forward and leave it running through preview and update. A trusted HTTPS Zabbix API URL ending in `/api_jsonrpc.php` also works without `--allow-loopback-http`.
+
+   ```sh
+   kubectl -n zabbix port-forward --address 127.0.0.1 svc/zabbix-frontend 8080:80
+   ```
+
+2. From the repository root in a second terminal on the same workstation, preview the dashboard with an expiring API token that can read both source hosts and their items. Enter the token at the hidden prompt. The preview resolves existing item IDs and writes credential-free JSON. The HTTP option allows only the literal host `127.0.0.1` and disables proxy use for this connection.
+
+   ```sh
+   umask 077
+   dashboard_dir=$(mktemp -d)
+   python3 scripts/zabbix/build_security_operations_dashboard.py \
+       --api-url http://127.0.0.1:8080/api_jsonrpc.php --allow-loopback-http \
+       --output "$dashboard_dir/dashboard.json"
+   ```
+
+3. After owner approval, use an expiring dashboard owner token with edit access for the update. The generator requires an exact match to the existing private dashboard and replaces its pages. It leaves dashboard ownership, privacy, sharing and slideshow settings in place. This dashboard-only update requires no template reimport. Verify it reports `Dashboard ID 439` and the existing private dashboard remains the only matching dashboard.
+
+   ```sh
+   python3 scripts/zabbix/build_security_operations_dashboard.py \
+       --api-url http://127.0.0.1:8080/api_jsonrpc.php --allow-loopback-http \
+       --output "$dashboard_dir/dashboard.json" --apply --dashboard-id 439
+   ```
+
+4. Open all four pages at the usual operator viewport. Confirm status text, timestamps and graph legends are readable, counts display as whole numbers, and the dashboard owner and sharing match the saved readback. Check these panels against the existing item history and active problems.
+
+   - **Overview** starts with active security and evidence problems in descending severity, including suppressed problems. Use **Investigate in StackRox** from the Problems event menu where available. Compare the latest vulnerability poll to the adjacent coverage doughnut. The sectors count images with and without a scan timestamp. Scan age is tracked separately. The chart can retain the previous validated snapshot for up to 18 minutes after its sample clock. A failed poll or missing response row makes the chart historical. A validated poll with zero images represents an empty inventory.
+   - **Workload CVEs and scans** shows observed and fixable CVEs in separate graphs, with red for critical and orange for important. Inspect workload impact and stale scan counts in the latest-poll tables.
+   - **Deploy and runtime violations** compares active counts by stage using the same severity colours on both graphs. The 24-hour activity counts have their own latest-poll row. The graphs use history and leave detected gaps unfilled.
+   - **Kyverno** retains the per-Pod cumulative admission denial graph, admission coverage and independent assurance observations. Check active evidence problems and the observation time before acting on exception counts.
+   - **Evidence** is tied to poll clocks in the latest rows and cards. A failed poll has a mapped unknown response and blank dependent fields. A table with no recent samples or a card showing **No data** indicates unavailable evidence. An epoch date in definitions or Sensor contact is the source's missing-timestamp sentinel. A recent response confirms receipt and validation of that payload. Check the Sensor contact, definitions age and open telemetry problems separately.
+
+5. For a layout rollback, regenerate the prior reviewed layout with its generator revision and apply it to dashboard `439`. Compare the resulting pages and sharing to the saved readback. This replaces the page layout, including edits made directly in the UI. Remove the temporary preview JSON, expire the owner token and stop the port-forward with Ctrl+C when finished.
+
+### Reporting rollback
+
+Disable only the three `stackrox.security.*.snapshot` masters and their reporting triggers on host 10821, keeping the inherited item IDs and history. Disable the approved reporting action, if enabled, and remove the dedicated dashboard after recording any operational evidence required for review. Revoke the reporting token, remove its host macro and retire the dedicated Central role, scope and permission set if unused. Verify the five original Central health polls, Kubernetes coverage and Kyverno monitoring continue. A disabled trigger or removed dashboard is an operator withdrawal of monitoring. Preserve the event history and leave the retirement decision in #2347.
 
 ## Rollback and recovery
 

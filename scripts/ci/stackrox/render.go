@@ -108,11 +108,9 @@ func render(cr *unstructured.Unstructured, values chartutil.Values, prefix image
 	check(err)
 	for _, info := range resources {
 		obj := info.Object.(*unstructured.Unstructured)
-		if obj.GetKind() == "Deployment" || obj.GetKind() == "DaemonSet" || (obj.GetKind() == "ServiceAccount" && obj.GetName() == "collector") {
-			data, err := obj.MarshalJSON()
-			check(err)
-			fmt.Println(string(data))
-		}
+		data, err := obj.MarshalJSON()
+		check(err)
+		fmt.Println(string(data))
 	}
 }
 

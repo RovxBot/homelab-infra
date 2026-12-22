@@ -72,7 +72,7 @@ spec:
         - name: api-request
           emptyDir:
             medium: Memory
-            sizeLimit: 1Mi
+            sizeLimit: 4Mi
         # Explicit Pod-bound TokenRequest, API audience by default. The whole
         # directory is mounted so kubelet's atomic token replacement is visible.
         - name: api-credential
@@ -96,6 +96,8 @@ spec:
                 path: kube.get.livez
               - key: api-health.sh
                 path: kube.get.readyz
+              - key: api-health.sh
+                path: kube.metrics.snapshot
         # Vendor entrypoint copies these CAs into its writable hashed CA directory.
         - name: cluster-ca
           configMap:

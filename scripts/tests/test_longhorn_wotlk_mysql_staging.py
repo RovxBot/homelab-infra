@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 import yaml
 
+from scripts import wotlk_mysql_benchmark as benchmark
+
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = "apps/wotlk"
@@ -18,6 +20,20 @@ SSA = "kustomize.toolkit.fluxcd.io/ssa"
 
 def documents(path):
     return list(yaml.safe_load_all((ROOT / path).read_text()))
+
+
+class BenchmarkTests(unittest.TestCase):
+    def test_refuses_production_and_unprovisioned_claim_names_before_any_reads(self):
+        for name in ("wotlk-mysql-data", "wotlk-mariadb-data", "wotlk-mysql-staging-unprovisioned"):
+            with self.assertRaises(benchmark.Stop):
+                benchmark.verify_binding(self.fail, name, "test-uid")
+
+    def test_commit_metrics_require_all_distinct_events_per_connection(self):
+        result = benchmark.commit(["11\t1000000000\n15\t3000000000", "11\t2000000000\n15\t6000000000"], 4)
+        self.assertEqual(result, {"count": 4, "avg_ms": 3, "p95_ms": 6, "p99_ms": 6})
+        for bad in ("11\t1000000000", "11\t1000000000\n11\t3000000000"):
+            with self.assertRaises(benchmark.Stop):
+                benchmark.commit([bad], 2)
 
 
 class WotLKMySQLStagingTests(unittest.TestCase):
@@ -81,21 +97,31 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         resources, = documents(f"{STAGING}/kustomization.yaml")
         self.assertEqual(resources["namespace"], "wotlk")
         self.assertCountEqual(resources["resources"], [
-            "storage.yaml", "mysql.yaml", "networkpolicy.yaml",
+            "storage.yaml", "mysql.yaml", "config.yaml", "networkpolicy.yaml",
         ])
 
-    def test_restore_deployment_is_scaled_down_and_retains_only_the_replacement_claim(self):
+    def test_restore_deployment_is_scaled_down_and_cannot_mount_production_claim(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         self.assertEqual(workload["kind"], "Deployment")
         spec = workload["spec"]
         self.assertEqual(spec["replicas"], 0)
+        self.assertEqual(spec["revisionHistoryLimit"], 0)
         self.assertEqual(spec["strategy"], {"type": "Recreate"})
         pod = spec["template"]["spec"]
         self.assertEqual(pod["volumes"], [
-            {"name": "config", "configMap": {"name": "wotlk-mariadb-config"}},
-            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-data"}},
+            {"name": "config", "configMap": {"name": "wotlk-mysql-staging-config"}},
+            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-staging-unprovisioned"}},
         ])
+        staging_config, = documents(f"{STAGING}/config.yaml")
+        self.assertEqual(staging_config["metadata"]["name"], pod["volumes"][0]["configMap"]["name"])
+        _, production_claim = documents(f"{STAGING}/storage.yaml")
+        self.assertNotEqual(production_claim["metadata"]["name"],
+                            pod["volumes"][1]["persistentVolumeClaim"]["claimName"])
         mysql, = pod["containers"]
+        self.assertNotIn("MYSQL_ROOT_HOST", {env["name"] for env in mysql["env"]})
+        for gate in ("test -s auto.cnf", "test -s ibdata1", "test -d mysql",
+                     "--skip-networking", "--mysqlx=0", "--event-scheduler=DISABLED", "--skip-replica-start"):
+            self.assertIn(gate, mysql["args"][0])
         self.assertEqual(mysql["volumeMounts"], [
             {"name": "config", "mountPath": "/etc/mysql/conf.d", "readOnly": True},
             {"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"},
@@ -135,14 +161,16 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         mysql, = pod["containers"]
         production, = source["spec"]["template"]["spec"]["containers"]
         self.assertRegex(mysql["image"], r"^mysql:8\.0@sha256:[0-9a-f]{64}$")
-        for key in ("image", "env", "resources", "readinessProbe", "livenessProbe"):
+        for key in ("image", "resources", "readinessProbe", "livenessProbe"):
             self.assertEqual(mysql[key], production[key], key)
-        config, = documents(f"{APP}/mariadb-config-configmap.yaml")
-        self.assertRegex(config["data"]["zz-binlog-retention.cnf"], r"(?m)^innodb_buffer_pool_size = 3G$")
+        self.assertEqual(mysql["env"], [env for env in production["env"] if "valueFrom" in env])
+        config, = documents(f"{STAGING}/config.yaml")
+        for setting in ("innodb_buffer_pool_size = 3G", "innodb_flush_log_at_trx_commit = 1",
+                        "sync_binlog = 1", "innodb_doublewrite = ON", "log_bin = binlog"):
+            self.assertIn(setting, config["data"]["zz-staging.cnf"].splitlines())
         self.assertIs(pod["automountServiceAccountToken"], False)
         self.assertFalse(pod.get("hostNetwork"))
         self.assertFalse(mysql.get("ports"))
-        self.assertEqual(mysql["args"], ["--skip-networking", "--mysqlx=0"])
         startup = mysql["startupProbe"]["exec"]["command"]
         socket_query = production["readinessProbe"]["exec"]["command"]
         self.assertEqual(startup[:2], socket_query[:2])
