@@ -228,7 +228,7 @@ variable "matrix_element_image" {
   type        = string
 
   # renovate: datasource=docker depName=vectorim/element-web
-  default = "vectorim/element-web:latest@sha256:d146ee7d85923bfc002d862b51f07a26097b66e0dbcf664518c9511550b3656a"
+  default = "vectorim/element-web:latest@sha256:3604d5b239916cffe33a9af9a15b15e281fcf69060b473a85d6f6e0181792de8"
 
   validation {
     condition     = can(regex("^vectorim/element-web:[^@[:space:]]+@sha256:[a-f0-9]{64}$", var.matrix_element_image))
