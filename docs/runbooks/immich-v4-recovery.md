@@ -2,7 +2,7 @@
 
 - Wiki destination: proposed **Immich recovery and PostgreSQL upgrades**
 - Tracking: [internal incident #2622](https://github.com/RovxBot/homelab-infra/issues/2622), [external incident #2623](https://github.com/RovxBot/homelab-infra/issues/2623), [PostgreSQL remediation #2642](https://github.com/RovxBot/homelab-infra/issues/2642)
-- Status: PG14 availability recovery qualified on 20 December 2026. Media relocation, PG19 production cutover and security acceptance remain pending.
+- Status: PG14 availability recovery qualified on 20 December 2026. The owner confirmed the PG19 production upgrade and controlled application acceptance on 22 December 2026. Regular PG19 runtime verification, traffic reopening, media relocation and security acceptance remain pending.
 
 ## Production recovery accepted on 20 December 2026
 
@@ -169,6 +169,12 @@ db_psql -v phase=application < ops/immich/check-pg-cutover.sql > "$evidence/pg19
 # In another terminal.
 curl --fail --silent --show-error http://127.0.0.1:12283/api/server/ping
 ```
+
+### Production PG19 upgrade and controlled startup on 22 December 2026
+
+The production PostgreSQL 19 upgrade succeeded and application-phase SQL validation passed. VectorChord 1.5.0 was installed and both vector indexes were valid. The migration fingerprint and all six representative relation counts matched the PG14 source. All four Immich pods were Ready with zero restarts. The controlled HTTP health check returned HTTP 200 and `pong`.
+
+The owner confirmed completion of the targeted PG19 Backblaze B2 backup. Longhorn reported the volume healthy and its latest backup timestamp as `2026-12-22T07:32:56Z`. Repeat the runtime and controlled application checks after #2649 reconciles, then apply the reopening gate in step 7. Retain both database volumes. [Production evidence and remaining gates](https://github.com/RovxBot/homelab-infra/issues/2642)
 
 ## Application acceptance
 
