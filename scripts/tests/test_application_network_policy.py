@@ -63,17 +63,11 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
     def assert_service_contract(self, namespace, filename, app, check, service_port, pod_port):
         directory = ROOT / 'apps' / namespace
         service, = [doc['spec'] for doc in documents(directory / filename) if doc['kind'] == 'Service']
+        self.assertEqual(service['selector'], {'app': app})
         definitions = [doc for path in directory.glob('*.yaml') if path.name != 'kustomization.yaml'
                        for doc in documents(path) if doc['kind'] == 'Deployment']
         deployment, = [doc['spec']['template'] for doc in definitions if doc['metadata']['name'] == app]
         self.assertEqual(deployment['metadata']['labels']['app'], app)
-        expected_selector = {'app': app}
-        maintenance_label = 'homelab.cooked.beer/maintenance-traffic'
-        if app == 'immich-server' and maintenance_label in service['selector']:
-            expected_selector[maintenance_label] = 'open'
-            for template in (doc['spec']['template'] for doc in definitions):
-                self.assertNotEqual(template['metadata']['labels'].get(maintenance_label), 'open')
-        self.assertEqual(service['selector'], expected_selector)
         ports = [port for container in deployment['spec']['containers'] for port in container['ports']]
         incoming, = service['ports']
         target, = [port['containerPort'] for port in ports
