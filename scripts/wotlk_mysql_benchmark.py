@@ -8,8 +8,11 @@ import re
 import sys
 import time
 import uuid
+from urllib.parse import parse_qs, urlsplit
 
-from scripts.wotlk_mysql_migration import IMAGE, NEW, OLD, SOCKET_ONLY, Stop, require, run
+from scripts.wotlk_mysql_migration import (
+    GIB, IMAGE, LH, NEW, OLD, SOCKET_ONLY, Cluster, Stop, bound, controller, name, require, run,
+)
 
 
 CANDIDATE = "mysql:8.4.13.1@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea"
@@ -17,6 +20,13 @@ NAMESPACE = "wotlk"
 STAGING = "wotlk-mysql-staging"
 LABEL = "homelab.cooked.beer/wotlk-mysql-staging"
 RESTORE = r"wotlk-b2-2498-[0-9]{8}t[0-9]{6}z-[a-f0-9]{12}"
+STATIC_VOLUME = "wotlk-mysql-staging-20261222"
+STATIC_UID = "37e8926a-8395-4e0c-9fb3-caf3ff5cd866"
+STATIC_CLAIM = STATIC_VOLUME
+STATIC_PV = STATIC_VOLUME
+BACKUP = "system-backup-3da929b2a7834ac5"
+VERIFIER = STATIC_VOLUME + "-verify"
+VERIFIER_LABEL = "homelab.cooked.beer/wotlk-mysql-verifier"
 CONFIG = """SELECT VERSION(), @@innodb_redo_log_capacity, @@innodb_flush_method,
     @@innodb_io_capacity, @@innodb_io_capacity_max, @@innodb_buffer_pool_instances,
     @@innodb_log_writer_threads, @@innodb_buffer_pool_size"""
@@ -35,54 +45,282 @@ printf '%s\t%s\t%s\n' "$(getconf CLK_TCK)" "$((stat[13]+stat[14]))" "$(awk '/^Vm
 CLIENT = """MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --no-defaults --skip-reconnect --protocol=socket -uroot -BN --raw "$@" """
 
 
-def verify_binding(get, claim_name, claim_uid):
-    require(re.fullmatch(RESTORE, claim_name), "expected a unique B2 restore claim")
-    claim = get("pvc", claim_name)
-    prod = get("pvc", "wotlk-mysql-data")
+def production_binding(get):
+    claim = get("pvc", "wotlk-mysql-data")
     pv = get("pv", claim["spec"]["volumeName"], namespace=None)
-    prod_pv = get("pv", prod["spec"]["volumeName"], namespace=None)
+    ref = pv["spec"]["claimRef"]
+    bound(ref, claim)
+    require(name(claim) == "wotlk-mysql-data" and ref["namespace"] == NAMESPACE
+            and name(pv) == claim["spec"]["volumeName"] and not pv["metadata"].get("deletionTimestamp")
+            and claim["status"]["phase"] == pv["status"]["phase"] == "Bound"
+            and pv["spec"]["csi"]["driver"] == "driver.longhorn.io", "production binding changed")
+    return claim, pv
+
+
+def without_recurring_jobs(get, volume, claim=None):
+    labels = volume["metadata"].get("labels", {})
+    enabled = {label for label, value in labels.items()
+               if value == "enabled" and label.startswith(("recurring-job.longhorn.io/",
+                                                           "recurring-job-group.longhorn.io/"))}
+    default = "recurring-job-group.longhorn.io/default"
+    # Longhorn adds the default group when a volume has no job labels.
+    require(not enabled - {default}
+            and not volume["spec"].get("recurringJobSelector")
+            and not (claim and any(key.startswith(("recurring-job.longhorn.io",
+                                                   "recurring-job-group.longhorn.io"))
+                                   for key in claim["metadata"].get("labels", {})))
+            and not any("default" in (job["spec"].get("groups") or [])
+                        for job in get("recurringjobs.longhorn.io", namespace=LH)["items"]),
+            "restored volume can inherit recurring jobs")
+
+
+def verify_static_volume(get, volume, claim=None):
+    meta, spec, status = volume["metadata"], volume["spec"], volume["status"]
+    require(name(volume) == STATIC_VOLUME and meta["uid"] == STATIC_UID
+            and not meta.get("deletionTimestamp") and spec["backupTargetName"] == "default"
+            and spec["dataEngine"] == "v1" and spec["numberOfReplicas"] == 3
+            and int(spec["size"]) == 20 * GIB and spec["diskSelector"] == ["wotlk-mysql"]
+            and spec["dataLocality"] == "disabled" and spec["encrypted"] is False
+            and spec["accessMode"] == "rwo" and not spec.get("migrationNodeID")
+            and status.get("restoreRequired") is False,
+            "static Longhorn restore identity or configuration changed")
+    backup = get("backups.longhorn.io", BACKUP, namespace=LH)
+    saved = backup["status"]
+    labels = backup["metadata"]["labels"]
+    url = urlsplit(saved["url"])
+    require(name(backup) == BACKUP and not backup["metadata"].get("deletionTimestamp")
+            and labels.get("backup-target") == "default" and labels.get("backup-volume") == NEW
+            and saved["volumeName"] == NEW and saved["snapshotName"] == BACKUP
+            and saved["state"] == "Completed" and saved["progress"] == 100 and not saved.get("error")
+            and saved["snapshotCreatedAt"] == "2026-12-20T04:17:48Z"
+            and saved["backupCreatedAt"] == "2026-12-20T06:24:26Z"
+            and (url.scheme, url.netloc, url.path) == ("s3", "cooked-k8s@us-east-005", "/longhorn")
+            and parse_qs(url.query) == {"backup": [BACKUP], "volume": [NEW]}
+            and spec["fromBackup"] == saved["url"], "approved B2 backup provenance changed")
+    without_recurring_jobs(get, volume, claim)
+
+
+def verify_static_production(get, prod, prod_pv):
+    handle = prod_pv["spec"]["csi"]["volumeHandle"]
+    require(handle == NEW and name(prod_pv) != STATIC_PV
+            and prod["metadata"]["uid"] != STATIC_UID, "approved production identity changed")
+    volume = get("volumes.longhorn.io", handle, namespace=LH)
+    require(name(volume) == NEW and volume["metadata"]["uid"]
+            and volume["metadata"]["uid"] != STATIC_UID
+            and not volume["metadata"].get("deletionTimestamp"), "production Longhorn identity changed")
+    workload = get("statefulset", "wotlk-mariadb")
+    pod = get("pod", "wotlk-mariadb-0")
+    bound(controller(pod, "StatefulSet"), workload)
+    for spec in (workload["spec"]["template"]["spec"], pod["spec"]):
+        require([v["persistentVolumeClaim"]["claimName"] for v in spec["volumes"]
+                 if "persistentVolumeClaim" in v] == [name(prod)], "production workload claim changed")
+    require(any(c["type"] == "Ready" and c["status"] == "True" for c in pod["status"]["conditions"]),
+            "production MySQL is not Ready")
+
+
+def verify_binding(get, claim_name, claim_uid, *, static=False):
+    require(claim_uid and (claim_name == STATIC_CLAIM if static else re.fullmatch(RESTORE, claim_name)),
+            "expected an explicitly approved static claim or unique B2 restore claim")
+    claim = get("pvc", claim_name)
+    prod, prod_pv = production_binding(get)
+    pv = get("pv", claim["spec"]["volumeName"], namespace=None)
     ref = pv["spec"]["claimRef"]
     csi = pv["spec"]["csi"]
     handle = csi["volumeHandle"]
-    require(not claim["metadata"].get("deletionTimestamp")
+    require(name(claim) == claim_name and not claim["metadata"].get("deletionTimestamp")
             and not pv["metadata"].get("deletionTimestamp")
             and claim["status"]["phase"] == pv["status"]["phase"] == "Bound"
-            and claim["metadata"]["uid"] == ref["uid"] == claim_uid
+            and claim["metadata"]["uid"] == ref["uid"] == claim_uid != prod["metadata"]["uid"]
             and ref["namespace"] == NAMESPACE and ref["name"] == claim_name
-            and claim["spec"]["storageClassName"] == claim_name
+            and name(pv) == claim["spec"]["volumeName"] != name(prod_pv)
             and pv["spec"]["persistentVolumeReclaimPolicy"] == "Retain"
             and csi["driver"] == "driver.longhorn.io"
-            and handle == f"pvc-{claim_uid}" == pv["metadata"]["name"]
             and handle not in (OLD, NEW, prod_pv["spec"]["csi"]["volumeHandle"]),
             "restore binding is not independent")
-    volume = get("volumes.longhorn.io", handle, namespace="longhorn-system")
-    source = volume["spec"]
-    storage_class = get("storageclass", claim_name, namespace=None)
-    require(source["fromBackup"] and source["fromBackup"] == storage_class["parameters"]["fromBackup"]
-            and storage_class["parameters"]["restoreVolumeRecurringJob"] == "disabled" and source["numberOfReplicas"] == 3
-            and source["dataEngine"] == "v1" and volume["status"]["robustness"] == "healthy",
-            "restore volume is not healthy with three replicas")
-    return handle
+    if static:
+        require(handle == STATIC_VOLUME and name(pv) == STATIC_PV and csi.get("fsType") == "ext4"
+                and claim["spec"]["storageClassName"] == pv["spec"].get("storageClassName", "") == ""
+                and claim["spec"]["accessModes"] == claim["status"]["accessModes"]
+                == pv["spec"]["accessModes"] == ["ReadWriteOnce"]
+                and claim["spec"]["volumeMode"] == pv["spec"]["volumeMode"] == "Filesystem"
+                and claim["spec"]["resources"]["requests"]["storage"] == claim["status"]["capacity"]["storage"]
+                == pv["spec"]["capacity"]["storage"] == "20Gi",
+                "static PV/PVC identity, prebinding or geometry changed")
+        verify_static_production(get, prod, prod_pv)
+    else:
+        require(claim["spec"]["storageClassName"] == claim_name
+                and handle == f"pvc-{claim_uid}" == name(pv), "dynamic restore binding changed")
+    volume = get("volumes.longhorn.io", handle, namespace=LH)
+    if static:
+        verify_static_volume(get, volume, claim)
+    else:
+        source = volume["spec"]
+        storage_class = get("storageclass", claim_name, namespace=None)
+        require(source["fromBackup"] and source["fromBackup"] == storage_class["parameters"]["fromBackup"]
+                and storage_class["parameters"]["restoreVolumeRecurringJob"] == "disabled"
+                and source["numberOfReplicas"] == 3 and source["dataEngine"] == "v1",
+                "dynamic restore provenance or configuration changed")
+    return pv, volume
 
 
-class Staging:
-    def __init__(self, context, pod, pod_uid, claim, claim_uid):
-        self.kubectl = ["kubectl", f"--context={context}"]
+def replicas_on_nodes(get, handle, state):
+    replicas = [r for r in get("replicas.longhorn.io", "-l", f"longhornvolume={handle}",
+                               namespace=LH)["items"] if r["spec"]["active"]]
+    nodes = {r["spec"]["nodeID"] for r in replicas}
+    require(len(replicas) == len(nodes) == 3 and all(nodes)
+            and all(r["spec"]["volumeName"] == handle and r["spec"]["healthyAt"]
+                    and not r["spec"].get("failedAt") and not r["metadata"].get("deletionTimestamp")
+                    and r["status"]["currentState"] == state for r in replicas),
+            "expected three healthy restore replicas on distinct nodes")
+    return replicas
+
+
+def disk_headroom(get, replicas):
+    require(get("settings.longhorn.io", "storage-minimal-available-percentage", namespace=LH)["value"] == "25",
+            "Longhorn free-space floor changed")
+    free = {}
+    for replica in replicas:
+        spec = replica["spec"]
+        node = get("nodes.longhorn.io", spec["nodeID"], namespace=LH)
+        disk_name, = [key for key, disk in node["status"]["diskStatus"].items()
+                      if disk["diskUUID"] == spec["diskID"]]
+        disk = node["status"]["diskStatus"][disk_name]
+        config = node["spec"]["disks"][disk_name]
+        available, maximum = int(disk["storageAvailable"]), int(disk["storageMaximum"])
+        require("wotlk-mysql" in config["tags"] and config["allowScheduling"]
+                and not config.get("evictionRequested")
+                and any(c["type"] == "Ready" and c["status"] == "True" for c in disk["conditions"])
+                and maximum > 0 and (available - 20 * GIB) * 4 >= maximum,
+                "replica disk requires a full 20 GiB growth reserve above the 25% floor")
+        free[spec["nodeID"]] = available
+    return free
+
+
+def storage_consumers(get, pv_name, claim_name, handle, pod=None, *, unbound=False):
+    aliases = [name(pv) for pv in get("pv", namespace=None)["items"]
+               if pv["spec"].get("csi", {}).get("volumeHandle") == handle]
+    consumers = [name(item) for item in get("pods")["items"]
+                 if any(v.get("persistentVolumeClaim", {}).get("claimName") == claim_name
+                        for v in item["spec"].get("volumes", []))]
+    attachments = [a for a in get("volumeattachments", namespace=None)["items"]
+                   if a["spec"]["source"].get("persistentVolumeName") == pv_name]
+    require(aliases == ([] if unbound else [pv_name]) and consumers == ([name(pod)] if pod else []),
+            "unexpected PV alias or claim consumer")
+    if pod:
+        require(len(attachments) == 1 and attachments[0]["status"]["attached"] is True
+                and not attachments[0]["metadata"].get("deletionTimestamp")
+                and attachments[0]["spec"]["attacher"] == "driver.longhorn.io"
+                and attachments[0]["spec"]["nodeName"] == pod["spec"]["nodeName"],
+                "expected a single live CSI attachment on the Pod node")
+    else:
+        require(not attachments, "restore still has a CSI attachment")
+
+
+def verify_attached(get, pv, volume, pod, *, static=False):
+    handle, node = name(volume), pod["spec"]["nodeName"]
+    status = volume["status"]
+    require(not volume["metadata"].get("deletionTimestamp") and status["state"] == "attached"
+            and status["currentNodeID"] == node and status["robustness"] == "healthy"
+            and status.get("restoreRequired") is False, "restore is not healthy on the Pod node")
+    storage_consumers(get, name(pv), pv["spec"]["claimRef"]["name"], handle, pod)
+    engine, = [e for e in get("engines.longhorn.io", "-l", f"longhornvolume={handle}",
+                              namespace=LH)["items"] if e["spec"]["active"]]
+    spec, status = engine["spec"], engine["status"]
+    modes = status["replicaModeMap"]
+    replicas = replicas_on_nodes(get, handle, "running")
+    require(spec["volumeName"] == handle and spec["nodeID"] == node
+            and status["currentState"] == "running" and not engine["metadata"].get("deletionTimestamp")
+            and set(modes) == {name(r) for r in replicas} and set(modes.values()) == {"RW"}
+            and all(r["isRebuilding"] is False and not r.get("error")
+                    for r in (status.get("rebuildStatus") or {}).values())
+            and all(r["isRestoring"] is False and not r.get("error")
+                    for r in (status.get("restoreStatus") or {}).values())
+            and all(b["state"].lower() in {"complete", "completed", "error"}
+                    for b in (status.get("backupStatus") or {}).values())
+            and (not static or status.get("lastRestoredBackup") in (None, "", BACKUP)),
+            "restore engine is rebuilding, restoring or missing three RW replicas")
+    if static:
+        disk_headroom(get, replicas)
+    return sorted(r["spec"]["nodeID"] for r in replicas)
+
+
+def no_service(get, pod):
+    labels = pod["metadata"]["labels"]
+    addresses = {item["ip"] for item in pod["status"]["podIPs"]}
+    require(addresses and all(not selector.items() <= labels.items()
+                for svc in get("services")["items"] if (selector := svc["spec"].get("selector")))
+            and all(not (addresses & set(ep["addresses"]))
+                    and ep.get("targetRef", {}).get("name") != name(pod)
+                    and ep.get("targetRef", {}).get("uid") != pod["metadata"]["uid"]
+                    for sl in get("endpointslices")["items"] for ep in sl["endpoints"]),
+            "a Service selects staging or an EndpointSlice exposes it")
+
+
+class Staging(Cluster):
+    def __init__(self, context, pod, pod_uid, claim, claim_uid, static=False):
+        self.cmd = ["kubectl", f"--context={context}"]
         self.pod, self.uid = pod, pod_uid
         self.claim, self.claim_uid = claim, claim_uid
+        self.static = static
 
     def get(self, kind, *selection, namespace=NAMESPACE):
         options = ["-n", namespace] if namespace else []
-        return json.loads(run([*self.kubectl, *options, "get", kind, *selection, "-o", "json"]))
+        return json.loads(run([*self.cmd, *options, "get", kind, *selection, "-o", "json"]))
 
-    def verify(self):
+    def check_detached(self, unbound):
+        deployment = self.get("deployment", STAGING)
+        require(deployment["spec"]["replicas"] == 0
+                and deployment["status"].get("replicas", 0) == 0,
+                "staging must be at zero before binding or verification")
+        if unbound:
+            verify_static_production(self.get, *production_binding(self.get))
+            volume = self.get("volumes.longhorn.io", STATIC_VOLUME, namespace=LH)
+            verify_static_volume(self.get, volume)
+            association = volume["status"].get("kubernetesStatus") or {}
+            require(not any(association.get(key) for key in ("pvName", "pvcName", "workloadsStatus"))
+                    and not any(name(pv) == STATIC_PV for pv in self.get("pv", namespace=None)["items"])
+                    and not any(name(pvc) == STATIC_CLAIM for pvc in self.get("pvc")["items"]),
+                    "static storage already has a Kubernetes association")
+        else:
+            _, volume = verify_binding(self.get, self.claim, self.claim_uid, static=True)
+        storage_consumers(self.get, STATIC_PV, STATIC_CLAIM, STATIC_VOLUME, unbound=unbound)
+        require(volume["status"]["state"] == "detached" and not volume["status"].get("currentNodeID")
+                and not volume["spec"].get("nodeID"), "restore volume has not detached")
+        tickets = self.get("volumeattachments.longhorn.io", STATIC_VOLUME, namespace=LH)
+        require(not tickets["spec"].get("attachmentTickets"), "restore has Longhorn attachment tickets")
+        replicas = replicas_on_nodes(self.get, STATIC_VOLUME, "stopped")
+        return {"restore_handle": STATIC_VOLUME, "free_bytes_by_replica_node": disk_headroom(self.get, replicas)}
+
+    def verify(self, *, verifier=False):
         pod = self.get("pod", self.pod)
         meta, spec = pod["metadata"], pod["spec"]
-        require(meta["uid"] == self.uid and meta["name"].startswith(STAGING + "-")
-                and not meta.get("deletionTimestamp") and meta["labels"].get(LABEL) == "restore"
+        require(meta["uid"] == self.uid and name(pod) == self.pod
+                and not meta.get("deletionTimestamp")
                 and spec["automountServiceAccountToken"] is False and spec["enableServiceLinks"] is False
                 and not spec.get("hostNetwork") and not spec.get("initContainers")
-                and not spec.get("ephemeralContainers"), "expected the reviewed staging Pod")
+                and not spec.get("ephemeralContainers"), "unexpected staging Pod identity")
+        deployment = self.get("deployment", STAGING)
+        if verifier:
+            require(self.static and name(pod) == VERIFIER and meta["labels"].get(VERIFIER_LABEL) == "restore"
+                    and deployment["spec"]["replicas"] == 0 and deployment["status"].get("replicas", 0) == 0
+                    and not meta.get("ownerReferences") and spec["restartPolicy"] == "Never",
+                    "expected the standalone verifier with staging at zero")
+            label, policy_name = VERIFIER_LABEL, VERIFIER + "-deny-all"
+        else:
+            rs_ref = controller(pod, "ReplicaSet")
+            rs = self.get("replicaset", rs_ref["name"])
+            bound(rs_ref, rs)
+            bound(controller(rs, "Deployment"), deployment)
+            require(name(deployment) == STAGING and deployment["spec"]["replicas"] == 1
+                    and name(pod).startswith(STAGING + "-")
+                    and meta["labels"].get(LABEL) == "restore", "expected the one-replica staging Deployment")
+            label, policy_name = LABEL, STAGING + "-deny-all"
+        policy = self.get("ciliumnetworkpolicies.cilium.io", policy_name)
+        require(not policy["metadata"].get("deletionTimestamp")
+                and policy["spec"] == {"endpointSelector": {"matchLabels": {label: "restore"}},
+                                      "ingressDeny": [{"fromEntities": ["all"]}],
+                                      "egressDeny": [{"toEntities": ["all"]}]},
+                "staging deny-all policy changed")
         container, = spec["containers"]
         status, = pod["status"]["containerStatuses"]
         mounts = {m["mountPath"]: m for m in container["volumeMounts"]}
@@ -90,26 +328,24 @@ class Staging:
         data = mounts["/var/lib/mysql"]
         config = mounts["/etc/mysql/conf.d"]
         require(container["name"] == status["name"] == "mysql" and status["ready"]
-                and container["image"] in (IMAGE, CANDIDATE)
+                and container["image"] in ((IMAGE,) if self.static else (IMAGE, CANDIDATE))
+                and not container.get("ports") and len(mounts) == len(container["volumeMounts"]) == 2
                 and data.get("subPath") == "mysql" and not data.get("subPathExpr")
+                and not data.get("readOnly") and not volumes[data["name"]]["persistentVolumeClaim"].get("readOnly")
                 and volumes[data["name"]]["persistentVolumeClaim"]["claimName"] == self.claim
                 and sum("persistentVolumeClaim" in v for v in volumes.values()) == 1
                 and config["readOnly"]
                 and volumes[config["name"]]["configMap"]["name"] == STAGING + "-config",
                 "unexpected staging mounts or image")
-        handle = verify_binding(self.get, self.claim, self.claim_uid)
-        replicas = self.get("replicas.longhorn.io", "-l", f"longhornvolume={handle}",
-                            namespace="longhorn-system")["items"]
-        nodes = [replica["spec"]["nodeID"] for replica in replicas if replica["spec"]["active"]
-                 and replica["status"]["currentState"] == "running" and replica["spec"]["healthyAt"]
-                 and not replica["spec"]["failedAt"]]
-        require(len(nodes) == len(set(nodes)) == 3 and all(nodes),
-                "expected three healthy staging replicas on distinct nodes")
-        return {"node": spec["nodeName"], "replica_nodes": sorted(nodes),
-                "restore_handle": handle, "image": container["image"]}
+        no_service(self.get, pod)
+        self.isolation(pod)
+        pv, volume = verify_binding(self.get, self.claim, self.claim_uid, static=self.static)
+        nodes = verify_attached(self.get, pv, volume, pod, static=self.static)
+        return {"node": spec["nodeName"], "replica_nodes": nodes,
+                "restore_handle": name(volume), "image": container["image"]}
 
     def exec(self, *args):
-        return [*self.kubectl, "-n", NAMESPACE, "exec", "-i", self.pod, "-c", "mysql", "--", *args]
+        return [*self.cmd, "-n", NAMESPACE, "exec", "-i", self.pod, "-c", "mysql", "--", *args]
 
     def sql(self, statement, schema=None):
         options = [schema] if schema else []
@@ -291,8 +527,12 @@ def auction(db, ids):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("context", "pod", "pod-uid", "claim", "claim-uid"):
-        parser.add_argument("--" + key, required=True)
+    parser.add_argument("--context", required=True)
+    for key in ("pod", "pod-uid", "claim", "claim-uid"):
+        parser.add_argument("--" + key)
+    parser.add_argument("--static", action="store_true", help="use the approved #2644 static restore")
+    parser.add_argument("--check-storage", choices=("unbound", "detached", "verifier"),
+                        help="read-only preflight or running verifier check for the static restore")
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--transactions", type=int, default=2000, help="per client")
     parser.add_argument("--warmup", type=int, default=200, help="per client")
@@ -301,9 +541,21 @@ def main():
     try:
         require(1 <= args.clients <= 32 and 100 <= args.transactions <= 20000
                 and 0 <= args.warmup <= 1000, "invalid workload size")
-        target = Staging(args.context, args.pod, args.pod_uid, args.claim, args.claim_uid)
-        report = (auction(target, json.loads(args.auction_exclusions.read_text()))
-                  if args.auction_exclusions else benchmark(target, args.clients, args.transactions, args.warmup))
+        require(not args.check_storage or (args.static and not args.auction_exclusions),
+                "storage checks require the approved static restore")
+        if args.check_storage != "unbound":
+            require(args.claim and args.claim_uid, "approved claim name and UID required")
+        if args.check_storage not in ("unbound", "detached"):
+            require(args.pod and args.pod_uid, "approved Pod name and UID required")
+        target = Staging(args.context, args.pod, args.pod_uid, args.claim, args.claim_uid, args.static)
+        if args.check_storage in ("unbound", "detached"):
+            report = target.check_detached(unbound=args.check_storage == "unbound")
+        elif args.check_storage == "verifier":
+            report = target.verify(verifier=True)
+        elif args.auction_exclusions:
+            report = auction(target, json.loads(args.auction_exclusions.read_text()))
+        else:
+            report = benchmark(target, args.clients, args.transactions, args.warmup)
         print(json.dumps(report, indent=2))
     except (Stop, KeyError, ValueError, IndexError, TypeError, OSError) as error:
         sys.exit(str(error) if isinstance(error, Stop) else "Benchmark stopped on unexpected staging evidence")

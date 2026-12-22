@@ -36,6 +36,180 @@ class BenchmarkTests(unittest.TestCase):
                 benchmark.commit([bad], 2)
 
 
+class StaticRestoreTests(unittest.TestCase):
+    claim_uid = "reviewed-pvc-uid"
+    handle = benchmark.STATIC_VOLUME
+    directory = "ops/wotlk/mysql-static-restore"
+
+    def setUp(self):
+        self.claim, = documents(f"{self.directory}/pvc.yaml")
+        self.pv, = documents(f"{self.directory}/pv.yaml")
+        self.claim["metadata"]["uid"] = self.claim_uid
+        self.claim["status"] = dict(phase="Bound", capacity=dict(storage="20Gi"),
+                                    accessModes=["ReadWriteOnce"])
+        self.pv["status"] = dict(phase="Bound")
+        self.pv["spec"]["claimRef"]["uid"] = self.claim_uid
+        url = (f"s3://cooked-k8s@us-east-005/longhorn?backup={benchmark.BACKUP}"
+               f"&volume={benchmark.NEW}")
+        self.volume = dict(metadata=dict(name=self.handle, uid=benchmark.STATIC_UID,
+                           labels={"recurring-job-group.longhorn.io/default": "enabled"}),
+                           spec=dict(fromBackup=url, numberOfReplicas=3, dataEngine="v1",
+                                     backupTargetName="default", size=str(20 * benchmark.GIB),
+                                     diskSelector=["wotlk-mysql"], dataLocality="disabled", encrypted=False,
+                                     accessMode="rwo", recurringJobSelector=None),
+                           status=dict(restoreRequired=False))
+        self.backup = dict(metadata=dict(name=benchmark.BACKUP, labels={
+            "backup-volume": benchmark.NEW, "backup-target": "default"}),
+            status=dict(url=url, volumeName=benchmark.NEW, snapshotName=benchmark.BACKUP,
+                        state="Completed", progress=100, error="",
+                        snapshotCreatedAt="2026-12-20T04:17:48Z", backupCreatedAt="2026-12-20T06:24:26Z"))
+        prod_name = "wotlk-mysql-data"
+        self.prod = dict(metadata=dict(name=prod_name, uid="production-claim-uid"),
+                         spec=dict(volumeName=benchmark.NEW), status=dict(phase="Bound"))
+        self.prod_pv = dict(metadata=dict(name=benchmark.NEW), status=dict(phase="Bound"),
+                            spec=dict(claimRef=dict(name=prod_name, uid="production-claim-uid", namespace="wotlk"),
+                                      csi=dict(driver="driver.longhorn.io", volumeHandle=benchmark.NEW)))
+        self.prod_volume = dict(metadata=dict(name=benchmark.NEW, uid="production-volume-uid"))
+        spec = dict(volumes=[dict(persistentVolumeClaim=dict(claimName=prod_name))])
+        statefulset = dict(metadata=dict(name="wotlk-mariadb", uid="production-sts"),
+                           spec=dict(template=dict(spec=spec)))
+        pod = dict(metadata=dict(name="wotlk-mariadb-0", ownerReferences=[
+            dict(kind="StatefulSet", name="wotlk-mariadb", uid="production-sts", controller=True)]),
+            spec=spec, status=dict(conditions=[dict(type="Ready", status="True")]))
+        self.jobs = dict(items=[dict(spec=dict(groups=None)), dict(spec=dict(groups=["production"]))])
+        self.objects = {
+            ("pvc", self.handle, "wotlk"): self.claim, ("pv", self.handle, None): self.pv,
+            ("pvc", prod_name, "wotlk"): self.prod, ("pv", benchmark.NEW, None): self.prod_pv,
+            ("volumes.longhorn.io", self.handle, benchmark.LH): self.volume,
+            ("volumes.longhorn.io", benchmark.NEW, benchmark.LH): self.prod_volume,
+            ("backups.longhorn.io", benchmark.BACKUP, benchmark.LH): self.backup,
+            ("recurringjobs.longhorn.io", None, benchmark.LH): self.jobs,
+            ("statefulset", "wotlk-mariadb", "wotlk"): statefulset, ("pod", "wotlk-mariadb-0", "wotlk"): pod,
+        }
+
+    def get(self, kind, name=None, namespace="wotlk"):
+        return self.objects[kind, name, namespace]
+
+    def verify(self):
+        return benchmark.verify_binding(self.get, self.handle, self.claim_uid, static=True)
+
+    def test_exact_static_prebinding(self):
+        self.assertEqual(self.verify(), (self.pv, self.volume))
+
+    def test_static_binding_requires_opt_in_and_exact_claim(self):
+        with self.assertRaises(benchmark.Stop):
+            benchmark.verify_binding(self.fail, self.handle, self.claim_uid)
+        with self.assertRaises(benchmark.Stop):
+            benchmark.verify_binding(self.fail, "wotlk-mysql-data", self.claim_uid, static=True)
+        with self.assertRaises(benchmark.Stop):
+            benchmark.verify_binding(self.get, self.handle, "different-claim-uid", static=True)
+
+    def test_rejects_each_changed_identity_or_provenance(self):
+        for obj, field, wrong in (
+            (self.claim["metadata"], "uid", "replacement-pvc"),
+            (self.claim["spec"], "storageClassName", "longhorn"),
+            (self.pv["spec"]["claimRef"], "uid", "replacement-pvc"),
+            (self.pv["spec"]["claimRef"], "namespace", "default"),
+            (self.pv["spec"], "persistentVolumeReclaimPolicy", "Delete"),
+            (self.pv["spec"]["csi"], "volumeHandle", benchmark.NEW),
+            (self.pv["spec"]["csi"], "volumeHandle", benchmark.OLD),
+            (self.volume["metadata"], "uid", "replacement-volume"),
+            (self.volume["spec"], "fromBackup", "other backup"),
+            (self.volume["spec"], "recurringJobSelector", [{"name": "default", "isGroup": True}]),
+            (self.backup["status"], "progress", 99),
+            (self.backup["status"], "volumeName", benchmark.OLD),
+            (self.backup["status"], "backupCreatedAt", "2026-12-20T06:24:27Z"),
+            (self.prod_pv["spec"]["claimRef"], "uid", self.claim_uid),
+            (self.prod_volume["metadata"], "uid", benchmark.STATIC_UID),
+            (self.jobs["items"][0]["spec"], "groups", ["default"]),
+        ):
+            with self.subTest(field=field, wrong=wrong), patch.dict(obj, {field: wrong}):
+                with self.assertRaises(benchmark.Stop):
+                    self.verify()
+
+    def test_dynamic_binding_still_requires_its_own_class_and_uid_derived_handle(self):
+        claim = "wotlk-b2-2498-20261222t132329z-abcdef123456"
+        handle = "pvc-" + self.claim_uid
+        self.claim["metadata"]["name"] = claim
+        self.claim["spec"].update(volumeName=handle, storageClassName=claim)
+        self.pv["metadata"]["name"] = handle
+        self.pv["spec"]["claimRef"]["name"] = claim
+        self.pv["spec"]["csi"]["volumeHandle"] = handle
+        sc = dict(parameters=dict(fromBackup=self.volume["spec"]["fromBackup"],
+                                  restoreVolumeRecurringJob="disabled"))
+        self.objects.update({
+            ("pvc", claim, "wotlk"): self.claim, ("pv", handle, None): self.pv,
+            ("volumes.longhorn.io", handle, benchmark.LH): self.volume, ("storageclass", claim, None): sc,
+        })
+        self.assertEqual(benchmark.verify_binding(self.get, claim, self.claim_uid), (self.pv, self.volume))
+        with patch.dict(sc["parameters"], {"fromBackup": "other backup"}), self.assertRaises(benchmark.Stop):
+            benchmark.verify_binding(self.get, claim, self.claim_uid)
+
+    def test_attached_requires_csi_node_and_three_matching_rw_replicas(self):
+        node = "metal4"
+        pod = dict(metadata=dict(name=benchmark.VERIFIER), spec=dict(nodeName=node, volumes=[
+            dict(persistentVolumeClaim=dict(claimName=self.handle))]))
+        self.volume["status"].update(state="attached", currentNodeID=node, robustness="healthy")
+        attachment = dict(metadata={}, spec=dict(source=dict(persistentVolumeName=self.handle),
+                         attacher="driver.longhorn.io", nodeName=node), status=dict(attached=True))
+        replicas = [dict(metadata=dict(name=f"replica-{n}"), status=dict(currentState="running"),
+                         spec=dict(active=True, nodeID=n, volumeName=self.handle, healthyAt="verified"))
+                    for n in ("metal0", "metal6", "metal7")]
+        engine = dict(metadata={}, spec=dict(active=True, nodeID=node, volumeName=self.handle),
+                      status=dict(currentState="running", replicaModeMap={
+                          r["metadata"]["name"]: "RW" for r in replicas}))
+        selector = f"longhornvolume={self.handle}"
+        inventory = {
+            ("pv", None): [self.pv], ("pods", "wotlk"): [pod],
+            ("volumeattachments", None): [attachment],
+            ("engines.longhorn.io", benchmark.LH): [engine],
+            ("replicas.longhorn.io", benchmark.LH): replicas,
+        }
+
+        def get(kind, *selection, namespace="wotlk"):
+            if selection:
+                self.assertEqual(selection, ("-l", selector))
+            return dict(items=inventory[kind, namespace])
+
+        def verify():
+            return benchmark.verify_attached(get, self.pv, self.volume, pod)
+
+        self.assertEqual(verify(), ["metal0", "metal6", "metal7"])
+        for obj, field, wrong in (
+            (self.volume["status"], "state", "detached"),
+            (attachment["status"], "attached", False),
+            (attachment["spec"], "nodeName", "different-node"),
+            (engine["status"]["replicaModeMap"], "replica-metal0", "WO"),
+            (engine["status"]["replicaModeMap"], "unrelated-replica", "RW"),
+            (engine["status"], "rebuildStatus", {"replica-metal7": {"isRebuilding": True}}),
+            (replicas[0]["spec"], "failedAt", "failed"),
+            (replicas[0]["spec"], "nodeID", "metal6"),
+        ):
+            with self.subTest(field=field, wrong=wrong), patch.dict(obj, {field: wrong}):
+                with self.assertRaises(benchmark.Stop):
+                    verify()
+
+    def test_manual_verifier_reuses_isolated_mysql_config_and_pinned_image(self):
+        verifier, = documents(f"{self.directory}/verifier.yaml")
+        policy, = documents(f"{self.directory}/policy.yaml")
+        self.assertEqual(verifier["metadata"]["name"], benchmark.VERIFIER)
+        self.assertEqual(policy["spec"]["endpointSelector"]["matchLabels"],
+                         {benchmark.VERIFIER_LABEL: "restore"})
+        self.assertEqual(policy["metadata"]["name"], benchmark.VERIFIER + "-deny-all")
+        self.assertEqual(policy["spec"]["ingressDeny"], [{"fromEntities": ["all"]}])
+        self.assertEqual(policy["spec"]["egressDeny"], [{"toEntities": ["all"]}])
+        spec = verifier["spec"]
+        self.assertEqual(spec["restartPolicy"], "Never")
+        self.assertFalse(spec["automountServiceAccountToken"] or spec["enableServiceLinks"])
+        container, = spec["containers"]
+        self.assertEqual(container["image"], benchmark.IMAGE)
+        self.assertEqual(spec["volumes"][1]["persistentVolumeClaim"]["claimName"], self.handle)
+        for flag in ("--skip-networking", "--mysqlx=0", "--event-scheduler=DISABLED",
+                     "--skip-replica-start", "--super-read-only=ON"):
+            self.assertIn(flag, container["args"][0])
+        self.assertNotIn("docker-entrypoint", container["args"][0])
+
+
 class WotLKMySQLStagingTests(unittest.TestCase):
     def test_fresh_claim_uses_a_dedicated_retained_storage_class(self):
         storage_class, claim = documents(f"{STAGING}/storage.yaml")

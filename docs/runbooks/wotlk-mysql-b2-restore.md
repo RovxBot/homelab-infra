@@ -2,6 +2,112 @@
 
 **Draft** for [#2644](https://github.com/RovxBot/homelab-infra/issues/2644) · Recovery history [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
 
+## 23 December 2026 — Static MySQL 8.0 performance restore
+
+The owner restored existing B2 backup `system-backup-3da929b2a7834ac5` from production volume `pvc-95171bd8-4907-4f53-8442-ea0ac206addc`. The verified snapshot timestamp is `2026-12-20T04:17:48Z`. The backup completed at `2026-12-20T06:24:26Z` with 100% progress and no error. The restored volume `wotlk-mysql-staging-20261222`, UID `37e8926a-8395-4e0c-9fb3-caf3ff5cd866`, completed its restore at `2026-12-22T13:23:29Z`. The exact private B2 URL matched. It was detached and unbound with 20 GiB capacity and 11,316,236,288 allocated bytes. Longhorn reported V1, disk selector `wotlk-mysql`, data locality disabled, encryption false and an empty recurring job selector. Its replicas on metal0, metal6 and metal7 had healthy timestamps, empty failure timestamps and were stopped while detached. [Qualification record](https://github.com/RovxBot/homelab-infra/issues/2644)
+
+Post-merge verification for [#2668](https://github.com/RovxBot/homelab-infra/pull/2668) at `e5e80cb4f651a2f62e487481823e91668b342e55` confirmed the staging Deployment and its sole ReplicaSet reference `wotlk-mysql-staging-unprovisioned` and the dedicated ConfigMap. No staging pods were running. Production MySQL, Authserver and Worldserver were healthy with zero restarts. The static binding and socket validation below are pending owner approval and execution. [Merged commit](https://github.com/RovxBot/homelab-infra/commit/e5e80cb4f651a2f62e487481823e91668b342e55)
+
+### Preflight and prebind after owner approval
+
+Use the reviewed checkout, the explicit approved Kubernetes context `CTX`, and a new private directory `D` on the approved encrypted vault verified as described in [Prepare the private evidence](#prepare-the-private-evidence). Set `EXPECTED` from the independently verified source MySQL UUID and put the reviewed capture-era sorted schema and base-table inventory in `$D/baseline`. Establish the inventory from capture-era evidence or a verified inventory with continuous DDL coverage back through the snapshot. Stop if that evidence is missing. Keep receipts, logs, URLs, UUID of the MySQL instance, inventory and stderr in the vault. Run each gate separately. Stop on any error.
+
+Use the regular gap between backups and confirm no running or scheduled-during-the-window SystemBackup, volume backup, restore, rebuild or maintenance will affect the operation. Check expected production workloads before and after. The storage guard checks the exact B2 readback and the live production StatefulSet, Pod, PVC, PV and Longhorn identities. It examines volume labels, selectors and the default recurring-job group. A default membership with an empty group is acceptable. A job in that group, or any inherited job membership, is a stop condition. Resolve discrepancies through owner review without modifying shared settings or schedules. [Longhorn recurring jobs](https://longhorn.io/docs/1.13.1/snapshots-and-backups/scheduling-backups-and-snapshots/)
+
+The guard requires each replica disk to retain at least 25% free after reserving another 20 GiB. Check the actual filesystem behind each Longhorn replica path using approved read-only diagnostics before starting the verifier. Compare its free bytes with Longhorn `storageAvailable` and apply the same gate to the lower reading. Confirm the three reported nodes match metal0, metal6 and metal7 for this first attachment. Stop if disk placement or free space differs from the reviewed evidence. Explicit empty storage classes disable dynamic provisioning and the PV and PVC reserve each other by name. Kubernetes supplies the claimRef UID at bind time. [Longhorn static binding](https://longhorn.io/docs/1.13.1/nodes-and-volumes/volumes/create-volumes/)
+
+```bash
+source scripts/wotlk-b2-steps.sh
+M=ops/wotlk/mysql-static-restore
+V=wotlk-mysql-staging-20261222
+POD=$V-verify
+guard() { python3 -m scripts.wotlk_mysql_benchmark --context "${CTX:?}" --static "$@"; }
+guard --check-storage unbound >"$D/unbound.json"
+k -n wotlk get deploy/wotlk-mysql-staging,rs,pod -o json >"$D/workloads.before.json"
+lh nodes >"$D/disks.before.json"
+k -n longhorn-system get cronjob,job,systembackups.longhorn.io -o json >"$D/jobs.before.json"
+k create --dry-run=server -f "$M/pv.yaml" -o json >"$D/static-pv.admitted.json"
+k create --dry-run=server -f "$M/pvc.yaml" -o json >"$D/static-pvc.admitted.json"
+```
+
+Review both admission results and preflight receipts. After approval, rerun the unbound guard, then create the PV before the PVC. Keep the create response for the PVC so the next guard uses its recorded UID.
+
+```bash
+guard --check-storage unbound >"$D/unbound.final.json"
+k create -f "$M/pv.yaml" -o json >"$D/static-pv.created.json"
+k create -f "$M/pvc.yaml" -o json >"$D/static-pvc.created.json"
+k -n wotlk wait --for=jsonpath='{.status.phase}'=Bound "pvc/$V" --timeout=2m
+CLAIM_UID=$(jq -er '.metadata.uid | select(length>0)' "$D/static-pvc.created.json")
+storage_guard() { guard --claim "$V" --claim-uid "$CLAIM_UID" "$@"; }
+storage_guard --check-storage detached >"$D/bound-detached.json"
+k get "pv/$V" -o json >"$D/static-pv.bound.json"
+```
+
+### Run the isolated verifier after owner approval
+
+Review admitted policy and Pod files. Check that the policy selects only the verifier label, there is no Service selector matching it, the MySQL image matches production, and the only PVC mount is the reviewed staging restore. Compare the admitted file with the reviewed manifest. Confirm the independent filesystem readings and the attachment window again immediately before creating the Pod. The verifier starts directly with existing data files, keeps full durability and uses super-read-only mode while MySQL completes any crash recovery.
+
+```bash
+k create --dry-run=server -f "$M/policy.yaml" -o json >"$D/static-policy.admitted.json"
+k create --dry-run=server -f "$M/verifier.yaml" -o json >"$D/static-pod.admitted.json"
+# After admission review and explicit owner approval
+k create -f "$M/policy.yaml" -o json >"$D/static-policy.created.json"
+storage_guard --check-storage detached >"$D/pre-attach.json"
+k create -f "$M/verifier.yaml" -o json >"$D/static-pod.created.json"
+POD_UID=$(jq -er '.metadata.uid | select(length>0)' "$D/static-pod.created.json")
+k -n wotlk wait --for=condition=Ready "pod/$POD" --timeout=6m
+storage_guard --check-storage verifier --pod "$POD" --pod-uid "$POD_UID" >"$D/attached.json"
+k -n wotlk logs "$POD" -c mysql >"$D/recovery.log"
+lh engines -l "longhornvolume=$V" >"$D/engine.json"
+lh replicas -l "longhornvolume=$V" >"$D/replicas.json"
+```
+
+The verifier guard checks the Cilium agent's realized ingress and egress denies, no Service selection or EndpointSlice membership, the CSI attachment on the Pod node, healthy Longhorn state and three independent running replicas mapped to engine RW entries. Check startup logs privately for completed InnoDB recovery and ready-for-connections. If crash recovery ran, require the matching completion and inspect warnings. Stop on corruption, forced recovery, unexpected initialization, upgrade, or errors. Record the engine's `lastRestoredBackup` if populated. Longhorn can clear that field when restarting an already restored engine. The persistent `fromBackup` must still match the approved backup URL byte for byte.
+
+```bash
+{ printf 'set -- %q\n' "${EXPECTED:?}"; cat scripts/wotlk_mysql_verify_restore.sh; } |
+  k -n wotlk exec -i "$POD" -c mysql -- bash -s >"$D/inventory.checked"
+cmp -s "$D/baseline" "$D/inventory.checked"
+for db in acore_auth acore_characters acore_playerbots acore_world; do
+  printf '%s %s\n' "$db" "$(grep -c "^$db[.]" "$D/inventory.checked")"
+done
+```
+
+Successful validation includes the pinned server version, expected server UUID, no TCP listeners, disabled events, stopped replication, durability settings, root and application socket login, one application read per schema and successful `CHECK TABLE` on each base table. Only schema names, aggregate counts and pass/fail results belong in the issue. Preserve isolated evidence if any gate fails and agree on disposition with the owner.
+
+### Shut down and confirm detach before staging activation
+
+Use the approved Pod UID and socket shutdown. Capture evidence before removing the terminated Pod. Confirm `Shutdown complete` and exit code zero, then remove only that Pod with UID and resourceVersion preconditions. Keep the PV, PVC and restored Longhorn volume. Retain the verifier deny policy through detach. Once the owner approves removing the verifier policy, it can be removed by its creation UID using the same precondition procedure. Recheck production binding, Ready state and restarts.
+
+```bash
+storage_guard --check-storage verifier --pod "$POD" --pod-uid "$POD_UID" >"$D/pre-shutdown.json"
+k -n wotlk exec "$POD" -c mysql -- sh -ec '
+  MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqladmin --no-defaults --protocol=socket \
+    --socket=/tmp/verify.sock -uroot shutdown'
+k -n wotlk wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$POD" --timeout=6m
+k -n wotlk logs "$POD" -c mysql >"$D/shutdown.log"
+grep -q 'Shutdown complete' "$D/shutdown.log"
+k -n wotlk get "pod/$POD" -o json >"$D/static-pod.stopped.json"
+jq -e --arg uid "$POD_UID" '
+  select(.metadata.uid==$uid and (.metadata.deletionTimestamp|not)
+    and .status.phase=="Succeeded" and .status.containerStatuses[0].state.terminated.exitCode==0)
+  | {apiVersion:"v1", kind:"DeleteOptions", preconditions:(.metadata|{uid,resourceVersion})}
+' "$D/static-pod.stopped.json" >"$D/pod-delete.json"
+k delete --raw "/api/v1/namespaces/wotlk/pods/$POD" -f "$D/pod-delete.json" >"$D/pod-delete.receipt.json"
+k -n wotlk wait --for=delete "pod/$POD" --timeout=6m
+k -n longhorn-system wait --for=jsonpath='{.status.state}'=detached "volumes.longhorn.io/$V" --timeout=6m
+storage_guard --check-storage detached >"$D/final-detached.json"
+k -n wotlk get pod -o json >"$D/workloads.after.json"
+```
+
+Attach the reviewed shutdown, detach, production health and schema verification results to the activation review. Use a separate GitOps PR to set the staging Deployment to one replica with claim `wotlk-mysql-staging-20261222` and the same pinned MySQL 8.0 image. Use the exact PVC UID recorded above and the approved staging Pod UID for the benchmark.
+
+```bash
+python3 -m scripts.wotlk_mysql_benchmark --context "$CTX" --static \
+  --pod "$STAGING_POD" --pod-uid "$STAGING_POD_UID" --claim "$V" --claim-uid "$CLAIM_UID" \
+  --clients 8 --transactions 2000 --warmup 200 >"$D/benchmark-80-baseline-8c-run1.json"
+```
+
 ## 22 December 2026 — MySQL 8.4 staging qualification
 
 Owner activation and independent acceptance are pending. Diagnostics at 12:37 UTC showed production `wotlk-mariadb-0` Ready on metal4 with the 20 GiB retained claim `wotlk/wotlk-mysql-data`. The dormant Deployment was at zero replicas, but its old template referenced the same claim and ConfigMap in the same namespace. The staged GitOps change gives it a dedicated `wotlk-mysql-staging-config` and an unprovisioned claim name. The existing Flux inventory continues to own the production PVC and StorageClass. The staging Deployment remains at zero, has no Service, disables both MySQL TCP listeners and uses the existing Cilium deny-all selector. Leaving the staging namespace as `wotlk` lets it reuse the approved recovery workflow and read the restored MySQL account credentials from the existing Secret. The original 80 GiB source has been retired. [Retirement evidence](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664684296)
@@ -242,46 +348,14 @@ k -n wotlk exec "$RUN" -- bash -ec '
 
 ### Validate over the socket
 
-Save the next block as `$D/check.sh`. It chooses the first base table in each restored schema, reads it under the application account and suppresses all row output. Require one native OK per base table and an exact match between the list of checked tables and the independently verified baseline. Report the per-schema counts from `$D/counts` after the match succeeds.
+The socket verification script chooses the first base table in each restored schema, reads it under the application account and suppresses all row output. Require one native OK per base table and an exact match between the list of checked tables and the independently verified baseline. Report the per-schema counts from `$D/counts` after the match succeeds.
 
-```bash
-set +x
-set -euo pipefail
-expected=${1:?source UUID required}
-[[ $expected =~ ^[0-9a-fA-F-]{36}$ ]]
-client=(mysql --no-defaults --protocol=SOCKET --socket=/tmp/verify.sock -BN --raw)
-root_sql() { MYSQL_PWD="$MYSQL_ROOT_PASSWORD" "${client[@]}" -uroot -e "$1"; }
-identity=$(root_sql "SELECT @@server_uuid,VERSION(),@@skip_networking,@@event_scheduler,@@super_read_only,
- (SELECT COUNT(*) FROM information_schema.plugins WHERE plugin_name='mysqlx' AND plugin_status='ACTIVE')")
-[[ $identity == "$expected"$'\t8.0.46\t1\tDISABLED\t1\t0' ]]
-[[ -n $MYSQL_USER && $MYSQL_USER != root && -n $MYSQL_PASSWORD ]]
-for db in acore_auth acore_characters acore_playerbots acore_world; do
-  query="SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA='$db' AND TABLE_TYPE='BASE TABLE' ORDER BY BINARY TABLE_NAME"
-  tables=$(root_sql "$query")
-  [[ -n $tables ]]
-  app=$(MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
-    -e "SELECT SUBSTRING_INDEX(CURRENT_USER(),'@',1),DATABASE()")
-  [[ $app == "$MYSQL_USER"$'\t'"$db" ]]
-  first=${tables%%$'\n'*}
-  [[ $first =~ ^[a-zA-Z0-9_$]+$ ]]
-  MYSQL_PWD="$MYSQL_PASSWORD" "${client[@]}" -u"$MYSQL_USER" -D "$db" \
-    -e "SELECT * FROM \`$first\` LIMIT 1" >/dev/null
-  while IFS= read -r name; do
-    [[ $name =~ ^[a-zA-Z0-9_$]+$ ]]
-    result=$(root_sql "CHECK TABLE \`$db\`.\`$name\`")
-    [[ $result == "$db.$name"$'\tcheck\tstatus\tOK' ]]
-    printf '%s.%s\n' "$db" "$name"
-  done <<< "$tables"
-  after=$(root_sql "$query")
-  [[ $after == "$tables" ]]
-done
-```
 
 Run only after all endpoint, engine and recovery gates pass.
 
 ```bash
 [[ $(k -n wotlk get pod "$RUN" -o jsonpath='{.metadata.uid}') == "$(jq -er .metadata.uid "$D/verifier.created")" ]]
-{ printf 'set -- %q\n' "$EXPECTED"; cat "$D/check.sh"; } |
+{ printf 'set -- %q\n' "$EXPECTED"; cat scripts/wotlk_mysql_verify_restore.sh; } |
   k -n wotlk exec -i "$RUN" -- bash -s >"$D/results"
 cmp -s "$D/baseline" "$D/results"
 ```
