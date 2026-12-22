@@ -2,7 +2,7 @@
 
 - Wiki destination: proposed **Immich recovery and PostgreSQL upgrades**
 - Tracking: [internal incident #2622](https://github.com/RovxBot/homelab-infra/issues/2622), [external incident #2623](https://github.com/RovxBot/homelab-infra/issues/2623), [PostgreSQL remediation #2642](https://github.com/RovxBot/homelab-infra/issues/2642)
-- Status: PG14 availability recovery qualified on 20 December 2026. The owner confirmed the PG19 production upgrade and controlled application acceptance on 22 December 2026. Regular PG19 runtime verification, traffic reopening, media relocation and security acceptance remain pending.
+- Status: PG14 availability recovery qualified on 20 December 2026. The owner confirmed the PG19 production upgrade, controlled application startup and regular PG19 runtime acceptance on 22 December 2026. Traffic reopening, media relocation and deployed-runtime security acceptance remain pending.
 
 ## Production recovery accepted on 20 December 2026
 
@@ -174,7 +174,13 @@ curl --fail --silent --show-error http://127.0.0.1:12283/api/server/ping
 
 The production PostgreSQL 19 upgrade succeeded and application-phase SQL validation passed. VectorChord 1.5.0 was installed and both vector indexes were valid. The migration fingerprint and all six representative relation counts matched the PG14 source. All four Immich pods were Ready with zero restarts. The controlled HTTP health check returned HTTP 200 and `pong`.
 
-The owner confirmed completion of the targeted PG19 Backblaze B2 backup. Longhorn reported the volume healthy and its latest backup timestamp as `2026-12-22T07:32:56Z`. Repeat the runtime and controlled application checks after #2649 reconciles, then apply the reopening gate in step 7. Retain both database volumes. [Production evidence and remaining gates](https://github.com/RovxBot/homelab-infra/issues/2642)
+The owner confirmed completion of the targeted PG19 Backblaze B2 backup. Longhorn reported the volume healthy and its latest backup timestamp as `2026-12-22T07:32:56Z`. [Production evidence](https://github.com/RovxBot/homelab-infra/issues/2642)
+
+### Production regular PG19 runtime acceptance on 22 December 2026
+
+After #2649 reconciled, the owner confirmed that the deployed digest matched the approved pin (`sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3`) and PostgreSQL started cleanly on the existing upgraded database. Application-phase SQL passed with VectorChord 1.5.0, pgvector 0.8.1 and both vector indexes. The migration fingerprint and all six representative relation counts matched the PG14 source. The controlled HTTP health check returned `pong`. All four Immich pods were Ready with zero restarts, and the Service remained isolated. [Runtime PR](https://github.com/RovxBot/homelab-infra/pull/2649)
+
+The runtime gate for #2661 passed. Retain the original PG14 and upgraded PG19 database volumes. Verify internal and external health and Gatus after traffic reopens. Deployed-digest StackRox assessment and security acceptance remain open in #2642. [Traffic reopening PR](https://github.com/RovxBot/homelab-infra/pull/2661)
 
 ## Application acceptance
 
