@@ -10,6 +10,8 @@ The owner verified the approved repair committed with 104 names, 41 normalized t
 
 The owner confirmed the pre-repair Longhorn backup completed at 100%, the checksum-verified logical dump restored locally and in Kubernetes, and the isolated rehearsal resources were removed. Restic snapshot `14fc8cdd` covered 31.811 GiB and the 1,070,282-byte sample readback passed. These recovery points document the incident. Use a current matched recovery point for PG19. [Internal acceptance](https://github.com/RovxBot/homelab-infra/issues/2622#issuecomment-7882722362) · [External acceptance](https://github.com/RovxBot/homelab-infra/issues/2623#issuecomment-7882722819)
 
+On 22 December 2026 at 05:57–05:58 UTC, approved Homelab Diagnostics confirmed all four Deployments at one updated, Ready replica with zero pod restarts and Ready endpoints. The running PostgreSQL config digest matched the pinned PG14 amd64 manifest. The original 10 GiB Longhorn claim was Bound, attached and healthy, with three configured replicas. The last reported backup time remained 20 December 04:15 UTC. That field supplies neither the exact Completed backup ID nor proof of an isolated restore.
+
 The repair below is retained as incident history. Continue with the PG19 preflight.
 
 ## Restore Immich on PostgreSQL 14
@@ -110,7 +112,7 @@ Confirm `COMMIT` and the same repaired fingerprint in the post-repair inspection
 
 ## Move the media mount and assess the cache
 
-The PG19 cutover retains the current Immich app image, DB Service and media mount. The upgrade image only accesses PostgreSQL storage. Run #2646 in a separate window after its path and PVC checks pass. The live metadata and bound-claim checks were unavailable on 22 December because Homelab MCP required reauthentication. Read the database metadata and container filesystem using the owner procedure below. Kubernetes object projections cannot establish either.
+The PG19 cutover retains the current Immich app image, DB Service and media mount. The upgrade image only accesses PostgreSQL storage. Run #2646 in a separate window after its path and PVC checks pass. On 22 December, Homelab Diagnostics confirmed the server pod's existing `nfs-immich-uploads` claim and its Bound 10 TiB RWX NFS volume with reclaim policy `Retain`. Use the owner procedure below to confirm claim UIDs, stored path metadata, mount markers and backup state. These fields are outside the Diagnostics projection.
 
 The [compatibility PR](https://github.com/RovxBot/homelab-infra/pull/2646) uses the same NFS PVC at `/data`, with no media copy and no NAS export change. The old `UPLOAD_LOCATION` ConfigMap entry was a Compose-style host-side setting. Set `IMMICH_MEDIA_LOCATION=/data` so both the application and backup state resolve the correct mount when the image contains both candidate directories. Before using this override, confirm stored `MediaLocation.location` agrees with the legacy prefix if legacy paths remain. The v4 storage service uses that value to select the old prefix for its automatic rewrite and verifies folder markers. Without stored media location, an explicit override can suppress legacy path detection. [Immich v4 migration guide](https://immich.app/blog/v4-migration) · [Storage migration](https://github.com/immich-app/immich/blob/v4.0.0/server/src/services/storage.service.ts#L83-L114) · [Path updates](https://github.com/immich-app/immich/blob/v4.0.0/server/src/repositories/database.repository.ts#L408-L444)
 
