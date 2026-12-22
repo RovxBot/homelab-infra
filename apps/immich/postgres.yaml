@@ -28,7 +28,16 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade@sha256:2f889bba4bae8f4dea738d6211339cd062a9ff59793d8eeafc820e2874c4d5ed
+          image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3
+          # A missing or incorrect restore must never fall through to initdb.
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              if [ "$(cat "$PGDATA/PG_VERSION" 2>/dev/null)" != 19 ]; then
+                echo "Expected a PostgreSQL 19 cluster on the upgraded claim" >&2
+                exit 1
+              fi
+              exec /usr/local/bin/immich-docker-entrypoint.sh postgres -c config_file=/etc/postgresql/postgresql.conf
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -48,9 +57,6 @@ spec:
               value: "--data-checksums"
             - name: PGDATA
               value: "/var/lib/postgresql/data/19"
-            # The Immich upgrader does not discover the deployment's custom PG14 directory.
-            - name: PGDATAOLD
-              value: "/var/lib/postgresql/data/pgdata"
           ports:
             - containerPort: 5432
               name: postgres
@@ -58,7 +64,7 @@ spec:
             tcpSocket:
               port: postgres
             periodSeconds: 5
-            failureThreshold: 360
+            failureThreshold: 60
           readinessProbe:
             tcpSocket:
               port: postgres
