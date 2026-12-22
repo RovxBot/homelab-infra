@@ -63,3 +63,28 @@ The registry resolves both the originally requested digest and the newer index n
 | Current `19-vectorchord1.5.0` | `a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3` | `144b4be6d13f09516a9044244f1bf12c0719146540a532b946eb469ffa913a1c` | 4 (1) | 142 (52) |
 
 All three PostgreSQL 19 candidates retain CVE-2025-68121 in the Go runtime shipped with `/usr/local/bin/gosu` plus critical records CVE-2023-45853, CVE-2025-7458 and CVE-2026-6653 with no fix version in this Debian image scan. The proposed Deployment runs the official upgrade under UID 999. Its major-upgrade script uses gosu on the root branch. Runtime applicability and other possible consumers of the binary still need review. Use a vendor-rebuilt digest or a specific, time-bound owner risk disposition before deploying either candidate. Keep security acceptance open until a fresh StackRox scan on the deployed runtime digest and disposition of residual findings. Upstream upgrade images unpack older PostgreSQL servers outside the package database, which limits ordinary OS-package coverage. Keep the upgrade image limited to the reviewed migration window. [Upgrade image build source](https://github.com/immich-app/base-images/blob/977791ed97563c400f9265ff9c6b29d4064af19b/postgres/Dockerfile) · [Cutover and rollback](immich-v4-recovery.md#upgrade-the-restored-copy-to-postgresql-19)
+
+### Immich refresh on 22 December 2026
+
+GHCR still resolves the same index and linux/amd64 manifest digests for the PG19 upgrade and regular tags above. The [official versions matrix](https://github.com/immich-app/base-images/blob/main/postgres/versions.yaml) lists VectorChord 1.5.0, pgvector 0.8.7 and PG19 as the sole upgrade target. Both candidates use PostgreSQL 19.0. The migration pair remains pinned. The PG14 source catalog from the incident had pgvector 0.8.1, VectorChord 0.4.3 and pgvecto.rs 0.2.0. The upgrade drops VectorChord and legacy pgvecto.rs on the copy and leaves pgvector-backed embeddings for the app to reindex. Verify the real source catalog and restored-copy upgrade before cutover.
+
+Trivy 0.77.0 scanned all three exact amd64 manifests with vulnerability DB timestamp `2026-12-22T01:12:17Z`. Counts below are unique severity/CVE/package/fixed-version records. Fix versions are scanner reports and can require a vendor rebuild. The owner reported 10 live StackRox criticals across Immich. An image-attributed StackRox export and pod image IDs could not be refreshed because the approved Homelab MCP connections required reauthentication.
+
+| Image | Critical records (fix listed) | High records (fix listed) |
+| --- | ---: | ---: |
+| Current PG14 pin (A) | 23 (20) | 235 (148) |
+| Proposed PG19 upgrade | 4 (1) | 141 (51) |
+| Proposed PG19 runtime | 4 (1) | 141 (51) |
+
+| Critical CVE(s) | Package | Fixability and runtime applicability |
+| --- | --- | --- |
+| CVE-2023-24538, CVE-2023-24540, CVE-2024-24790 | Go stdlib v1.18.2 in `/usr/local/bin/gosu` | Absent on both PG19 pins. PG14 findings have upstream Go fixes. The database runs as UID 999, which bypasses the usual root-to-postgres gosu branch. Binary presence alone does not establish reachability. |
+| CVE-2026-13221, CVE-2026-42496, CVE-2026-8376 | `libperl5.36`, `perl`, `perl-base`, `perl-modules-5.36` | Absent on both PG19 pins. PG14 fix listed at `5.36.0-7+deb12u4`. No application Perl execution path established. |
+| CVE-2026-31789 | `libssl3`, `openssl` | Absent on both PG19 pins. PG14 fix listed at `3.0.19-1~deb12u2`. Crypto library and CLI package presence warrant review of actual consumers. |
+| CVE-2026-33845, CVE-2026-42010 | `libgnutls30` | Absent on both PG19 pins. PG14 fix listed at `3.7.9-2+deb12u7`. No specific normal workload call path established. |
+| CVE-2025-68121 | Go stdlib in `gosu`, v1.18.2 → v1.24.6 | Both PG19 images still require a rebuilt binary. Go lists fixes in 1.24.13 and 1.25.7. The reviewed non-root entrypoints bypass the root gosu branch. The advisory concerns Go TLS session resumption, and no gosu TLS call path was established. [Go advisory](https://pkg.go.dev/vuln/GO-2026-4337) |
+| CVE-2023-45853 | `zlib1g`, `1:1.2.13.dfsg-1` on all three | No Trivy fix for this Bookworm binary. PostgreSQL links libz, while the flaw concerns MiniZip. No MiniZip package was found in the PG19 image package database. [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2023-45853) |
+| CVE-2025-7458 | `libsqlite3-0`, `3.40.1-2+deb12u1` → `3.40.1-2+deb12u2` | No Bookworm fix listed. Requires a SQLite SQL execution path. The PG19 server has no SQLite linkage in the local image inspection. Review other consumers before disposition. [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2025-7458) |
+| CVE-2026-6653 | `libxml2`, `2.9.14+dfsg-1.3~deb12u4` → `2.9.14+dfsg-1.3~deb12u6` | Bookworm fix deferred. The PG19 server links libxml2. Exposure through Immich has not been established. [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-6653) |
+
+The proposed images remove 19 critical package records across nine CVEs in this Trivy comparison. Use the regular image after migration to remove the bundled older PostgreSQL binaries. The upgrade image's unpacked older servers limit OS-package scanner coverage. Keep the cutover gated on an upstream rebuild or the owner's explicit time-limited disposition of each residual finding. Obtain the fresh deployed StackRox assessment before security acceptance.
