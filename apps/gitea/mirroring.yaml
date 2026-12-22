@@ -80,7 +80,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: protection
-        image: docker.gitea.com/runner-images:ubuntu-24.04@sha256:952327990c9d5bcae2e16886d85cf54d9e59f4ef9e943908da8d8a79b76c0e80
+        image: docker.gitea.com/runner-images:ubuntu-24.04@sha256:103891f133c66b47951861b1af639d729946b2ace417eec815b3fd7cf9732d9d
         command:
         - python3
         - /scripts/protect.py
@@ -190,7 +190,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: mirror
-        image: ghcr.io/raylabshq/gitea-mirror:v3.82.0@sha256:adac385431a1fd8ce94fdf71124f0ae44c6cb37be787a260e6137928a986e4c2
+        image: ghcr.io/raylabshq/gitea-mirror:v3.88.0@sha256:6c461de62b9250e67a36291af6dbfe5ae9aefa5f9ccffba8e991a0b89eca5e1b
         envFrom:
         - configMapRef:
             name: gitea-mirror-config

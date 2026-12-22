@@ -33,10 +33,13 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertEqual(self.values['replicas'], 1)
         self.assertEqual(self.values['updateStrategy'], 'Recreate')
 
-    def test_api_identity_has_only_health_access(self):
+    def test_api_identity_has_only_health_and_metrics_list_access(self):
         docs = list(yaml.safe_load_all((ROOT / 'infra/zabbix/kubernetes/api-reader.yaml').read_text()))
         self.assertFalse(docs[0]['automountServiceAccountToken'])
-        self.assertEqual(docs[1]['rules'], [{'nonResourceURLs': ['/livez', '/readyz'], 'verbs': ['get']}])
+        self.assertEqual(docs[1]['rules'], [
+            {'nonResourceURLs': ['/livez', '/readyz'], 'verbs': ['get']},
+            {'apiGroups': ['metrics.k8s.io'], 'resources': ['nodes', 'pods'], 'verbs': ['list']},
+        ])
         self.assertEqual(docs[2]['subjects'][0]['name'], docs[0]['metadata']['name'])
 
     def test_api_projection_is_explicit_rotating_and_server_only(self):
@@ -49,7 +52,7 @@ class KubernetesMonitoringContract(unittest.TestCase):
         self.assertEqual(projection['sources'][0], {'serviceAccountToken': {
             'path': 'token', 'expirationSeconds': 600}})
         self.assertEqual(projection['sources'][1]['configMap']['name'], 'kube-root-ca.crt')
-        self.assertEqual(volumes['api-request']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '1Mi'})
+        self.assertEqual(volumes['api-request']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '4Mi'})
         self.assertEqual(pod['securityContext']['fsGroup'], pod['securityContext']['runAsGroup'])
         mounts = {m['name']: m for m in pod['containers'][0]['volumeMounts']}
         self.assertTrue(mounts['api-credential']['readOnly'])
@@ -119,20 +122,31 @@ class NativeTemplateContract(unittest.TestCase):
         cls.items = {i['key']: i for i in cls.cluster['items']}
 
     def test_stackrox_is_opt_in_and_uses_existing_state_source(self):
-        key = 'kube.stackrox.collector.ready'
-        self.assertNotIn(key, self.items)
         data, _ = profile.build(self.raw, stackrox=True)
         cluster, node = yaml.safe_load(profile.serialize(data))['zabbix_export']['templates']
         self.assertEqual(node, self.node)
-        item = cluster['items'].pop()
+        baseline = [item for item in cluster['items'] if not item['key'].startswith('kube.stackrox.')]
+        added = {item['key']: item for item in cluster['items'] if item not in baseline}
+        cluster['items'] = baseline
         self.assertEqual(cluster, self.cluster)
-        self.assertEqual(item['key'], key)
-        self.assertEqual(item['master_item'], {'key': 'kube.state.metrics'})
-        self.assertEqual(item['preprocessing'][0]['parameters'][0],
-                         'kube_daemonset_status_number_ready{namespace="stackrox",daemonset="collector"}')
-        path = '/' + cluster['template'] + '/' + key
-        self.assertIn(f'nodata({path},5m)=1', item['triggers'][0]['expression'])
-        self.assertIn(f'max({path},5m)<8', item['triggers'][0]['expression'])
+        expected = {
+            'collector.ready': ('kube_daemonset_status_number_ready', 'daemonset="collector"', 8),
+            'collector.desired': ('kube_daemonset_status_desired_number_scheduled', 'daemonset="collector"', 8),
+            'sensor.available': ('kube_deployment_status_replicas_available', 'deployment="sensor"', 1),
+            'admission.available': ('kube_deployment_status_replicas_available', 'deployment="admission-control"', 1),
+        }
+        self.assertEqual(set(added), {'kube.stackrox.' + suffix for suffix in expected})
+        for suffix, (metric, selector, replicas) in expected.items():
+            item = added['kube.stackrox.' + suffix]
+            self.assertEqual(item['master_item'], {'key': 'kube.state.metrics'})
+            step, = item['preprocessing']
+            self.assertEqual(step['parameters'][0], f'{metric}{{namespace="stackrox",{selector}}}')
+            self.assertEqual(step['error_handler'], 'DISCARD_VALUE')
+            trigger, = item['triggers']
+            path = '/' + cluster['template'] + '/' + item['key']
+            self.assertIn(f'nodata({path},5m,"strict")=1', trigger['expression'])
+            self.assertIn(f'count({path},#3,"ne",{replicas})=3', trigger['expression'])
+            self.assertIn(f'count({path},#3,"eq",{replicas})=3', trigger['recovery_expression'])
 
     def test_byte_exact_source_and_deterministic_native_export(self):
         provenance = json.loads((ROOT / 'scripts/tests/fixtures/zabbix/SOURCE.json').read_text())
@@ -296,7 +310,7 @@ class NativeAPIImportContract(unittest.TestCase):
         self.assertEqual(self.call('apiinfo.version', {}), '8.0.0')
         session = self.call('user.login', {'username': username, 'password': password})
         raw = gzip.decompress((ROOT / 'scripts/tests/fixtures/zabbix/template_kubernetes_cluster-8.0.0.yaml.gz').read_bytes())
-        data, _ = profile.build(raw)
+        data, _ = profile.build(raw, stackrox=True, utilisation=True)
         rules = {k: {'createMissing': True, 'updateExisting': True} for k in
                  ['template_groups', 'host_groups', 'templates', 'items', 'discoveryRules', 'triggers', 'valueMaps']}
         rules['templateLinkage'] = {'createMissing': True}
@@ -314,7 +328,15 @@ class NativeAPIImportContract(unittest.TestCase):
             for item in items:
                 self.assertEqual((item['type'], item['url'], item['headers'], item['history'], item['delay']),
                                  ('10', '', [], '1h', '1m'))
-            ids.append(sorted((i['itemid'], i['uuid'], i['key_']) for i in items))
+            added_keys = ['kube.metrics.snapshot', 'kube.usage.healthy', 'kube.stackrox.collector.ready',
+                          'kube.stackrox.collector.desired', 'kube.stackrox.sensor.available',
+                          'kube.stackrox.admission.available']
+            added = self.call('item.get', {'templateids': [template['templateid']],
+                'filter': {'key_': added_keys}, 'output': ['itemid', 'uuid', 'key_', 'status']}, session)
+            self.assertCountEqual([item['key_'] for item in added], added_keys)
+            master = next(item for item in added if item['key_'] == 'kube.metrics.snapshot')
+            self.assertEqual(master['status'], '1')
+            ids.append(sorted((i['itemid'], i['uuid'], i['key_']) for i in items + added))
         self.assertEqual(ids[0], ids[1])
 
 

@@ -29,7 +29,7 @@ spec:
       terminationGracePeriodSeconds: 10
       initContainers:
         - name: stage-wireguard-config
-          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          image: busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000
@@ -72,7 +72,7 @@ spec:
       
       containers:
         - name: wireguard
-          image: lscr.io/linuxserver/wireguard@sha256:cec2e8d6ea0502079f8f175e5bfe07f4d89511cd036a3536fe2a5e3d117df4cb
+          image: lscr.io/linuxserver/wireguard@sha256:8788ed1dbd7987b8bd2bf099bc0b5fe575d6ed3182001ffd9f8bd04b99911f0b
           imagePullPolicy: IfNotPresent
           securityContext:
             privileged: true
