@@ -1,6 +1,102 @@
 # WotLK MySQL recovery from Backblaze B2
 
-**Draft** for [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
+**Draft** for [#2644](https://github.com/RovxBot/homelab-infra/issues/2644) · Recovery history [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
+
+## 22 December 2026 — MySQL 8.4 staging qualification
+
+Owner activation and independent acceptance are pending. Diagnostics at 12:37 UTC showed production `wotlk-mariadb-0` Ready on metal4 with the 20 GiB retained claim `wotlk/wotlk-mysql-data`. The dormant Deployment was at zero replicas, but its old template referenced the same claim and ConfigMap in the same namespace. The staged GitOps change gives it a dedicated `wotlk-mysql-staging-config` and an unprovisioned claim name. The existing Flux inventory continues to own the production PVC and StorageClass. The staging Deployment remains at zero, has no Service, disables both MySQL TCP listeners and uses the existing Cilium deny-all selector. Leaving the staging namespace as `wotlk` lets it reuse the approved recovery workflow and read the restored MySQL account credentials from the existing Secret. The original 80 GiB source has been retired. [Retirement evidence](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664684296)
+
+### Candidate and local evidence
+
+The Docker Official Image candidate is `mysql:8.4.13.1@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea`. Its linux/amd64 manifest is `sha256:5f6879400661ce93f2d9080c9855cb8b3e2a65b1a509986abb21e78f44268b00`. The pinned binaries booted as 8.4.13 with update 8.4.13.1 and completed automatic data dictionary and server upgrades from a cleanly stopped 8.0.46 synthetic datadir. The synthetic table and row survived. Oracle supports the 8.0-to-8.4 path. Game schema, restored accounts and application clients still require qualification. [Official image](https://hub.docker.com/_/mysql) · [Oracle release notes](https://dev.mysql.com/doc/relnotes/mysql/8.4/en/news-8-4-13-1.html) · [Oracle upgrade paths](https://dev.mysql.com/doc/refman/8.4/en/upgrade-paths.html)
+
+Trivy 0.77.0 scanned that amd64 manifest against the vulnerability DB updated at 07:12 UTC on 22 December. The 89 findings included 2 critical and 37 high. The two fixable critical findings were in bundled Python `certifi` (CVE-2026-144304) and Go stdlib embedded in `gosu` (CVE-2025-68121). The Oracle Linux package scan reported two low findings. Review applicability and exposure with the owner before accepting the candidate for activation. Resolve the image findings or record the owner's staging risk decision. Re-scan whichever exact digest is reviewed for each stage.
+
+```bash
+umask 077
+trivy image --image-src remote --platform linux/amd64 --scanners vuln --format json \
+  --output "$D/mysql-84-trivy.json" \
+  docker.io/library/mysql@sha256:5f6879400661ce93f2d9080c9855cb8b3e2a65b1a509986abb21e78f44268b00
+```
+
+### Activate only after review and explicit owner approval
+
+1. Wait for the scale-zero isolation PR to reconcile. Confirm the Deployment template refers to the dedicated ConfigMap and the unprovisioned claim, zero staging Pods are running, and old ReplicaSets that refer to the production claim have been pruned. Check production Ready and record the current production claim UID, PV claimRef UID and Longhorn CSI handle privately. Also verify the live imageID and SQL version privately if the migration plan relies on them.
+2. Reuse the [disposable B2 workflow](#disposable-mysql-b2-qualification) and its [stage and binding helper](https://github.com/RovxBot/homelab-infra/blob/main/scripts/wotlk-b2-steps.sh). Use the same encrypted vault, explicit context, and unique `RUN=wotlk-b2-2498-<utc>-<nonce>` receipt format. Use `preflight_current` instead of historical `preflight` because the old source claim is absent. Select one exact, already-completed B2 backup with owner-approved provenance. Use the strict renderer when the full capture receipt exists. For the previously accepted practical path, use the reviewed restore-object steps and record missing lock, DDL or capture-era inventory evidence. Keep the Backup URL and receipts private.
+3. Review dry-runs and create the isolated probe, StorageClass and PVC using the existing staged procedure. Set `restoreVolumeRecurringJob=disabled` on the temporary StorageClass and verify no inherited jobs. Record and compare the scratch claim UID, PV claimRef UID, CSI handle and Longhorn volume UID against production. Require Retain, a matching `fromBackup` URL, V1 ext4, three distinct healthy RW replicas and disk headroom above the existing 25% floor. Follow the 8.0 socket-only verifier and check the actual endpoint policy, no Service/EndpointSlice selection or listeners, completed recovery and all four schemas against the reviewed baseline for that backup. Authenticate with the restored application account. End the verifier gracefully with a recorded clean shutdown and verify detach before reusing the claim. If reattachment clears the engine's last-restored field, retain the prior engine receipt and verify the exact persistent `fromBackup` as in the accepted practical restore. [Practical restore readback](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7664513613)
+4. Submit a follow-up GitOps activation PR changing only the staging Deployment to the exact verified claim `$RUN` and `replicas: 1`, using the existing 8.0 digest for the baseline. Keep the deny-all selector, socket-only command, dedicated ConfigMap and 3 GiB buffer pool. After reconciliation confirm the admitted Pod uses that PVC binding, runs on the approved node, starts from the restored files without initialization, and has active deny policy, no shared Service endpoints, no TCP listeners, disabled events and stopped replication. Validate compute headroom before each trial. Stop if placement, replicas, backup provenance or isolation differs from the reviewed inputs.
+5. Before changing images, run [MySQL Shell Upgrade Checker](https://dev.mysql.com/doc/mysql-shell/8.4/en/mysql-shell-utilities-upgrade.html) from an approved Shell version that supports the target. Use the staging socket and the 8.0 staging config. Inspect schema engines, native-password account plugin use, definers and grants without exporting passwords or hashes. Fix any retired settings and require compatible root and application authentication before continuing. Run the 8.0 baseline, then use a reviewed GitOps scale-to-zero change and confirm clean shutdown. Change only the staging image to the reviewed 8.4 digest, restore one replica and recheck effective settings, schema/table parity, integrity and socket authentication. Test game login, world and account flows, and the pinned client jobs only in a separately reviewed isolated application harness. Keep production applications and recurring schedules pointed at production.
+6. Allow one MySQL mount of the scratch claim at a time. After an 8.4 upgrade, returning to 8.0 requires restoring the same B2 point to a new independent claim. Never boot 8.0 over the upgraded datadir. After trials, return staging to zero and the unprovisioned placeholder via GitOps, then follow the guarded cleanup below. For the final readback in cleanup use `preflight_current` and compare the current production binding, remote backup and workload health. Preserve failed-run evidence and use explicit cleanup approval for the exact scratch objects.
+
+### Commit benchmark and comparison
+
+Run against the approved staging Pod only. Take the Pod UID and scratch claim UID from the approved receipts. Use the repository root and write the output to the encrypted vault. SQL runs over the socket with durable commits and readback of the settings under test. Each worker updates two rows in a small character or bot transaction and measures COMMIT through its own Performance Schema history. A report requires every expected timed COMMIT sample and distinct per-connection event IDs. The workload uses disjoint worker keys and disposable tables. Throughput includes client submission and timing-query overhead. Brief trials and low client counts can magnify that overhead. The sampler records server CPU, sampled RSS, checkpoint age, effective redo capacity and file-wait deltas. File waits include background I/O. After a failure, inventory any remaining `wotlk_bench_*` schemas privately before the guarded scratch cleanup.
+
+```bash
+umask 077
+python3 -m scripts.wotlk_mysql_benchmark --context "$CTX" --pod "$POD" --pod-uid "$POD_UID" \
+  --claim "$RUN" --claim-uid "$CLAIM_UID" --clients 8 --transactions 2000 --warmup 200 \
+  >"$D/benchmark-84-baseline-8c-run1.json"
+```
+
+Capture the 8.0 production-equivalent settings from read-only evidence and record the 8.4 defaults separately. For each variant, use only the staging ConfigMap and get an observed clean stop before changing static settings. Allow resized redo to reach the configured capacity. Use the same MySQL node, independent claim, replica nodes and healthy state, resource limits, filesystem, dataset and CPU/memory conditions. Keep the durability settings in `zz-staging.cnf`. Capture baseline trials at 1, 8 and 16 clients, and repeat variant trials at the same concurrency and fixed warmup. Alternate the 8.4 reference with variants and run each at least three times. Tune transaction counts to keep comparable sustained trials within the client's 300-second statement-stream timeout. Record load and storage state, checkpoint age as a fraction of effective redo capacity, redo bytes per second, log and buffer wait deltas, TPS and the spread in tail latency. If load never drives checkpoint pressure, the trial cannot establish a redo capacity benefit. Hold changes that worsen tails, increase resource pressure or reduce throughput beyond observed run-to-run spread.
+
+| 8.4 comparison | Settings to change for this trial |
+| --- | --- |
+| Redo capacity | `innodb_redo_log_capacity` at 104857600, 536870912 and 1073741824 bytes |
+| Flush method | `innodb_flush_method` at `fsync` and `O_DIRECT`, read back the effective method |
+| I/O capacity | `innodb_io_capacity=200` and `innodb_io_capacity_max=2000` versus measured 8.4 defaults |
+| Buffer pool instances | Compare measured default with 1 and 2 instances, keep 3 GiB and check effective memory |
+| Log writer threads | `innodb_log_writer_threads=ON` and `OFF` |
+
+#### Local smoke results
+
+One 22 December run per setting used the pinned image binaries on the same local tmpfs with synthetic data, 8 clients, 100 warmup and 1,000 measured transactions per client. Each run captured all 8,000 commits. There were zero redo and buffer-pool allocation waits. These short uncapped runs exercised collection and startup settings. Staging Longhorn latency and sustained checkpoint behaviour are pending.
+
+| Setting | TPS | COMMIT avg / p95 / p99 ms | Redo/binlog file wait ms | Redo generated MiB | Peak sampled checkpoint age MiB | CPU cores | RSS MiB |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 8.0.46 defaults | 45752 | 0.032 / 0.049 / 0.078 | 24.8 | 12.0 | 14.3 | 6.58 | 678 |
+| 8.4 defaults | 57267 | 0.028 / 0.044 / 0.065 | 18.3 | 11.8 | 31.9 | 6.23 | 785 |
+| Redo 100 MiB | 56249 | 0.028 / 0.044 / 0.061 | 23.1 | 12.3 | 14.3 | 6.33 | 758 |
+| Redo 512 MiB | 55557 | 0.029 / 0.043 / 0.063 | 37.1 | 12.3 | 14.3 | 6.39 | 748 |
+| Redo 1 GiB | 54180 | 0.032 / 0.045 / 0.067 | 61.9 | 12.3 | 14.3 | 6.37 | 750 |
+| fsync | 56923 | 0.028 / 0.043 / 0.063 | 24.0 | 12.3 | 14.3 | 6.33 | 748 |
+| O_DIRECT | 56077 | 0.029 / 0.044 / 0.066 | 22.4 | 12.3 | 14.3 | 6.31 | 743 |
+| I/O capacity 200 / 2000 | 53331 | 0.030 / 0.048 / 0.078 | 23.3 | 12.3 | 14.3 | 6.27 | 744 |
+| Buffer pool 1 instance | 57063 | 0.028 / 0.043 / 0.066 | 22.2 | 12.3 | 14.2 | 6.35 | 742 |
+| Buffer pool 2 instances | 52947 | 0.031 / 0.049 / 0.084 | 24.5 | 12.3 | 14.3 | 6.16 | 728 |
+| Log writers OFF | 69000 | 0.015 / 0.025 / 0.033 | 21.1 | 12.3 | 14.3 | 6.47 | 731 |
+| Log writers ON | 51205 | 0.031 / 0.052 / 0.091 | 25.6 | 12.1 | 14.1 | 6.34 | 745 |
+
+Local defaults were 100 MiB redo and log writers ON in both versions. 8.0 used fsync, I/O capacity 200/2000 and eight instances. 8.4 used O_DIRECT, I/O capacity 10000/20000 and four instances. CPU visibility and filesystem support may change the observed defaults on staging. [MySQL 8.4 default changes](https://dev.mysql.com/doc/refman/8.4/en/mysql-nutshell.html)
+
+### Worldserver and Playerbots inventory
+
+| Area | Repository settings or supplied live observations |
+| --- | --- |
+| Worldserver | Pinned to metal4 for OCI connectivity. Observed 2.51 cores and 11.31 GiB. Requests 2 CPU and 4 GiB, limits 6 CPU and 16 GiB. |
+| Saves and DB workers | `PlayerSaveInterval=900000` ms (15 minutes). Login, world, character and Playerbots DB pools each use one worker and one sync thread. Scheduled bootstrap, realm upsert and auction cleanup use the pinned 8.0 client. Inventory the authserver, worldserver and registration clients and their connector/auth support before migration. |
+| Map and AI | `MapUpdate.Threads=5`, `MapUpdateInterval=10` ms. Playerbots enabled, random-bot autologin on, configured 2,000–3,800 random bots. `RandomBotUpdateInterval=20` seconds, `ReactDelay=100` ms, dynamic reaction delay on, `GlobalCooldown=500` ms and `PassiveDelay=10000` ms. Actual bot counts and AI timing require sampled runtime data. |
+| Auction house | Shared auction house, one auction worker, seller and buyer enabled, 1-minute cycles, 500 listings per sell cycle and 25,000 neutral target. Observed 36,608 auctions, 36,601 unbid. |
+| MSPT | `Metric.Enable=0`. Update-time recording uses a 300,000 ms interval and 100 ms minimum. Upstream `.server info` exposes mean update time, subject to confirmation on the deployed Worldserver build. Collect it alongside slow-update logs, bot/player counts, CPU throttling, memory and DB tails. Gatus checks availability. |
+
+The reported production baseline was roughly 2 GiB across 528 tables, 87 million queries over 10 days, 18 peak connections, a 3 GiB buffer pool with 99.996% hit rate and 26.7% free, and no wait-for-free or redo waits. Character COMMIT was 20.263/91.201/239.883 ms and Playerbots COMMIT 21.207/104.713/229.087 ms (mean/p95/p99). Logs contributed about 73% of accumulated file-wait time. Production MySQL is remote from its three replicas on metal0/metal6/metal7. Preserve the 3 GiB pool and compare commit tails under equivalent placement and workload.
+
+For later application experiments, correlate periodic saves and auction scans with commit and MSPT spikes. Evaluate staggering saves or coalescing redundant writes within the existing persistence window. Measure DB worker queue delay before adjusting concurrency, and correlate per-map CPU and AI update time with slow ticks before revisiting thread counts or scheduling. Verify player and bot functionality, population and save guarantees in any future change.
+
+### Auction query isolation
+
+The observed digest examined around 367 million rows across 14,259 executions (about 25,700 rows per execution). The [module query](https://github.com/NathanHandley/mod-ah-bot-plus/blob/f685832994c825f90aa5a3dc0e1620aa568e875b/src/AuctionHouseBot.cpp#L1659) projects `id` and uses the same bot GUID list for both `NOT IN` filters. Confirm the query and list from the deployed build privately. With 36,601 of 36,608 rows unbid, `lastbid=0` alone has negligible selectivity. The covering index may still save data-page reads or get useful itemowner ranges. Its maintenance adds storage and write cost.
+
+On the validated scratch server, save the actual exclusions as a private JSON array of integer GUIDs. Run the comparison outside the commit trials. It copies only the auction table into a new disposable schema, compares table-scan and index plans and validates the exact result IDs internally. The index remains invisible by default during the comparison and the cloned table is dropped after success. Use representative list sizes, compare actual examined rows and repeated timings, and measure insert/update/delete cost in separate cloned-table trials before recommending the index.
+
+```bash
+python3 -m scripts.wotlk_mysql_benchmark --context "$CTX" --pod "$POD" --pod-uid "$POD_UID" \
+  --claim "$RUN" --claim-uid "$CLAIM_UID" --auction-exclusions "$D/auction-bot-guids.json" \
+  >"$D/auction-private.json"
+```
+
+Synthetic 8.4 test on 36,608 rows with the supplied no-bid skew and 30 synthetic bot GUIDs returned the same 25,620 IDs. The table scan visited 36,608 rows and the chosen covering range scan visited 25,620. Median EXPLAIN ANALYZE time over five trials was 4.50 ms before the index, 4.52 ms with it invisible, 3.32 ms with it eligible and 3.44 ms forced. Actual distribution, row width, cache state and index maintenance cost may change the outcome. Keep the actual GUID list and raw plans private.
 
 ## 13 December 2026 — practical recovery accepted, original retirement approved
 
