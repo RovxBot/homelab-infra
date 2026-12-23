@@ -36,7 +36,7 @@ spec:
                 name: wotlk-mmaps-config
           containers:
             - name: extract
-              image: ghcr.io/rovxbot/azerothcore-wotlk:tools-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+              image: ghcr.io/rovxbot/azerothcore-wotlk:tools-test-staging-762e4aea2e5e23ae33b16f7d34b2326a10339bcc
               imagePullPolicy: Always
               resources:
                 requests:
