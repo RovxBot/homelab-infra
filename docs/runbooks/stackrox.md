@@ -394,6 +394,34 @@ patches:
       namespace: monitoring
 ```
 
+### Registry CDN redirect qualification
+
+Status: proposed, pending owner-approved merge and runtime qualification under #2345. Registry redirects require matching entries in both `toFQDNs` and the TLS `serverNames` list of the existing registry HTTPS rule. The December 2026 correction adds only `production.cloudfront.docker.com` and `cdn.registry.k8s.io` for Central, Scanner V4 Indexer and Sensor. Retain the namespace isolation, existing destinations, DNS inspection and TCP 443 restriction. Do not allow CDN IP ranges, wildcard CDN names or general internet egress.
+
+After reviewing CI and explicitly approving the merge, use the owner's trusted workstation:
+
+```bash
+flux --context entra@homelab reconcile kustomization stackrox-foundation --with-source
+kubectl --context entra@homelab -n stackrox get cnp stackrox
+kubectl --context entra@homelab -n stackrox get cnp stackrox -o yaml
+kubectl --context entra@homelab -n stackrox get pods
+```
+
+Verify the applied Flux revision includes the reviewed commit, the policy is Valid, and both names appear in both lists under the unchanged selector. From Central, check HTTPS with certificate verification; any HTTP response (including 403/404 at the CDN root) demonstrates connectivity only, not successful blob access. If curl is absent, use approved existing diagnostic tooling rather than installing software or changing pod privileges.
+
+```bash
+kubectl --context entra@homelab -n stackrox exec deploy/central -c central -- \
+  sh -c 'for h in production.cloudfront.docker.com cdn.registry.k8s.io example.com; do
+    printf "%s " "$h"
+    curl --noproxy "*" --connect-timeout 5 --max-time 15 -sS -o /dev/null \
+      -w "HTTP=%{http_code}\\n" "https://$h/" || echo "connection failed"
+  done'
+```
+
+Require successful verified HTTPS to both CDNs and failure to reach the unrelated host (confirm DNS resolution and a working external control before treating failure as policy proof; corroborate with Cilium policy verdicts). Repeat from Indexer and Sensor where existing tooling permits. Confirm fresh post-change image assessments for affected Docker Hub and Kubernetes registry digests in the private StackRox console, including successful metadata and vulnerability processing, rather than clearing historical errors or relying on pod readiness. Check Central logs for new CDN timeouts and the existing StackRox health and freshness checks in Zabbix. Keep coverage acceptance open if scans remain incomplete. No application or scanner restart is required for the policy update itself.
+
+Rollback: revert the reviewed policy commit through Git, then reconcile the same foundation Kustomization and verify the two permissions are removed without changing the existing rules. Do not delete the CNP or suspend Flux. A rollback restores the previous restriction and may reintroduce the scanning gap.
+
 ### Kubernetes coverage items
 
 ```bash
