@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+import shlex
 import sys
 import unittest
 from unittest.mock import patch
@@ -444,9 +445,16 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             self.assertEqual(mysql[key], production[key], key)
         self.assertEqual(mysql["env"], [env for env in production["env"] if "valueFrom" in env])
         config, = documents(f"{STAGING}/config.yaml")
-        for setting in ("innodb_buffer_pool_size = 3G", "innodb_flush_log_at_trx_commit = 1",
-                        "sync_binlog = 1", "innodb_doublewrite = ON", "log_bin = binlog"):
-            self.assertIn(setting, config["data"]["zz-staging.cnf"].splitlines())
+        self.assertEqual(config["data"]["zz-staging.cnf"].splitlines(), [
+            "[mysqld]",
+            "innodb_buffer_pool_size = 3G",
+            "innodb_flush_log_at_trx_commit = 1",
+            "sync_binlog = 1",
+            "log_bin = binlog",
+            "innodb_doublewrite = ON",
+            "binlog_expire_logs_seconds = 86400",
+            "max_binlog_size = 256M",
+        ])
         self.assertIs(pod["automountServiceAccountToken"], False)
         self.assertFalse(pod.get("hostNetwork"))
         self.assertFalse(mysql.get("ports"))
@@ -455,6 +463,23 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertEqual(startup[:2], socket_query[:2])
         self.assertIn('test "$(cat /proc/1/comm)" = mysqld', startup[2])
         self.assertIn(socket_query[2], startup[2])
+
+    def test_direct_io_is_a_staging_only_mysqld_startup_option(self):
+        workload, = documents(f"{STAGING}/mysql.yaml")
+        mysql, = workload["spec"]["template"]["spec"]["containers"]
+        self.assertEqual(mysql["command"], ["/bin/bash", "-ec"])
+        script, = mysql["args"]
+        startup = script.replace("\\\n", "").splitlines()[-1]
+        self.assertEqual(shlex.split(startup), [
+            "exec", "docker-entrypoint.sh", "mysqld", "--skip-networking", "--mysqlx=0",
+            "--event-scheduler=DISABLED", "--skip-replica-start", "--innodb-flush-method=O_DIRECT",
+        ])
+
+        production, = documents(f"{APP}/mariadb-config-configmap.yaml")
+        for config in production["data"].values():
+            self.assertNotIn("innodb-flush-method", config.lower().replace("_", "-"))
+        production_layout, = documents(f"{APP}/kustomization.yaml")
+        self.assertFalse(any("mysql-staging" in path for path in production_layout["resources"]))
 
     def test_selector_uses_schedulable_disks_on_distinct_nodes(self):
         storage_class, _ = documents(f"{STAGING}/storage.yaml")

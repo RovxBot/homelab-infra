@@ -30,7 +30,7 @@ spec:
               cd /var/lib/mysql
               test -s auto.cnf && test -s ibdata1 && test -d mysql || exit 1
               exec docker-entrypoint.sh mysqld --skip-networking --mysqlx=0 \
-                --event-scheduler=DISABLED --skip-replica-start
+                --event-scheduler=DISABLED --skip-replica-start --innodb-flush-method=O_DIRECT
           resources:
             requests:
               cpu: 200m

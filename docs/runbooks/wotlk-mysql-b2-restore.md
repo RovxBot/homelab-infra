@@ -223,6 +223,97 @@ production_health >"$D/production-after-baseline-${clients}c-run$trial.txt"
 
 If acceptance fails, stop before benchmarking. Use a reviewed GitOps scale-to-zero change and verify clean shutdown and detach before any further use of the claim. Retain the storage and deny policies.
 
+### MySQL 8.0 O_DIRECT qualification
+
+The fsync baseline was accepted on 23 December 2026 ACDT. All nine trials captured 150,000 measured COMMITs after 15,000 warm-up transactions, with zero redo log and buffer pool waits. Keep the owner's private `mysql80-baseline-20261223` receipts intact. O_DIRECT runtime acceptance and benchmark results are pending. [Baseline evidence](https://github.com/RovxBot/homelab-infra/issues/2644#issuecomment-7973415220)
+
+The staging Pod template passes `--innodb-flush-method=O_DIRECT` to the pinned 8.0.46 server. The existing one-replica Recreate strategy stops the old Pod before starting its replacement. InnoDB uses direct I/O for data files and retains fsync for data and log flushes. Shared replica disks can still affect production latency during staging I/O. [MySQL 8.0 flush methods](https://dev.mysql.com/doc/refman/8.0/en/innodb-parameters.html#sysvar_innodb_flush_method)
+
+#### Rollout and acceptance
+
+Before the approved merge, create a fresh private `mysql80-o-direct.*` directory under the encrypted vault and set `D` to it. Source the Bash helpers from [Post-merge runtime acceptance](#post-merge-runtime-acceptance) with the approved `CTX`. Record production health and the old Pod identity. Compare it to the accepted baseline receipts and arrange to capture the old Pod's clean MySQL shutdown log during the rollout.
+
+```bash
+staging_identity() {
+  k -n wotlk get pods -l homelab.cooked.beer/wotlk-mysql-staging=restore -o json |
+    jq -e '
+      select((.items | length)==1) | .items[0] |
+      select(.metadata.deletionTimestamp==null and .spec.nodeName=="metal7" and
+        any(.status.conditions[]; .type=="Ready" and .status=="True")) |
+      . as $pod | .status.containerStatuses[] |
+      select(.name=="mysql" and .ready and .restartCount==0 and
+        (.containerID | length)>0 and (.imageID | length)>0) |
+      {name: $pod.metadata.name, uid: $pod.metadata.uid, node: $pod.spec.nodeName,
+       owner: $pod.metadata.ownerReferences, containerID, imageID, restartCount}
+    '
+}
+production_health >"$D/production-before-o-direct.txt"
+(set -o noclobber; staging_identity >"$D/pod-before-rollout.json")
+```
+
+After merge, run [Post-merge runtime acceptance](#post-merge-runtime-acceptance) with the reviewed merge SHA and the original restore PVC UID. Use the same O_DIRECT evidence directory and write production health to `production-after-o-direct-rollout.txt`. Require a clean old-server shutdown and one Ready replacement with a new Pod name, Pod UID and container ID. Verify metal7, the same image ID, the static claim and PV UIDs, the restored volume and healthy RW replicas on metal0, metal6 and metal7 against the baseline receipts. Require realized Cilium denies, socket-only access, disabled events and stopped replication, the expected source UUID and all four application socket authentications. Compare the base-table inventory to the accepted 528-table receipt. Check startup logs for direct-I/O errors or fallback in addition to the usual startup checks.
+
+```bash
+(set -o noclobber; staging_identity >"$D/pod-after-rollout.json")
+jq -e --slurpfile old "$D/pod-before-rollout.json" \
+  --arg pod "$STAGING_POD" --arg uid "$STAGING_POD_UID" '
+  .name==$pod and .uid==$uid and .name!=$old[0].name and .uid!=$old[0].uid and
+  .containerID!=$old[0].containerID and .imageID==$old[0].imageID
+' "$D/pod-after-rollout.json"
+
+staging_sql_config() {
+  k -n wotlk exec "$STAGING_POD" -c mysql -- bash -ec '
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket -uroot -BN -e "
+      SELECT VERSION(), @@GLOBAL.innodb_flush_method, @@GLOBAL.innodb_redo_log_capacity,
+        @@GLOBAL.innodb_buffer_pool_size, @@GLOBAL.innodb_buffer_pool_instances,
+        @@GLOBAL.innodb_io_capacity, @@GLOBAL.innodb_io_capacity_max,
+        @@GLOBAL.innodb_log_writer_threads, @@GLOBAL.innodb_flush_log_at_trx_commit,
+        @@GLOBAL.sync_binlog, @@GLOBAL.log_bin, @@GLOBAL.innodb_doublewrite;
+      SHOW GLOBAL STATUS LIKE \"Innodb_redo_log_capacity_resized\";
+    "
+  '
+}
+expect_staging_sql_config() {
+  diff -u <(printf '8.0.46\t%s\t104857600\t3221225472\t8\t200\t2000\t1\t1\t1\t1\tON\nInnodb_redo_log_capacity_resized\t104857600\n' "$1") "$2"
+}
+(set -o noclobber; staging_sql_config >"$D/sql-config-o-direct.tsv")
+expect_staging_sql_config O_DIRECT "$D/sql-config-o-direct.tsv"
+```
+
+Stop on any mismatch and retain the receipts. Record independent runtime acceptance and get the owner's benchmark approval before starting trials.
+
+#### O_DIRECT trials
+
+Use the same nine client/trial combinations and the [baseline headroom gates](#mysql-80-baseline). Before each trial, require the accepted Pod/container identity, the guarded storage and network receipt, and the expected SQL configuration. Recheck identity, configuration and production health after each trial. The benchmark itself verifies placement and configuration consistency and applies its socket, replication, durability and instrumentation gates.
+
+```bash
+clients=8
+trial=1
+run="${clients}c-run$trial"
+(
+  set -o noclobber
+  staging_identity >"$D/pre-o-direct-$run-pod.json"
+  cmp "$D/pod-after-rollout.json" "$D/pre-o-direct-$run-pod.json"
+  staging_guard --check-storage staging >"$D/pre-o-direct-$run-storage.json"
+  cmp "$D/staging-accepted.json" "$D/pre-o-direct-$run-storage.json"
+  staging_sql_config >"$D/pre-o-direct-$run-config.tsv"
+  expect_staging_sql_config O_DIRECT "$D/pre-o-direct-$run-config.tsv"
+  staging_guard --clients "$clients" --transactions 2000 --warmup 200 \
+    >"$D/benchmark-80-o-direct-$run.json"
+  staging_identity >"$D/post-o-direct-$run-pod.json"
+  cmp "$D/pod-after-rollout.json" "$D/post-o-direct-$run-pod.json"
+  staging_sql_config >"$D/post-o-direct-$run-config.tsv"
+  expect_staging_sql_config O_DIRECT "$D/post-o-direct-$run-config.tsv"
+  production_health >"$D/production-after-o-direct-$run.txt"
+)
+```
+
+Validate the report's effective config and sample totals before aggregation. Compare per-concurrency TPS, mean COMMIT and mean trial p95/p99 with the linked fsync baseline. Record run spread, redo and buffer pool waits, checkpoint age, CPU/RSS and production health. Keep all raw evidence private.
+
+#### Rollback to fsync
+
+Stop trials and retain the variant receipts. Open a reviewed GitOps PR removing `--innodb-flush-method=O_DIRECT` from the staging Deployment and restoring the corresponding startup test expectation. Let Flux perform the same Recreate rollout on the existing static claim. Use a fresh private rollback evidence directory and repeat the rollout and acceptance checks with new Pod receipts. Save the SQL readback as `sql-config-fsync.tsv` and run `expect_staging_sql_config fsync "$D/sql-config-fsync.tsv"` before accepting rollback. If staging cannot restart safely, use the reviewed scale-to-zero path and verify shutdown and detach. The rollback restores the startup setting and retains the current staging data.
+
 ## 22 December 2026 — MySQL 8.4 staging qualification plan
 
 This plan predates the static restore qualification. Use the post-merge procedure above for the MySQL 8.0 baseline. Any 8.4 trial requires separate review.
