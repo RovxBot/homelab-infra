@@ -13,10 +13,10 @@ data:
     mysqlx = 0
     skip-replica-start
     upgrade = NONE
-    # #2644: first cutover starts fenced. Restore writer access in a reviewed follow-up.
-    read_only = ON
-    super_read_only = ON
-    event_scheduler = DISABLED
+    # #2644: verified production clone; restore the pre-maintenance writer/event state.
+    read_only = OFF
+    super_read_only = OFF
+    event_scheduler = ON
     # Preserve the qualified 8.0-equivalent settings and all durability protections.
     innodb_buffer_pool_size = 3G
     innodb_buffer_pool_instances = 8

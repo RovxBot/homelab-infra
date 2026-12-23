@@ -11,6 +11,8 @@ spec:
       app: wotlk-mariadb
   template:
     metadata:
+      annotations:
+        homelab.cooked.beer/mysql-config-revision: writer-enabled-20261223
       labels:
         app: wotlk-mariadb
     spec:
