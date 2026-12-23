@@ -498,7 +498,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "innodb_flush_log_at_trx_commit = 1", "sync_binlog = 1",
             "innodb_doublewrite = ON", "log_bin = binlog",
             "innodb_redo_log_capacity = 104857600", "innodb_buffer_pool_size = 3G",
-            "read_only = ON", "super_read_only = ON", "event_scheduler = DISABLED",
+            "read_only = OFF", "super_read_only = OFF", "event_scheduler = ON",
             "upgrade = NONE",
         ):
             self.assertIn(option, config)
