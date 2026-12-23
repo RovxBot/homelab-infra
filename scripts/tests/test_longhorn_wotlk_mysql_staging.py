@@ -348,13 +348,29 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         mysql, = documents(f"{APP}/mariadb-statefulset.yaml")
         pod = mysql["spec"]["template"]["spec"]
         self.assertEqual([v for v in pod["volumes"] if "persistentVolumeClaim" in v], [
-            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-data"}},
+            {"name": "data", "persistentVolumeClaim": {"claimName": "wotlk-mysql-production84-20261223"}},
         ])
         container, = pod["containers"]
         self.assertIn({"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"},
                       container["volumeMounts"])
-        self.assertFalse(container.get("args"))
-        self.assertFalse(container.get("command"))
+        self.assertEqual(container["image"], "container-registry.oracle.com/mysql/community-server@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c")
+        self.assertEqual(container["command"], ["/bin/bash", "-ec"])
+        self.assertIn("test -s auto.cnf", container["args"][0])
+        self.assertIn("exec /usr/sbin/mysqld --defaults-file=", container["args"][0])
+        self.assertNotIn("docker-entrypoint.sh", container["args"][0])
+        self.assertEqual(container["securityContext"]["runAsUser"], 27)
+        self.assertEqual(container["securityContext"]["runAsGroup"], 27)
+        self.assertIs(container["securityContext"]["runAsNonRoot"], True)
+        self.assertIn("startupProbe", container)
+        pv, pvc = documents(f"{APP}/mysql84-production-storage.yaml")
+        self.assertEqual(pv["metadata"]["name"], "wotlk-mysql-production84-20261223")
+        self.assertEqual(pv["spec"]["csi"]["volumeHandle"], pvc["spec"]["volumeName"])
+        self.assertEqual(pv["spec"]["persistentVolumeReclaimPolicy"], "Retain")
+        self.assertEqual(pv["spec"]["claimRef"], {"namespace": "wotlk", "name": pvc["metadata"]["name"]})
+        self.assertEqual(pv["spec"]["storageClassName"], pvc["spec"]["storageClassName"])
+        self.assertEqual(pvc["spec"]["storageClassName"], "")
+        for obj in (pv, pvc):
+            self.assertEqual(obj["metadata"]["annotations"][PRUNE], "disabled")
         self.assertEqual(mysql["spec"]["replicas"], 1)
         self.assertEqual(mysql["spec"]["serviceName"], "wotlk-mariadb")
         self.assertEqual(mysql["spec"]["selector"]["matchLabels"], {"app": "wotlk-mariadb"})
@@ -441,7 +457,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         mysql, = pod["containers"]
         production, = source["spec"]["template"]["spec"]["containers"]
         self.assertRegex(mysql["image"], r"^mysql:8\.0@sha256:[0-9a-f]{64}$")
-        for key in ("image", "resources", "readinessProbe", "livenessProbe"):
+        for key in ("resources",):
             self.assertEqual(mysql[key], production[key], key)
         self.assertEqual(mysql["env"], [env for env in production["env"] if "valueFrom" in env])
         config, = documents(f"{STAGING}/config.yaml")
@@ -459,12 +475,12 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertFalse(pod.get("hostNetwork"))
         self.assertFalse(mysql.get("ports"))
         startup = mysql["startupProbe"]["exec"]["command"]
-        socket_query = production["readinessProbe"]["exec"]["command"]
+        socket_query = mysql["readinessProbe"]["exec"]["command"]
         self.assertEqual(startup[:2], socket_query[:2])
         self.assertIn('test "$(cat /proc/1/comm)" = mysqld', startup[2])
         self.assertIn(socket_query[2], startup[2])
 
-    def test_direct_io_is_a_staging_only_mysqld_startup_option(self):
+    def test_direct_io_is_preserved_in_staging_and_production(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         mysql, = workload["spec"]["template"]["spec"]["containers"]
         self.assertEqual(mysql["command"], ["/bin/bash", "-ec"])
@@ -476,8 +492,16 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         ])
 
         production, = documents(f"{APP}/mariadb-config-configmap.yaml")
-        for config in production["data"].values():
-            self.assertNotIn("innodb-flush-method", config.lower().replace("_", "-"))
+        config = production["data"]["zz-binlog-retention.cnf"]
+        for option in (
+            "innodb_flush_method = O_DIRECT", "innodb_log_writer_threads = ON",
+            "innodb_flush_log_at_trx_commit = 1", "sync_binlog = 1",
+            "innodb_doublewrite = ON", "log_bin = binlog",
+            "innodb_redo_log_capacity = 104857600", "innodb_buffer_pool_size = 3G",
+            "read_only = ON", "super_read_only = ON", "event_scheduler = DISABLED",
+            "upgrade = NONE",
+        ):
+            self.assertIn(option, config)
         production_layout, = documents(f"{APP}/kustomization.yaml")
         self.assertFalse(any("mysql-staging" in path for path in production_layout["resources"]))
 
