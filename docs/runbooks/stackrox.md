@@ -422,6 +422,20 @@ Require successful verified HTTPS to both CDNs and failure to reach the unrelate
 
 Rollback: revert the reviewed policy commit through Git, then reconcile the same foundation Kustomization and verify the two permissions are removed without changing the existing rules. Do not delete the CNP or suspend Flux. A rollback restores the previous restriction and may reintroduce the scanning gap.
 
+### Registry origin and integration qualification
+
+Follow-up to #2677 under #2345. The Docker Hub V4 indexer logs show a TCP timeout to `index.docker.io/v2/`; the previous rule permits `registry-1.docker.io` but not the former name. Central also reports no matching registry integration for `container-registry.oracle.com`, `docker.gitea.com`, `nvcr.io` and `lscr.io`. These four exact origins are prerequisites to qualifying integrations, not proof of a network drop. This change adds only those five names to the existing TCP 443 FQDN and SNI lists; it does not configure integrations, credentials, redirect wildcards or other permissions. Ignore intentionally invalid synthetic fixture domains.
+
+After approved merge:
+
+1. Verify foundation Ready at the reviewed revision and the live Cilium policy Valid, with the five names in both lists under the existing Central/Indexer/Sensor selector. Keep all default-deny and unrelated egress restrictions.
+2. Using existing in-container diagnostic utilities only, test certificate-verified HTTPS against each registry's `/v2/` from the selected components. A 401 challenge or other HTTP response establishes transport, not scan success. Corroborate failed connections with Cilium flow verdicts; inspect exact challenge/redirect domains before proposing additional rules. Repeat the unrelated-host negative control from the preceding section.
+3. Under separate owner approval in private Central, review existing **Platform Configuration → Integrations → Image Integrations**. Add only the missing exact registries as generic Docker/OCI integrations, prefer anonymous public reads where supported or a dedicated read-only registry credential where required. Do not disable TLS verification, reuse administrator credentials or publish tokens; test each integration. Avoid duplicate integrations.
+4. Confirm fresh image-level assessments on the deployed digests (including the Oracle MySQL 8.4 and Immich PG19 runtime), and verify current Docker Hub, Gitea, NVIDIA and LinuxServer image coverage. Compare scan time, digest, CVE/package/installed/fixed version, severity source and fixability; preserve unresolved findings and distinguish retained historical images from running deployments. A healthy pod or successful definitions update alone is not scan acceptance. Review node inventory separately; never permit a fake registry or disable node scans solely to hide errors.
+5. Check Central/Indexer/Matcher logs and existing Zabbix timestamp and scanner-assessment items. Unknown integration telemetry is not evidence of health. No application restart, scanner restart, database change or wider permission is required by the policy change.
+
+Rollback by reverting the reviewed Git change and verifying the original rule after reconciliation. Remove only newly created integrations under separate approval if needed. No vulnerability exceptions are implied.
+
 ### Kubernetes coverage items
 
 ```bash
