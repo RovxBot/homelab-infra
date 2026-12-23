@@ -1,4 +1,4 @@
-"""Guard application restoration and the remaining maintenance holds for issue #2498."""
+"""Guard WotLK MySQL 8.4 writer quiescence (#2644) and existing maintenance holds (#2498)."""
 
 from pathlib import Path
 import unittest
@@ -24,9 +24,10 @@ def resources(path, kind):
 
 
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_game_writers_restored_with_registration_security_hold(self):
+    def test_game_writers_quiesced_with_registration_security_hold(self):
+        # #2644: keep both game writers at zero until the reviewed cutover resumes them.
         for path, kind, expected in (
-            ("apps/wotlk", "Deployment", {"wotlk-authserver": 1, "wotlk-worldserver": 1}),
+            ("apps/wotlk", "Deployment", {"wotlk-authserver": 0, "wotlk-worldserver": 0}),
             ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
         ):
