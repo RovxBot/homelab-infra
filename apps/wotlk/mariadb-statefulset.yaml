@@ -11,14 +11,44 @@ spec:
       app: wotlk-mariadb
   template:
     metadata:
+      annotations:
+        homelab.cooked.beer/mysql-config-revision: writer-enabled-20261223
       labels:
         app: wotlk-mariadb
     spec:
       automountServiceAccountToken: false
       priorityClassName: wotlk-critical
+      terminationGracePeriodSeconds: 300
       containers:
         - name: mysql
-          image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+          image: container-registry.oracle.com/mysql/community-server@sha256:bbb9ada5f6179ebc1116081a4251bcbcb224cd4effcca16ddc7c7860896c9308
+          # This is the already-upgraded clone. Do not invoke image initialization
+          # or change ownership of the original MySQL 8.0 rollback volume.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 27
+            runAsGroup: 27
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              cd /var/lib/mysql
+              test -s auto.cnf && test -s ibdata1 && test -d mysql
+              test -w /var/lib/mysql && test -w ibdata1
+              exec /usr/sbin/mysqld --defaults-file=/etc/mysql/conf.d/zz-binlog-retention.cnf
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -ec
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket --socket=/tmp/verify.sock -uroot --skip-column-names -e "SELECT 1" >/dev/null
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           resources:
             requests:
               cpu: 200m
@@ -38,18 +68,18 @@ spec:
               command:
                 - sh
                 - -ec
-                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot --skip-column-names -e "SELECT 1" >/dev/null
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket --socket=/tmp/verify.sock -uroot --skip-column-names -e "SELECT 1" >/dev/null
             periodSeconds: 10
-            timeoutSeconds: 2
+            timeoutSeconds: 5
             failureThreshold: 6
           livenessProbe:
             exec:
               command:
                 - sh
                 - -ec
-                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --protocol=socket -uroot --skip-column-names -e "SELECT 1" >/dev/null
+                - MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket --socket=/tmp/verify.sock -uroot --skip-column-names -e "SELECT 1" >/dev/null
             periodSeconds: 20
-            timeoutSeconds: 2
+            timeoutSeconds: 5
             failureThreshold: 3
           env:
             - name: MYSQL_ROOT_PASSWORD
@@ -67,8 +97,6 @@ spec:
                 secretKeyRef:
                   name: wotlk-mariadb-auth
                   key: MARIADB_PASSWORD
-            - name: MYSQL_ROOT_HOST
-              value: "%"
           volumeMounts:
             - name: config
               mountPath: /etc/mysql/conf.d
@@ -82,4 +110,4 @@ spec:
             name: wotlk-mariadb-config
         - name: data
           persistentVolumeClaim:
-            claimName: wotlk-mysql-data
+            claimName: wotlk-mysql-production84-20261223

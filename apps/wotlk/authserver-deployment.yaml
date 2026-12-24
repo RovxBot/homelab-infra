@@ -27,7 +27,7 @@ spec:
         kubernetes.io/hostname: metal7
       initContainers:
         - name: db-import
-          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-762e4aea2e5e23ae33b16f7d34b2326a10339bcc
           imagePullPolicy: Always
           resources:
             requests:
@@ -132,7 +132,7 @@ spec:
             - name: etc
               mountPath: /etc-out
         - name: seed-module-config
-          image: ghcr.io/rovxbot/azerothcore-wotlk:authserver-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:authserver-test-staging-762e4aea2e5e23ae33b16f7d34b2326a10339bcc
           imagePullPolicy: Always
           resources:
             requests:
@@ -157,7 +157,7 @@ spec:
               mountPath: /azerothcore/env/dist/etc
       containers:
         - name: authserver
-          image: ghcr.io/rovxbot/azerothcore-wotlk:authserver-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:authserver-test-staging-762e4aea2e5e23ae33b16f7d34b2326a10339bcc
           imagePullPolicy: Always
           env:
             - name: TZ

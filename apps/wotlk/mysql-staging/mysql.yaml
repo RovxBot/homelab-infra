@@ -5,7 +5,8 @@ metadata:
   labels:
     homelab.cooked.beer/owner: sam
 spec:
-  replicas: 0
+  replicas: 1
+  revisionHistoryLimit: 0
   strategy:
     type: Recreate
   selector:
@@ -19,11 +20,17 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      terminationGracePeriodSeconds: 300
       containers:
         - name: mysql
           image: mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
-          # Keep the shared configuration and disable both TCP listeners for staging.
-          args: ["--skip-networking", "--mysqlx=0"]
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              cd /var/lib/mysql
+              test -s auto.cnf && test -s ibdata1 && test -d mysql || exit 1
+              exec docker-entrypoint.sh mysqld --skip-networking --mysqlx=0 \
+                --event-scheduler=DISABLED --skip-replica-start --innodb-flush-method=O_DIRECT
           resources:
             requests:
               cpu: 200m
@@ -77,8 +84,6 @@ spec:
                 secretKeyRef:
                   name: wotlk-mariadb-auth
                   key: MARIADB_PASSWORD
-            - name: MYSQL_ROOT_HOST
-              value: "%"
           volumeMounts:
             - name: config
               mountPath: /etc/mysql/conf.d
@@ -90,7 +95,7 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: wotlk-mariadb-config
+            name: wotlk-mysql-staging-config
         - name: data
           persistentVolumeClaim:
-            claimName: wotlk-mysql-data
+            claimName: wotlk-mysql-staging-20261222

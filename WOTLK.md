@@ -43,6 +43,55 @@ Important:
   libsidecar-enabled image and follow `apps/wotlk/CLUSTERING.md`; clustered
   worldservers must only accept traffic from the ToCloud9 gateway.
 
+## Random-bot population and activity
+
+Status: proposed; runtime qualification pending the configuration PR. Intended Wiki destination: AzerothCore-WotLK (population tuning).
+
+Realm configuration is in `apps/wotlk/config/playerbots.conf` and is reconciled against [the fork configuration at 711b02eceaee](https://github.com/RovxBot/mod-playerbots/blob/711b02eceaee6d838755543ffae61b1c8daa0ae3/conf/playerbots.conf.dist). Keep the compare revision current on future image changes; preserve realm overrides.
+
+- Random bots remain online independently of real-player sessions. Use count mode 2 for a 2,000–3,800 daily population target (05:00 trough, 20:00 peak, Australia/Adelaide); re-evaluate every five minutes. Counts are targets, not exact session counts: login/trim work is batched and unsafe/protected bots are skipped.
+- Rotate approximately 50% background activity each minute, subject to SmartScale. Do not force entire maps or zones active when a real player arrives. Force activity within 300 yards, preserve friend/guild and player-group behaviour, and keep the existing SmartScale thresholds. Background movement may still be approximated by the module.
+- The progression cap is 70. Both factions use eight explicit brackets through level 70, preserving the previous effective clamped percentages (14, 13, 13, 12, 12, 12, 12, 12). Random teleports allow maps 0, 1 and 530 only, with Dalaran banker weight zero. These are random-teleport filters, not a general movement or map-access prohibition.
+- Leave player-level synchronisation, concentration in player zones and dynamic bracket distribution disabled. Leave quest-giver teleports disabled pending a focused test: the current quest-giver index filters quest eligibility/faction/maps but does not enforce every configured zone bracket. Preserve RPG, travel and guild bank settings.
+- When the realm progresses, update the cap, both faction bracket tables and permitted teleport destinations deliberately. No bot-account deletion/reset, image rebuild, SQL migration, or storage changes are needed for this tuning.
+
+### Qualification and rollback
+
+Before merging, capture a read-only baseline during an empty realm and after a human login. Repeat after Flux has deployed the reviewed commit and after the population stabilizes; include the daily peak. Each query uses persisted character locations, which can lag live movement. Account type 1 identifies random-bot accounts (including any character a human happens to control on such an account).
+
+```sh
+date -Is
+kubectl -n wotlk exec wotlk-mariadb-0 -c mysql -- \
+  sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql --no-defaults --protocol=socket --socket=/tmp/verify.sock -uroot --batch --raw -e "$1"' sh \
+  'SELECT c.map, c.zone, COUNT(*) AS online_bots
+     FROM acore_characters.characters c
+     JOIN acore_playerbots.playerbots_account_type p
+       ON p.account_id=c.account AND p.account_type=1
+     WHERE c.online=1 GROUP BY c.map,c.zone ORDER BY online_bots DESC;
+   SELECT c.level, COUNT(*) AS online_bots
+     FROM acore_characters.characters c
+     JOIN acore_playerbots.playerbots_account_type p
+       ON p.account_id=c.account AND p.account_type=1
+     WHERE c.online=1 GROUP BY c.level ORDER BY c.level;'
+kubectl top pod -n wotlk
+kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
+  tail -n 80 /azerothcore/env/dist/logs/WorldUpdate.log
+```
+
+After owner approval and merge, Flux's `apps-wotlk` Kustomization renders a new hashed ConfigMap and rolls the worldserver to reload configuration. Verify the observed Git revision, rollout health and the rendered non-secret population keys (do not dump the entire generated file):
+
+```sh
+flux get kustomization apps-wotlk -n flux-system
+kubectl -n wotlk rollout status deployment/wotlk-worldserver --timeout=20m
+kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
+  grep -E '^Playerbots\.(MinRandomBots|MaxRandomBots|RandomBotCountMode|RandomBotCountMinTime|RandomBotCountMaxTime|RandomBotCountChangeMinInterval|BotActiveAlone[^ ]*|RandomBotMaps|RandomBotMaxLevel|DisabledWithoutRealPlayer|RandomBotConcentrateInPlayerZone)[[:space:]]*=' \
+  /azerothcore/env/dist/etc/modules/playerbots.conf
+```
+
+Acceptance: bots are online and distributed across eligible zones before login; logging in/travelling does not cause a sudden realm-wide activity spike or a burst of random teleports; population follows the local-time target with safe lag; no random teleport destinations are in Northrend; world-update latency, restarts and CPU/memory remain acceptable against the baseline (including the 20:00 peak). Have the owner test movement, questing and grouping in-game. A saved location on map 571 alone is not proof of a new random teleport.
+
+If latency/lag or behaviour regresses, revert the population tuning PR via a reviewed Git revert and allow Flux to reconcile the previous ConfigMap; verify the rollout and repeat the same observations. A configuration revert does not rewind bot actions or levels already persisted. Do not manually edit generated ConfigMaps, force-reset bot accounts, or restore the database for routine tuning.
+
 ## Licensing and upstreams
 
 This repo is MIT licensed (see `LICENSE`) and is free to use. Upstream components have their own licenses and must be respected:

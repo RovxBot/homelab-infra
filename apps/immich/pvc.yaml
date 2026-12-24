@@ -1,17 +1,3 @@
-# PostgreSQL PVC - uses Longhorn for database storage
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: immich-postgres
-  namespace: immich
-spec:
-  accessModes:
-    - ReadWriteOnce
-  storageClassName: longhorn
-  resources:
-    requests:
-      storage: 10Gi
----
 # Immich machine-learning model cache (keeps downloads local to the cluster)
 apiVersion: v1
 kind: PersistentVolumeClaim

@@ -394,6 +394,48 @@ patches:
       namespace: monitoring
 ```
 
+### Registry CDN redirect qualification
+
+Status: proposed, pending owner-approved merge and runtime qualification under #2345. Registry redirects require matching entries in both `toFQDNs` and the TLS `serverNames` list of the existing registry HTTPS rule. The December 2026 correction adds only `production.cloudfront.docker.com` and `cdn.registry.k8s.io` for Central, Scanner V4 Indexer and Sensor. Retain the namespace isolation, existing destinations, DNS inspection and TCP 443 restriction. Do not allow CDN IP ranges, wildcard CDN names or general internet egress.
+
+After reviewing CI and explicitly approving the merge, use the owner's trusted workstation:
+
+```bash
+flux --context entra@homelab reconcile kustomization stackrox-foundation --with-source
+kubectl --context entra@homelab -n stackrox get cnp stackrox
+kubectl --context entra@homelab -n stackrox get cnp stackrox -o yaml
+kubectl --context entra@homelab -n stackrox get pods
+```
+
+Verify the applied Flux revision includes the reviewed commit, the policy is Valid, and both names appear in both lists under the unchanged selector. From Central, check HTTPS with certificate verification; any HTTP response (including 403/404 at the CDN root) demonstrates connectivity only, not successful blob access. If curl is absent, use approved existing diagnostic tooling rather than installing software or changing pod privileges.
+
+```bash
+kubectl --context entra@homelab -n stackrox exec deploy/central -c central -- \
+  sh -c 'for h in production.cloudfront.docker.com cdn.registry.k8s.io example.com; do
+    printf "%s " "$h"
+    curl --noproxy "*" --connect-timeout 5 --max-time 15 -sS -o /dev/null \
+      -w "HTTP=%{http_code}\\n" "https://$h/" || echo "connection failed"
+  done'
+```
+
+Require successful verified HTTPS to both CDNs and failure to reach the unrelated host (confirm DNS resolution and a working external control before treating failure as policy proof; corroborate with Cilium policy verdicts). Repeat from Indexer and Sensor where existing tooling permits. Confirm fresh post-change image assessments for affected Docker Hub and Kubernetes registry digests in the private StackRox console, including successful metadata and vulnerability processing, rather than clearing historical errors or relying on pod readiness. Check Central logs for new CDN timeouts and the existing StackRox health and freshness checks in Zabbix. Keep coverage acceptance open if scans remain incomplete. No application or scanner restart is required for the policy update itself.
+
+Rollback: revert the reviewed policy commit through Git, then reconcile the same foundation Kustomization and verify the two permissions are removed without changing the existing rules. Do not delete the CNP or suspend Flux. A rollback restores the previous restriction and may reintroduce the scanning gap.
+
+### Registry origin and integration qualification
+
+Follow-up to #2677 under #2345. The Docker Hub V4 indexer logs show a TCP timeout to `index.docker.io/v2/`; the previous rule permits `registry-1.docker.io` but not the former name. Central also reports no matching registry integration for `container-registry.oracle.com`, `docker.gitea.com`, `nvcr.io` and `lscr.io`. These four exact origins are prerequisites to qualifying integrations, not proof of a network drop. This change adds only those five names to the existing TCP 443 FQDN and SNI lists; it does not configure integrations, credentials, redirect wildcards or other permissions. Ignore intentionally invalid synthetic fixture domains.
+
+After approved merge:
+
+1. Verify foundation Ready at the reviewed revision and the live Cilium policy Valid, with the five names in both lists under the existing Central/Indexer/Sensor selector. Keep all default-deny and unrelated egress restrictions.
+2. Using existing in-container diagnostic utilities only, test certificate-verified HTTPS against each registry's `/v2/` from the selected components. A 401 challenge or other HTTP response establishes transport, not scan success. Corroborate failed connections with Cilium flow verdicts; inspect exact challenge/redirect domains before proposing additional rules. Repeat the unrelated-host negative control from the preceding section.
+3. Under separate owner approval in private Central, review existing **Platform Configuration → Integrations → Image Integrations**. Add only the missing exact registries as generic Docker/OCI integrations, prefer anonymous public reads where supported or a dedicated read-only registry credential where required. Do not disable TLS verification, reuse administrator credentials or publish tokens; test each integration. Avoid duplicate integrations.
+4. Confirm fresh image-level assessments on the deployed digests (including the Oracle MySQL 8.4 and Immich PG19 runtime), and verify current Docker Hub, Gitea, NVIDIA and LinuxServer image coverage. Compare scan time, digest, CVE/package/installed/fixed version, severity source and fixability; preserve unresolved findings and distinguish retained historical images from running deployments. A healthy pod or successful definitions update alone is not scan acceptance. Review node inventory separately; never permit a fake registry or disable node scans solely to hide errors.
+5. Check Central/Indexer/Matcher logs and existing Zabbix timestamp and scanner-assessment items. Unknown integration telemetry is not evidence of health. No application restart, scanner restart, database change or wider permission is required by the policy change.
+
+Rollback by reverting the reviewed Git change and verifying the original rule after reconciliation. Remove only newly created integrations under separate approval if needed. No vulnerability exceptions are implied.
+
 ### Kubernetes coverage items
 
 ```bash

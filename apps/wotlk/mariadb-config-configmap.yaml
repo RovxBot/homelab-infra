@@ -5,9 +5,46 @@ metadata:
 data:
   zz-binlog-retention.cnf: |
     [mysqld]
-    # Keep the active AzerothCore character and world data set in InnoDB's
-    # cache.  The default 128MiB pool was substantially smaller than the
-    # roughly 2GiB game database working set.
+    datadir = /var/lib/mysql
+    socket = /tmp/verify.sock
+    pid-file = /tmp/mysql.pid
+    port = 3306
+    bind-address = 0.0.0.0
+    mysqlx = 0
+    skip-replica-start
+    upgrade = NONE
+    # #2644: verified production clone; restore the pre-maintenance writer/event state.
+    read_only = OFF
+    super_read_only = OFF
+    event_scheduler = ON
+    # Preserve the qualified 8.0-equivalent settings and all durability protections.
     innodb_buffer_pool_size = 3G
+    innodb_buffer_pool_instances = 8
+    innodb_flush_method = O_DIRECT
+    innodb_redo_log_capacity = 104857600
+    innodb_io_capacity = 200
+    innodb_io_capacity_max = 2000
+    innodb_log_writer_threads = ON
+    innodb_flush_log_at_trx_commit = 1
+    sync_binlog = 1
+    log_bin = binlog
+    innodb_doublewrite = ON
+    innodb_doublewrite_files = 2
+    innodb_doublewrite_pages = 4
+    innodb_adaptive_hash_index = ON
+    innodb_change_buffering = all
+    innodb_log_buffer_size = 16777216
+    innodb_page_cleaners = 4
+    innodb_parallel_read_threads = 4
+    innodb_purge_threads = 4
+    innodb_read_io_threads = 4
+    innodb_use_fdatasync = OFF
+    innodb_buffer_pool_in_core_file = OFF
+    temptable_max_mmap = 1073741824
+    temptable_max_ram = 1073741824
+    temptable_use_mmap = ON
+    innodb_fast_shutdown = 0
     binlog_expire_logs_seconds = 86400
     max_binlog_size = 256M
+    [client]
+    socket = /tmp/verify.sock

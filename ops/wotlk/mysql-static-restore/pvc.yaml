@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: wotlk
+  name: wotlk-mysql-staging-20261222
+spec:
+  storageClassName: ""
+  volumeName: wotlk-mysql-staging-20261222
+  accessModes:
+    - ReadWriteOnce
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 20Gi
