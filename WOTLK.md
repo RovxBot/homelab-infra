@@ -43,6 +43,19 @@ Important:
   libsidecar-enabled image and follow `apps/wotlk/CLUSTERING.md`; clustered
   worldservers must only accept traffic from the ToCloud9 gateway.
 
+## Production MySQL image maintenance
+
+The production database uses an explicitly qualified MySQL 8.4 digest in
+`apps/wotlk/mariadb-statefulset.yaml`. Renovate must not update that digest:
+an untagged digest update can select a different MySQL release line even when
+classified as routine maintenance. Retain `upgrade = NONE`; do not bypass it to
+recover from an incompatible image. Validate any future image against an
+isolated restore and secure a recovery point before a separately reviewed
+production promotion. If an unqualified image is blocked at startup, restore
+the last qualified image through GitOps on the existing production PVC, and
+verify database readiness, version, and application recovery. A rollback to
+an older binary is not safe after a successful data dictionary upgrade.
+
 ## Random-bot population and activity
 
 Status: proposed; runtime qualification pending the configuration PR. Intended Wiki destination: AzerothCore-WotLK (population tuning).
