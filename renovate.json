@@ -547,6 +547,19 @@
       "enabled": false
     },
     {
+      "description": "Production WotLK MySQL uses a qualified digest-only image. Disable all Renovate updates to this pin; promote new versions only through a separately validated migration and rollback plan.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchFileNames": [
+        "apps/wotlk/mariadb-statefulset.yaml"
+      ],
+      "matchPackageNames": [
+        "container-registry.oracle.com/mysql/community-server"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Prevent updates to permanently retired Kubescape paths.",
       "matchFileNames": [
         "infra/kubescape/**",

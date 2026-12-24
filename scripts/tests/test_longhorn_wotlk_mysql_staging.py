@@ -353,7 +353,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         container, = pod["containers"]
         self.assertIn({"name": "data", "mountPath": "/var/lib/mysql", "subPath": "mysql"},
                       container["volumeMounts"])
-        self.assertEqual(container["image"], "container-registry.oracle.com/mysql/community-server@sha256:bbb9ada5f6179ebc1116081a4251bcbcb224cd4effcca16ddc7c7860896c9308")
+        self.assertEqual(container["image"], "container-registry.oracle.com/mysql/community-server@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c")
         self.assertEqual(container["command"], ["/bin/bash", "-ec"])
         self.assertIn("test -s auto.cnf", container["args"][0])
         self.assertIn("exec /usr/sbin/mysqld --defaults-file=", container["args"][0])
@@ -374,6 +374,17 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertEqual(mysql["spec"]["replicas"], 1)
         self.assertEqual(mysql["spec"]["serviceName"], "wotlk-mariadb")
         self.assertEqual(mysql["spec"]["selector"]["matchLabels"], {"app": "wotlk-mariadb"})
+
+    def test_production_mysql_pin_is_excluded_from_renovate(self):
+        config = json.loads((ROOT / "renovate.json").read_text())
+        rules = [rule for rule in config["packageRules"]
+                 if rule.get("matchFileNames") == [f"{APP}/mariadb-statefulset.yaml"]
+                 and rule.get("matchPackageNames") ==
+                 ["container-registry.oracle.com/mysql/community-server"]]
+        self.assertEqual(len(rules), 1)
+        self.assertEqual(rules[0]["matchDatasources"], ["docker"])
+        self.assertIs(rules[0]["enabled"], False)
+        self.assertNotIn("matchUpdateTypes", rules[0])
 
     def test_retired_source_pv_is_not_managed_by_staging(self):
         self.assertFalse((ROOT / STAGING / "source-pv-retention.yaml").exists())
