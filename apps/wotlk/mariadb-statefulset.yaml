@@ -21,7 +21,8 @@ spec:
       terminationGracePeriodSeconds: 300
       containers:
         - name: mysql
-          image: container-registry.oracle.com/mysql/community-server@sha256:bbb9ada5f6179ebc1116081a4251bcbcb224cd4effcca16ddc7c7860896c9308
+          image: container-registry.oracle.com/mysql/community-server@sha256:c01dbe11c31f1a0c417eac202afbfba98b2a6fdbfd023eabe4f50c326f1ff55c
+          # Qualified MySQL 8.4 digest; version changes require a separate validated migration.
           # This is the already-upgraded clone. Do not invoke image initialization
           # or change ownership of the original MySQL 8.0 rollback volume.
           securityContext:
