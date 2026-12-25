@@ -56,6 +56,17 @@ the last qualified image through GitOps on the existing production PVC, and
 verify database readiness, version, and application recovery. A rollback to
 an older binary is not safe after a successful data dictionary upgrade.
 
+## Player guild maintenance and tier tokens
+
+**Pending realm qualification** · Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
+
+Apply this configuration only after the worldserver includes [maintenance execution](https://github.com/RovxBot/mod-playerbots/pull/24) and [tier reconciliation](https://github.com/RovxBot/mod-playerbots/pull/25). The image job checks out the module branch at build time. Verify the merged source revision, run the all-images build and review its separate image update before enabling this switch. A config rollout alone can expose older alt enchant replacement behaviour.
+
+1. Group a level 70+ Git Commit bot with a human guildmate. Record gear GUIDs, durability, empty and occupied sockets, permanent enchants and stock counts. Run `maintenance` twice and relog. Verify repairs and replenishment with free bag space. Confirm existing gems, enchants and gear are unchanged. Check an ordinary alt too. The switch covers both. Glyphs remain disabled.
+2. Repeat with a protected autonomous guild bot and an unrelated requester. Verify denial and unchanged inventory.
+3. Check an eligible token with a missing prerequisite. After login, combat and maintenance it should remain intact. Supply the missing item and check for one exchange, including after another login. Inspect bags as well as equipped gear. A valid vendor cost can consume a base tier piece.
+4. To roll back, restore the previous configuration before reverting images. Disable `Playerbots.AutoConvertTierTokens` to halt exchanges. Reverting code cannot undo completed inventory changes.
+
 ## Random-bot population and activity
 
 Status: proposed; runtime qualification pending the configuration PR. Intended Wiki destination: AzerothCore-WotLK (population tuning).
