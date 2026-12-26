@@ -157,8 +157,45 @@ split-wing maps and maps without sufficient evidence remain excluded.
 - After confirmed cleanup: general cooldown 300 seconds; per-map cooldown
   900 seconds. A timeout requests a safe stop and exit, not an unsafe
   teleport or release of unmatched ownership.
-- Existing guild count, recruitment, roster limits and unrelated module
-  settings are unchanged.
+- Recruitment, the 20-member per-guild limit and unrelated module settings
+  remain unchanged.
+
+### Eight-guild recovery and expansion
+
+Status: proposed; merge and build the guild ownership/recovery fix before
+activating this configuration. The target is eight autonomous guilds total,
+four per faction, excluding player-run guilds. Existing guilds are retained.
+The opt-in `GuildDirector.ResumeTransientQuarantine=1` restores only previously
+managed guilds with the legacy ambiguous `human_controlled_member` quarantine,
+after full current ownership, enrollment and durable journal checks. The new
+code treats temporary dedicated bot login/AI registration as unavailable,
+not permanently human-controlled. Actual human control remains excluded.
+
+Confirm readback of the four existing guilds as MANAGED before expecting
+additional founding. A previously quarantined guild with insufficient proof
+stays quarantined; investigate the reason, do not force a phase update. No
+existing guild, character, or enrollment should be deleted or modified.
+Eight 20-member guilds need 160 roster entries; the existing 512 limit
+suffices. Refresh 12 per second (two passes per full guild, nominal 16 seconds
+for eight) to maintain the existing 30-second freshness policy. Validate
+actual refresh cadence under load; this is a budget estimate, not live proof.
+
+Monitor `autonomy guild_resume` acknowledgements and verify durable records
+with a read-only query:
+
+```sql
+SELECT faction, phase, COUNT(*) AS guilds
+FROM acore_characters.playerbot_autonomy_guild
+GROUP BY faction, phase ORDER BY faction, phase;
+SELECT slot, guild_id, phase, reason
+FROM acore_characters.playerbot_autonomy_guild
+ORDER BY slot;
+```
+
+Expected eventual result: four MANAGED Alliance and four MANAGED Horde guilds.
+Once the legacy recoveries are confirmed, turn off ResumeTransientQuarantine
+in a reviewed config change. Lowering the target does not delete existing
+guilds; use the existing operations kill switch to stop admissions if needed.
 
 ### Qualification and monitoring
 
