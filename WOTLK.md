@@ -116,6 +116,83 @@ Acceptance: bots are online and distributed across eligible zones before login; 
 
 If latency/lag or behaviour regresses, revert the population tuning PR via a reviewed Git revert and allow Flux to reconcile the previous ConfigMap; verify the rollout and repeat the same observations. A configuration revert does not rewind bot actions or levels already persisted. Do not manually edit generated ConfigMaps, force-reset bot accounts, or restore the database for routine tuning.
 
+## Autonomous managed-guild dungeon expeditions
+
+Status: proposed; runtime qualification pending the image and configuration
+rollouts. Intended Wiki destination: AzerothCore-WotLK (autonomous expeditions).
+
+Build with the merged catalog provider and scheduler before merging this
+activation. Run the WotLK image workflow with scope `worldserver`; it also
+builds the database-import image. Review and merge its image-update PR first,
+then confirm the deployed worldserver and successful database-import init
+container use the newly built tags. The character migration
+`2026_12_26_00_playerbot_autonomy_dungeon_route.sql` must have completed,
+including the schema sentinel row. In an authorized read-only MySQL session,
+check the following returns exactly one row and the constraint is enforced:
+
+```sql
+SELECT operation_id, profile_version, profile_id, map_id, realm_expansion, required_encounters
+FROM acore_characters.playerbot_autonomy_dungeon_route
+WHERE operation_id=0 AND profile_version=0 AND profile_id=0 AND map_id=0
+  AND realm_expansion=0 AND required_encounters=0;
+SELECT enforced FROM information_schema.table_constraints
+WHERE table_schema='acore_characters' AND table_name='playerbot_autonomy_dungeon_route'
+  AND constraint_name='chk_autonomy_dungeon_route';
+```
+
+Keep the existing database and storage settings unchanged. Do not deploy
+this activation with old binaries.
+
+The deployment now renders the existing Dungeon Clear ConfigMap entry to
+the module's actual `mod_dungeon_clear.conf` filename before seeding defaults.
+Catalog mode is enabled for verified bot-owned managed guilds only. Both
+modules are capped at TBC (normal five-player dungeons), and normal access
+and encounter evidence still apply. Each five-bot party portals to a shared
+eligible innkeeper, waits for all arrivals, then travels together to the
+normal entrance. One real operation at a time is intentional. Unsupported
+split-wing maps and maps without sufficient evidence remain excluded.
+
+- Assembly and travel: 600 seconds.
+- Dungeon run: 3,600 seconds; no-progress limit: 600 seconds.
+- After confirmed cleanup: general cooldown 300 seconds; per-map cooldown
+  900 seconds. A timeout requests a safe stop and exit, not an unsafe
+  teleport or release of unmatched ownership.
+- Existing guild count, recruitment, roster limits and unrelated module
+  settings are unchanged.
+
+### Qualification and monitoring
+
+After the reviewed activation merges and Flux reconciles, verify the
+worldserver rollout and effective settings. Do not print secrets.
+
+```sh
+flux get kustomization apps-wotlk -n flux-system
+kubectl -n wotlk rollout status deployment/wotlk-worldserver --timeout=20m
+kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
+  grep -E '^DungeonClear\.Autonomy\.(Enable|MaxExpansion)[[:space:]]*=' \
+  /azerothcore/env/dist/etc/modules/mod_dungeon_clear.conf
+kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
+  grep -E '^PlayerbotAutonomy\.Operations\.(Enable|DryRun|AssembleGroups|TrustedDungeon|AutoEntry|AutoExit|InnRendezvous|CatalogDungeons|RealmMaxExpansion|AssemblySeconds|ProgressSeconds|RunSeconds|MapCooldownSeconds)[[:space:]]*=' \
+  /azerothcore/env/dist/etc/modules/mod_playerbot_autonomy.conf
+kubectl -n wotlk logs deployment/wotlk-worldserver -c worldserver --since=1h | \
+  grep -E 'autonomy_dungeon_catalog|autonomy_expedition'
+```
+
+The module logger now emits INFO to a dedicated console appender while the
+root and other logger thresholds remain unchanged. The Dungeon Clear
+configuration retains its dungeon-specific log settings. Compare catalog,
+map, guild, exact encounter mask, entry, exit, success and timeout outcomes
+against the Dungeon Clear encounter logs. Observe real runs, rather than
+assuming a catalog row guarantees completion. Also monitor world-update
+latency, CPU, memory, and protected cleanup.
+
+If admission or routing regresses, set
+`PlayerbotAutonomy.Operations.KillSwitch = 1` through a reviewed configuration
+PR. Keep AutoExit and the matching provider enabled until all operations
+have reconciled. Confirm terminal cleanup and lease release before disabling
+catalog mode or downgrading the binaries; keep the additive route table.
+A restart with an unreconciled group may require protected manual review.
+
 ## Licensing and upstreams
 
 This repo is MIT licensed (see `LICENSE`) and is free to use. Upstream components have their own licenses and must be respected:
