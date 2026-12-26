@@ -17,3 +17,9 @@ Please include:
 
 - [Cooking reagent correction](notes/cooking-reagents.md): sync obsolete recipe
   ingredients in the server's `Spell.dbc` with the pinned AzerothCore client data.
+
+## Diagnostic tools
+
+- Whole-profession material comparison: `scripts/audit_profession_reagents.py`.
+  The operator procedure in `notes/profession-reagent-audit.md` describes the
+  read-only DBC and SQL snapshot. No live recipe is changed by the audit.
