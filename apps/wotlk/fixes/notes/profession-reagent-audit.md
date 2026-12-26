@@ -1,6 +1,7 @@
 # Whole-profession reagent audit
 
-Status: audit tooling prepared; live snapshot and runtime qualification pending.
+Status: whole-profession snapshot reviewed; targeted staging tool prepared.
+Production repair and runtime qualification pending.
 Intended Wiki destination: AzerothCore-WotLK (profession reagent data).
 
 ## Observed symptom and prior evidence
@@ -10,8 +11,7 @@ Essences and two Wildvine in a 3.3.5a client, but the operator reports the
 server requiring Greater Eternal Essence. October's cooking correction
 documented pre-3.1 reagent lists on the persistent server Spell.dbc and a
 selective correction of 57 of 174 cooking recipes. It did not correct the
-other professions. This is a strong hypothesis, not a measured count of
-current mismatches.
+other professions. The subsequent whole-profession audit confirmed this discrepancy.
 
 The client data drives its recipe display. The server loads Spell.dbc and
 then overlays spell_dbc SQL records; casting and consumption use the
@@ -97,3 +97,59 @@ Require an explicit operator-approved deployment and graceful restart for
 any correction. Repeat the audit and validate representative crafts and
 enchants in game. The client extraction job can replace the DBC directory,
 so a later repair should also be checked after any new extraction.
+
+## Reviewed snapshot findings
+
+The snapshot covered 3,702 distinct profession spells. It found 546
+mismatched material-field records on disk and in the modeled loaded data:
+199 with reagent differences and 352 with tool or focus differences (five
+overlap). All corresponding profession memberships and reference item
+templates were present, with no participating spell SQL overrides.
+Inscription accounts for 340 obsolete spell-focus requirements; the
+remaining differences include reagent quantities, item IDs and tools.
+This is not a blanket replacement of the server's spell data.
+
+## Stage the reviewed repair locally
+
+Use the exact DBC and SQL snapshot from the reviewed audit and the pinned
+reference directory. The repair tool rejects a different input checksum,
+a report that cannot be reproduced, unknown spells, membership changes,
+participating SQL spell overrides, or missing item templates. It copies
+only the 21 approved material-field columns of eligible spell records.
+The DBC layout, row order, IDs, string block, and every unrelated byte are
+verified against the original. No database or Kubernetes calls are made.
+
+From the repository checkout, set AUDIT_DIR to the existing evidence
+directory containing server/, the three TSVs and report.json, and
+REFERENCE_DBC to the extracted reference directory. Then run:
+
+```bash
+: "${AUDIT_DIR:?Set AUDIT_DIR to the reviewed snapshot directory}"
+: "${REFERENCE_DBC:?Set REFERENCE_DBC to the pinned reference directory}"
+python3 apps/wotlk/fixes/scripts/repair_profession_reagents.py \
+  --server-dir "$AUDIT_DIR/server" --reference-dir "$REFERENCE_DBC" \
+  --spell-overrides "$AUDIT_DIR/spell-overrides.tsv" \
+  --skill-overrides "$AUDIT_DIR/skill-overrides.tsv" \
+  --item-ids "$AUDIT_DIR/item-ids.tsv" \
+  --reviewed-report "$AUDIT_DIR/report.json" \
+  --output "$AUDIT_DIR/Spell.staged.dbc" \
+  --receipt "$AUDIT_DIR/repair-receipt.json"
+```
+
+The tool refuses to overwrite either output, and publishes the staged
+file only after reparsing it and rerunning the full audit with zero
+remaining differences. Review the receipt: the expected patch count for
+this snapshot is 546, the coverage should remain 3,702, and the probe
+must match the reference requirements. Keep the receipt and staged DBC
+local; do not commit them.
+
+Before any live installation, recapture the live DBC checksums and
+read-only SQL snapshots and compare them to the receipt. If any changed,
+re-audit and restage, rather than applying a stale repair. With separate
+operator approval, preserve a checksum-verified backup on the persistent
+volume and use an atomic same-filesystem replacement of Spell.dbc, then
+gracefully restart the world server. The SkillLineAbility.dbc file and SQL
+tables are not modified by this correction. Validate startup, re-audit
+the live data, test representative crafts, and check the DBC checksum
+after any future data extraction. Restore the verified backup and restart
+if validation fails.
