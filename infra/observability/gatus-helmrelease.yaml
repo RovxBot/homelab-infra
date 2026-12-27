@@ -302,6 +302,14 @@ spec:
             - "[STATUS] < 300"
           alerts:
             - type: github
+        - name: music-assistant
+          group: internal
+          url: tcp://music-assistant.music-assistant.svc.cluster.local:8095
+          interval: 1m
+          conditions:
+            - "[CONNECTED] == true"
+          alerts:
+            - type: github
         - name: invoice-ninja
           group: internal
           url: http://invoiceninja.invoiceninja.svc.cluster.local:80/health

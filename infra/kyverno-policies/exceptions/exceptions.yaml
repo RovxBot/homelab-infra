@@ -128,3 +128,28 @@ spec:
   - name: legacy-scope
     expression: ((request.namespace == "longhorn-system" || request.namespace == "wireguard" || request.namespace
       == "wotlk"))
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: music-assistant
+  namespace: kyverno
+  labels:
+    homelab.cooked.beer/owner: platform
+  annotations:
+    kyverno.cooked.beer/reason: >-
+      Music Assistant requires LAN multicast for Google Cast discovery and
+      direct player streaming. Only the host-network rule is excepted; the
+      non-root runtime and dedicated namespaced Pod guard remain enforced.
+    kyverno.cooked.beer/expires-at: '2027-02-28'
+    github.cooked.beer/issue-create: 'true'
+spec:
+  policyRefs:
+    - name: platform-pod-standards-disallow-host-network
+      kind: ValidatingPolicy
+  matchConditions:
+    - name: exact-music-assistant-deployment
+      expression: >-
+        object.kind == 'Deployment' &&
+        request.namespace == 'music-assistant' &&
+        object.metadata.name == 'music-assistant'
