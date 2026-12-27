@@ -18,6 +18,7 @@ POLICY_FILES = [
     "infra/kyverno-policies/policies/flux.yaml",
     "infra/kyverno-policies/policies/runners.yaml",
     "infra/stackrox/foundation/guard.yaml",
+    "apps/music-assistant/foundation/guard.yaml",
 ]
 
 
@@ -50,7 +51,7 @@ class PolicyAssuranceTests(unittest.TestCase):
         authored = {(p["kind"],p["metadata"].get("namespace",""),p["metadata"]["name"],",".join(sorted(p["spec"]["validationActions"])))
                     for key in ("validatingpolicies","namespacedvalidatingpolicies") for p in self.objects[BASE+key]}
         self.assertEqual(expected, authored)
-        self.assertEqual(len(expected),25)
+        self.assertEqual(len(expected),26)
         self.assertEqual(ASSURANCE["EXCEPTIONS"], {p["metadata"]["name"] for p in self.objects[BASE+"policyexceptions"]})
 
     def test_weekly_restart_image_satisfies_digest_and_latest_policy(self):
@@ -75,7 +76,7 @@ class PolicyAssuranceTests(unittest.TestCase):
         self.assertNotIn("private-namespace",json.dumps(result))
 
     def test_retired_exception_is_absent_and_reintroduction_is_drift(self):
-        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 7)
+        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 8)
         self.assertIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
         self.assertNotIn("wotlk-latest-tag", ASSURANCE["EXCEPTIONS"])
         items = self.objects[BASE+"policyexceptions"]

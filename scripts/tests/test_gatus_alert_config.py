@@ -40,7 +40,7 @@ class GatusAlertConfigTests(unittest.TestCase):
         node_rules = [rule for rule in spec['egress'] if 'toEntities' in rule]
         self.assertEqual(node_rules, [{
             'toEntities': ['host', 'remote-node'],
-            'toPorts': [{'ports': [{'port': port, 'protocol': 'TCP'} for port in ('3724', '8085', '8123')]}],
+            'toPorts': [{'ports': [{'port': port, 'protocol': 'TCP'} for port in ('3724', '8085', '8095', '8123')]}],
         }])
         external = [rule for rule in spec['egress'] if 'toCIDR' in rule]
         self.assertEqual(len(external), 2)
