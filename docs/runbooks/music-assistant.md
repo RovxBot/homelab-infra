@@ -135,6 +135,35 @@ appears and supports browsing, play/pause/skip from HA. Keep the original
 entity to the GitOps dashboard only after discovery, not a guessed entity ID.
 The current Last.fm sensor is not part of the new listen pipeline.
 
+## Music dashboard (GitOps)
+
+The sidebar Music dashboard (`/homelab-music/music`) is registered in
+`apps/home-assistant/config/configuration.yaml` and mounted through the
+hashed Home Assistant ConfigMap. Its native media-control cards use the
+Music Assistant playback entities verified in the live entity registry:
+`media_player.shed_shield`, `media_player.living_room_living_room_tv` and
+`media_player.shield_3` (the SHIELD without an assigned area). The companion
+dashboard-display entities are not used for playback. Choose Browse media
+on a player to start music from the Music Assistant library; the individual
+controls also expose autoplay, crossfade and favoriting.
+
+The legacy Cast and Last.fm cards are removed from the Home view, rather
+than deleting their underlying integration entities. Koito's authenticated
+listening-history page is embedded using the native HTTPS webpage card;
+direct links to its history and statistics remain available. No API tokens,
+new ingress, login-gate changes or iframe sandbox relaxation are required.
+An authenticated browser session is needed; if the browser blocks embedding
+or cookies, use the direct links instead. Embedded rendering has not yet
+been validated after deployment.
+
+After review and merge, verify the HA rollout and open the Music sidebar.
+Confirm each player can browse its Music Assistant library, play and pause,
+and that a completed test track appears in Koito. Confirm the history card
+loads with an authenticated session (including mobile if used) and the
+Home and Air conditioning views retain their other existing cards. Revert
+the dashboard PR to roll back; do not remove the Music Assistant service or
+the Koito scrobbler configuration.
+
 ## Rollback
 
 Scale the Deployment to zero through a reviewed Git change, or prune only its

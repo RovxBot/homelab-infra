@@ -1,0 +1,62 @@
+title: Music
+views:
+  - title: Music
+    path: music
+    icon: mdi:music
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Music Assistant
+            heading_style: title
+            icon: mdi:music-note
+          - type: media-control
+            entity: media_player.shed_shield
+            name: SHIELD — Shed
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: switch.shed_shield_autoplay
+                name: Autoplay
+              - entity: switch.shed_shield_crossfade
+                name: Crossfade
+              - entity: button.shed_shield_favorite_current_song
+                name: Favorite current song
+          - type: media-control
+            entity: media_player.living_room_living_room_tv
+            name: Living Room TV
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: switch.living_room_living_room_tv_autoplay
+                name: Autoplay
+              - entity: switch.living_room_living_room_tv_crossfade
+                name: Crossfade
+              - entity: button.living_room_living_room_tv_favorite_current_song
+                name: Favorite current song
+          - type: media-control
+            entity: media_player.shield_3
+            name: SHIELD — Unassigned
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: switch.shield_autoplay
+                name: Autoplay
+              - entity: switch.shield_crossfade
+                name: Crossfade
+              - entity: button.shield_favorite_current_song
+                name: Favorite current song
+      - type: grid
+        cards:
+          - type: heading
+            heading: Koito
+            heading_style: title
+            icon: mdi:history
+          - type: markdown
+            content: |
+              [Open listening history](https://koito.cooked.beer/listens?period=all_time) · [Listening statistics](https://koito.cooked.beer/)
+          - type: iframe
+            url: https://koito.cooked.beer/listens?period=all_time
+            aspect_ratio: "150%"

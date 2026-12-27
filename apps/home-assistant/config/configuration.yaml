@@ -31,6 +31,12 @@ lovelace:
       title: Home
       icon: mdi:home-assistant
       show_in_sidebar: true
+    homelab-music:
+      mode: yaml
+      filename: dashboards/music-dashboard.yaml
+      title: Music
+      icon: mdi:music
+      show_in_sidebar: true
     homelab-weather:
       mode: yaml
       filename: dashboards/weather-dashboard.yaml
