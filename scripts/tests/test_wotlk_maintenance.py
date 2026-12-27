@@ -61,6 +61,22 @@ class WotLKAutonomyTests(unittest.TestCase):
                             ("ProgressSeconds", 30, 1800), ("MapCooldownSeconds", 0, 7200)):
             self.assertTrue(lo <= int(autonomy[prefix + key]) <= hi, key)
 
+    def test_guild_target_and_roster_refresh_budget(self):
+        autonomy = config_values(self.app / "config/mod-playerbot-autonomy.conf")
+        guild = "PlayerbotAutonomy.GuildDirector."
+        ops = "PlayerbotAutonomy.Operations."
+        count = int(autonomy[guild + "GuildCount"])
+        members = int(autonomy[guild + "MaxMembers"])
+        refresh = int(autonomy[ops + "RefreshPerSecond"])
+        self.assertEqual(count, 8)
+        self.assertEqual(autonomy[guild + "AlliancePercent"], "50")
+        self.assertIn(autonomy[guild + "ResumeTransientQuarantine"], ("0", "1"))
+        self.assertTrue(1 <= refresh <= 16)
+        self.assertGreaterEqual(int(autonomy[ops + "MaxCandidates"]), count * members)
+        # One guild per pass; allow rounding up, not merely total / budget.
+        self.assertLess(count * ((members + refresh - 1) // refresh),
+                        int(autonomy[ops + "MaxSnapshotAgeSeconds"]))
+
     def test_configmap_renderer_and_module_log(self):
         deployment, = documents(self.app / "worldserver-deployment.yaml")
         init = deployment["spec"]["template"]["spec"]["initContainers"]
