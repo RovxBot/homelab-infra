@@ -238,12 +238,15 @@ Do not deploy the new configuration against an older image. No additional
 SQL migrations are required. Existing dungeon and guild configuration is
 unchanged by this activation.
 
-The initial settings allow up to two native practice-duel pairs, a
-120-second deadline, ten-minute guild cooldown, similar levels and the
-TBC level ceiling of 70. Only enrolled members of verified managed guilds
-already near their own capital's outdoor gate can be selected; the
-scheduler does not summon or relocate bots. Gate centres are approximate
-and subject to normal game area and distance checks.
+Practice allows up to eight concurrent pairs, at most four per faction,
+and eight individually reserved holding positions per faction (including
+active and returning attendees). Two attendees per guild leave room for
+expeditions. Eligible guild bots travel to their capital gate, wait for a
+same-faction partner, travel to a reserved ring, duel for at most 180
+seconds, return to their holding positions and recover. Travel, waiting
+and recovery have bounded deadlines; a ten-minute member cooldown
+follows completion. Gate terrain and reachability must be validated in
+game. No forced summon or reward is added.
 
 After the matching image and configuration reconcile, check the effective
 module settings and cumulative activity summaries:
@@ -253,13 +256,19 @@ kubectl -n wotlk rollout status deployment/wotlk-worldserver --timeout=20m
 kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
   grep '^PlayerbotAutonomy.Duels\.' /azerothcore/env/dist/etc/modules/mod_playerbot_autonomy.conf
 kubectl -n wotlk logs deployment/wotlk-worldserver -c worldserver --since=1h | \
-  grep -E 'autonomy_duel|profession_economy|autonomy_expedition'
+  grep -E 'autonomy_duel|profession_economy|autonomy_dungeon_scheduler|autonomy_dungeon_roster|autonomy_expedition'
 ```
 
-Confirm natural duels end, timeouts interrupt correctly, and normal
-dungeon runs and human-owned guilds remain unaffected. Zero candidate
-pairs may mean bots simply are not near the gates. The profession summary
-distinguishes buyouts, listings, sales, vendor activity and craft outcomes.
+Confirm arrivals, separated rings, native duel completion, timeout,
+return and healing. Check invalid_points and travel_timeouts rather than
+assuming a reservation means visible activity. Human-owned guilds remain
+excluded. Dungeon scheduler and per-guild roster logs expose role gaps,
+rejections, eligible plans and proposals. Profession summaries appear in
+the module console and a dedicated Profession.log without raising the
+general Playerbots log level. In addition to economic activity, monitor
+trainer_searches, trainer_no_destination, remote_rank_trips, rank_upgrades
+and trainer_timeouts. Verify actual profession progression to the allowed
+cap rather than treating an attempted training trip as success.
 If duels regress, set only `PlayerbotAutonomy.Duels.Enable = 0` in a
 reviewed configuration change; keep existing dungeon recovery enabled.
 
