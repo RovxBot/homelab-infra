@@ -230,6 +230,39 @@ have reconciled. Confirm terminal cleanup and lease release before disabling
 catalog mode or downgrading the binaries; keep the additive route table.
 A restart with an unreconciled group may require protected manual review.
 
+## Managed guild practice duels
+
+Merge this activation only after the rebuilt worldserver image includes
+both the native bot-duel capability and the managed guild duel director.
+Do not deploy the new configuration against an older image. No additional
+SQL migrations are required. Existing dungeon and guild configuration is
+unchanged by this activation.
+
+The initial settings allow up to two native practice-duel pairs, a
+120-second deadline, ten-minute guild cooldown, similar levels and the
+TBC level ceiling of 70. Only enrolled members of verified managed guilds
+already near their own capital's outdoor gate can be selected; the
+scheduler does not summon or relocate bots. Gate centres are approximate
+and subject to normal game area and distance checks.
+
+After the matching image and configuration reconcile, check the effective
+module settings and cumulative activity summaries:
+
+```sh
+kubectl -n wotlk rollout status deployment/wotlk-worldserver --timeout=20m
+kubectl -n wotlk exec deployment/wotlk-worldserver -c worldserver -- \
+  grep '^PlayerbotAutonomy.Duels\.' /azerothcore/env/dist/etc/modules/mod_playerbot_autonomy.conf
+kubectl -n wotlk logs deployment/wotlk-worldserver -c worldserver --since=1h | \
+  grep -E 'autonomy_duel|profession_economy|autonomy_expedition'
+```
+
+Confirm natural duels end, timeouts interrupt correctly, and normal
+dungeon runs and human-owned guilds remain unaffected. Zero candidate
+pairs may mean bots simply are not near the gates. The profession summary
+distinguishes buyouts, listings, sales, vendor activity and craft outcomes.
+If duels regress, set only `PlayerbotAutonomy.Duels.Enable = 0` in a
+reviewed configuration change; keep existing dungeon recovery enabled.
+
 ## Licensing and upstreams
 
 This repo is MIT licensed (see `LICENSE`) and is free to use. Upstream components have their own licenses and must be respected:
