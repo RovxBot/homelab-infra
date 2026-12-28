@@ -98,3 +98,28 @@ spec:
     - Egress
   ingress: []
   egress: []
+---
+# Only the reviewed Kubernetes upgrade pod receives Kubernetes API egress.
+# Its additional stage marker is injected by the matching admission mutation.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tuppr-kubernetes-upgrade-api
+  namespace: system-upgrade
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab.cooked.beer/tuppr-role: upgrade
+      app.kubernetes.io/part-of: tuppr
+      app.kubernetes.io/name: kubernetes-upgrade
+      app.kubernetes.io/instance: stage3-kubernetes-135
+      homelab.cooked.beer/tuppr-kubernetes-api: v1.35.12
+      io.cilium.k8s.policy.serviceaccount: default
+  egress:
+    # Cilium may evaluate the service before or after kube-proxy DNAT.
+    - toCIDR: [10.96.0.1/32]
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}, {port: "6443", protocol: TCP}]
