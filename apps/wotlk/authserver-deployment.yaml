@@ -168,7 +168,7 @@ spec:
             - name: auth
               containerPort: 3724
               hostPort: 3724
-              hostIP: 192.168.1.197
+              hostIP: 10.70.60.17
               protocol: TCP
           readinessProbe:
             tcpSocket:
