@@ -163,8 +163,7 @@ k -n longhorn-system get volumes.longhorn.io -o json |
 k get kustomizations,helmreleases,cronjobs -A
 k get talosupgrades,kubernetesupgrades
 k -n system-upgrade get jobs
-k -n flux-system get gitrepository flux-system -o jsonpath='{.status.artifact.revision}{"
-"}'
+k -n flux-system get gitrepository flux-system -o jsonpath='{.status.artifact.revision}{"\n"}'
 ```
 
 With the freeze still in place, run:
@@ -233,8 +232,7 @@ was missed. Arm the schedule well between those slots, between seconds 20
 and 34 of a UTC minute. The script checks the time window and sets a temporary
 deadline of at most 15 seconds in the same write that unsuspends the job.
 That window excludes missed slots for the five-field cron schedules in this
-inventory. Keep the
-Flux hold while the temporary deadline applies. Kubernetes v1.35 otherwise
+inventory. Keep the Flux hold while the temporary deadline applies. Kubernetes v1.35 otherwise
 [considers suspended executions missed](https://v1-35.docs.kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
 
 At the approved slot, observe `lastScheduleTime` advance. Complete handback
