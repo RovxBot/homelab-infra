@@ -287,11 +287,12 @@ resource "oci_core_instance" "wireguard" {
   metadata = {
     ssh_authorized_keys = local.ssh_authorized_keys
     user_data = base64encode(templatefile("${path.module}/templates/wireguard-cloud-init.yaml.tftpl", {
-      wireguard_udp_port        = var.wireguard_udp_port
-      wireguard_peer_config_b64 = base64encode(var.wireguard_peer_config)
-      wireguard_install_caddy   = var.wireguard_install_caddy
-      wireguard_caddyfile_b64   = local.wireguard_caddyfile_b64
-      wireguard_edge_script_b64 = local.wireguard_edge_script_b64
+      wireguard_udp_port         = var.wireguard_udp_port
+      wireguard_peer_config_b64  = base64encode(var.wireguard_peer_config)
+      wireguard_install_caddy    = var.wireguard_install_caddy
+      wireguard_caddyfile_b64    = local.wireguard_caddyfile_b64
+      wireguard_edge_script_b64  = local.wireguard_edge_script_b64
+      wireguard_route_helper_b64 = base64encode(file("${path.module}/reconcile_wireguard_edge_routes.py"))
     }))
   }
 
