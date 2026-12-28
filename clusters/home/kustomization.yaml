@@ -41,6 +41,7 @@ resources:
   - ../../infra/stackrox/flux/central.yaml
   - ../../infra/stackrox/flux/secured-cluster.yaml
   - ../../infra/internal-dns/flux
+  - infrastructure/tuppr-kustomization.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.
