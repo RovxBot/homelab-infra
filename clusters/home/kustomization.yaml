@@ -41,6 +41,7 @@ resources:
   - ../../infra/stackrox/flux/central.yaml
   - ../../infra/stackrox/flux/secured-cluster.yaml
   - ../../infra/internal-dns/flux
+  - infrastructure/tuppr-source.yaml
   - infrastructure/tuppr-kustomization.yaml
 
 patches:
