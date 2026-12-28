@@ -1,5 +1,5 @@
-# Independent source artifact for outage qualification; uses existing
-# same-repository credentials, never a new token or repository.
+# Independent source artifact for outage qualification; the public repository
+# is fetched anonymously, without a Secret or new token.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: GitRepository
 metadata:
@@ -10,5 +10,3 @@ spec:
   url: https://github.com/RovxBot/homelab-infra.git
   ref:
     branch: main
-  secretRef:
-    name: flux-system
