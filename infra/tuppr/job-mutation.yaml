@@ -65,7 +65,7 @@ spec:
         has(object.spec.template.spec.containers[0].args) &&
         size(object.spec.template.spec.containers[0].args) == 5 &&
         object.spec.template.spec.containers[0].args[0] == 'upgrade-k8s' &&
-        ['192.168.1.190', '192.168.1.191', '192.168.1.193', '10.70.60.10', '10.70.60.12', '10.70.60.13'].exists(ip, object.spec.template.spec.containers[0].args[1] == '--endpoints=' + ip && object.spec.template.spec.containers[0].args[2] == '--nodes=' + ip) &&
+        ['10.70.60.10', '10.70.60.12', '10.70.60.13'].exists(ip, object.spec.template.spec.containers[0].args[1] == '--endpoints=' + ip && object.spec.template.spec.containers[0].args[2] == '--nodes=' + ip) &&
         object.spec.template.spec.containers[0].args[3] == '--to=v1.35.12' &&
         object.spec.template.spec.containers[0].args[4] == '--endpoint=https://10.96.0.1:443'
   mutations:

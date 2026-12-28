@@ -111,8 +111,8 @@ def check_kubernetes_job_contract():
     container = pod["spec"]["containers"][0]
     assert container["name"] == "upgrade-k8s"
     assert container["image"] == "ghcr.io/siderolabs/talosctl:v1.13.14"
-    assert container["args"] == ["upgrade-k8s", "--endpoints=192.168.1.190",
-                                  "--nodes=192.168.1.190", "--to=v1.35.12",
+    assert container["args"] == ["upgrade-k8s", "--endpoints=10.70.60.10",
+                                  "--nodes=10.70.60.10", "--to=v1.35.12",
                                   "--endpoint=https://10.96.0.1:443"]
 
 

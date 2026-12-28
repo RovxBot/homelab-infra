@@ -5,7 +5,7 @@
 set -euo pipefail
 
 readonly EXPECTED_CILIUM_CIDR="10.245.0.0/16"
-readonly EXPECTED_NODE_LAN_CIDR="192.168.1.0/24"
+readonly EXPECTED_NODE_LAN_CIDR="10.70.60.0/27"
 readonly EXPECTED_CILIUM_CONFLIST="/etc/cni/net.d/05-cilium.conflist"
 readonly EXPECTED_PORTMAP_PLUGIN="/opt/cni/bin/portmap"
 
@@ -49,9 +49,9 @@ is_cilium_ipv4() {
 is_lan_ipv4() {
   local ip="$1"
   local octet4
-  [[ "$ip" =~ ^192\.168\.1\.([0-9]{1,3})$ ]] || return 1
+  [[ "$ip" =~ ^10\.70\.60\.([0-9]{1,2})$ ]] || return 1
   octet4="${BASH_REMATCH[1]}"
-  ((10#$octet4 <= 255))
+  ((10#$octet4 >= 1 && 10#$octet4 <= 30))
 }
 
 check_flux_kind() {
@@ -140,7 +140,7 @@ if [[ "$custom_cni_conf" == "false" && "$write_cni_conf" == "/host$EXPECTED_CILI
 else
   fail 'Cilium ConfigMap does not have the expected primary-CNI settings.'
 fi
-[[ "$policy_enforcement" == "never" ]] && pass 'Cilium policy enforcement remains intentionally disabled.' || fail "Cilium policy enforcement is ${policy_enforcement:-<unset>}."
+[[ "$policy_enforcement" == "default" ]] && pass 'Cilium policy enforcement is in default mode.' || fail "Cilium policy enforcement is ${policy_enforcement:-<unset>}."
 
 for resource in 'daemonset kube-flannel' 'configmap kube-flannel-cfg' 'serviceaccount flannel'; do
   read -r kind name <<< "$resource"

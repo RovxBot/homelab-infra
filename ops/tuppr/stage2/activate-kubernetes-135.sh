@@ -69,7 +69,7 @@ k -n flux-system wait kustomization/tuppr --for="jsonpath={.status.lastAppliedRe
 k -n flux-system wait kustomization/tuppr --for=condition=Ready --timeout=300s
 k -n system-upgrade rollout status deployment/tuppr --timeout=180s
 k -n system-upgrade wait ciliumnetworkpolicy/tuppr-kubernetes-upgrade-api --for=condition=Valid --timeout=120s
-k wait mutatingpolicy/tuppr-kubernetes135-job-hardening --for=condition=Ready --timeout=120s
+k wait mutatingpolicy/tuppr-kubernetes135-job-hardening --for='jsonpath={.status.conditionStatus.ready}=true' --timeout=120s
 freeze
 
 echo "=== CREATE ONLY SUSPENDED PLAN / ADMISSION DRY RUN ==="

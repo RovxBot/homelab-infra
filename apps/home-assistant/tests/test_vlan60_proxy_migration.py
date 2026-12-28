@@ -31,18 +31,23 @@ def fixture():
 
 
 class TrustedProxyMigrationTests(unittest.TestCase):
-    def test_only_missing_addresses_are_appended(self):
+    def test_updates_only_the_proxy_list(self):
         document = fixture()
         expected = copy.deepcopy(document)
-        expected["data"]["stable"]["trusted_proxies"].extend(migration.TARGETS)
-        self.assertEqual(migration.update_store(document), list(migration.TARGETS))
+        expected["data"]["stable"]["trusted_proxies"] = ["fd00::1/128", *migration.TARGETS]
+        self.assertTrue(migration.update_store(document))
         self.assertEqual(document, expected)
-        self.assertEqual(migration.update_store(document), [])
+        self.assertFalse(migration.update_store(document))
 
-    def test_existing_network_coverage_is_preserved(self):
+    def test_existing_valid_entries_are_preserved(self):
         document = fixture()
-        document["data"]["stable"]["trusted_proxies"].append("10.70.60.10/32")
-        self.assertEqual(migration.update_store(document), ["10.70.60.13/32"])
+        proxies = document["data"]["stable"]["trusted_proxies"]
+        valid = ["fd00::1/128", "192.168.1.154", "10.70.60.10",
+                 "10.70.60.13/32", "10.70.60.16/30"]
+        proxies.extend(valid[1:] + ["192.168.1.191"])
+        self.assertTrue(migration.update_store(document))
+        self.assertEqual(document["data"]["stable"]["trusted_proxies"],
+                         valid + ["10.70.60.12/32", "10.70.60.14/32", "10.70.60.15/32"])
 
     def test_refuses_pending_or_incompatible_store(self):
         for change in ("version", "pending", "migration", "forwarded", "invalid"):
@@ -65,14 +70,24 @@ class TrustedProxyMigrationTests(unittest.TestCase):
     def test_backup_and_marker_and_idempotency(self):
         with tempfile.TemporaryDirectory() as directory:
             storage = Path(directory) / "http"
-            original = json.dumps(fixture()).encode()
+            document = fixture()
+            document["data"]["stable"]["trusted_proxies"].extend(
+                ["10.70.60.10/32", "10.70.60.13/32"])
+            original = json.dumps(document).encode()
             storage.write_bytes(original)
+            storage.chmod(0o600)
+            previous_backup = storage.with_name("http.pre-vlan60-proxies")
+            previous_marker = storage.with_name("http.vlan60-proxies-applied")
+            previous_backup.write_bytes(b"v1 backup")
+            previous_marker.write_bytes(b"completed\n")
             migration.migrate(storage)
+            self.assertEqual(previous_backup.read_bytes(), b"v1 backup")
+            self.assertEqual(previous_marker.read_bytes(), b"completed\n")
             updated = storage.read_bytes()
-            self.assertEqual(storage.with_name("http.pre-vlan60-proxies").read_bytes(), original)
+            self.assertEqual(storage.with_name("http.pre-vlan60-proxies-v2").read_bytes(), original)
             self.assertEqual(storage.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(storage.with_name("http.pre-vlan60-proxies").stat().st_mode & 0o777, 0o600)
-            self.assertTrue(storage.with_name("http.vlan60-proxies-applied").exists())
+            self.assertEqual(storage.with_name("http.pre-vlan60-proxies-v2").stat().st_mode & 0o777, 0o600)
+            self.assertTrue(storage.with_name("http.vlan60-proxies-v2-applied").exists())
             migration.migrate(storage)
             self.assertEqual(storage.read_bytes(), updated)
 
@@ -83,15 +98,27 @@ class TrustedProxyMigrationTests(unittest.TestCase):
             document["data"]["pending"] = {}
             original = json.dumps(document).encode()
             storage.write_bytes(original)
+            storage.chmod(0o600)
             with self.assertRaises(ValueError):
                 migration.migrate(storage)
             self.assertEqual(storage.read_bytes(), original)
             self.assertEqual(list(Path(directory).iterdir()), [storage])
 
+    def test_missing_proxy_configuration_refuses_existing_store(self):
+        document = fixture()
+        del document["data"]["stable"]["trusted_proxies"]
+        with self.assertRaisesRegex(ValueError, "trusted proxy list"):
+            migration.update_store(document)
+
     def test_fresh_install_is_not_bootstrapped_or_modified(self):
         with tempfile.TemporaryDirectory() as directory:
             migration.migrate(Path(directory) / "http")
             self.assertEqual(list(Path(directory).iterdir()), [])
+        yaml = MODULE.with_name("configuration.yaml").read_text()
+        http = yaml.split("\nhttp:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("  use_x_forwarded_for: true", http.splitlines())
+        self.assertEqual([line.removeprefix("    - ") for line in http.splitlines()
+                          if line.startswith("    - ")], list(migration.TARGETS))
 
 
 if __name__ == "__main__":
