@@ -33,7 +33,7 @@ spec:
         - name: install-airtouch-timer-picker
           # Install the reviewed dashboard module from the generated ConfigMap
           # before Home Assistant starts serving /local assets.
-          image: alpine/git:v2.56.1@sha256:722ae3d0512ccb8e44e3385f97e1e5714300cc08948250181e9213711d4dd17e
+          image: alpine/git:v2.56.1@sha256:371569fd240529c7c94ab1be9f61900536a674b1645b463c7789db60c567cb3f
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -79,7 +79,7 @@ spec:
           # The custom component is not available through Home Assistant Core.
           # Pin both the installer image and source revision so component
           # upgrades are reviewed GitOps changes rather than mutable HACS pulls.
-          image: alpine/git:v2.56.1@sha256:722ae3d0512ccb8e44e3385f97e1e5714300cc08948250181e9213711d4dd17e
+          image: alpine/git:v2.56.1@sha256:371569fd240529c7c94ab1be9f61900536a674b1645b463c7789db60c567cb3f
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
@@ -148,7 +148,7 @@ spec:
           # Pirate Weather is a custom Home Assistant component. Pin the
           # release revision so upgrades are reviewed GitOps changes rather
           # than mutable HACS pulls.
-          image: alpine/git:v2.56.1@sha256:722ae3d0512ccb8e44e3385f97e1e5714300cc08948250181e9213711d4dd17e
+          image: alpine/git:v2.56.1@sha256:371569fd240529c7c94ab1be9f61900536a674b1645b463c7789db60c567cb3f
           imagePullPolicy: IfNotPresent
           command:
             - /bin/sh
