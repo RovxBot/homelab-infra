@@ -55,7 +55,7 @@ is_lan_ipv4() {
 }
 
 check_flux_kind() {
-  local namespace="$1" kind="$2" name ready names
+  local namespace="$1" kind="$2" name status ready suspend names
   names="$(kubectl -n "$namespace" get "$kind" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)"
   if [[ -z "$names" ]]; then
     note "no Flux $kind resources are installed."
@@ -63,8 +63,16 @@ check_flux_kind() {
   fi
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
-    ready="$(kubectl -n "$namespace" get "$kind" "$name" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
-    [[ "$ready" == "True" ]] && pass "Flux $namespace/$kind/$name is Ready." || fail "Flux $namespace/$kind/$name is not Ready."
+    status="$(kubectl -n "$namespace" get "$kind" "$name" \
+      -o jsonpath='{.spec.suspend}{"|"}{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+    IFS='|' read -r suspend ready <<< "$status"
+    if [[ "$suspend" == "true" ]]; then
+      note "Flux $namespace/$kind/$name is suspended."
+    elif [[ "$ready" == "True" ]]; then
+      pass "Flux $namespace/$kind/$name is Ready."
+    else
+      fail "Flux $namespace/$kind/$name is not Ready."
+    fi
   done <<< "$names"
 }
 
@@ -242,9 +250,16 @@ while IFS=$'\t' read -r node ready schedulable; do
     fail "Longhorn node $node is not Ready/Schedulable ($ready/$schedulable)."
   fi
 done <<< "$longhorn_nodes"
-volume_rows="$(kubectl -n longhorn-system get volumes.longhorn.io -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.robustness}{"\n"}{end}' 2>/dev/null || true)"
-unhealthy_volumes="$(awk '$2 != "healthy" {print $1 "=" $2}' <<< "$volume_rows")"
-[[ -z "$unhealthy_volumes" ]] && pass 'Every Longhorn volume is healthy.' || fail "Longhorn has non-healthy volumes: $unhealthy_volumes"
+volume_rows="$(kubectl -n longhorn-system get volumes.longhorn.io -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.status.state}{"\t"}{.status.robustness}{"\n"}{end}' 2>/dev/null || true)"
+unhealthy_volumes="$(awk 'NF && !($2 == "attached" && $3 == "healthy") &&
+  !($2 == "detached" && ($3 == "healthy" || $3 == "unknown")) {print $1 "=" $2 "/" $3}' <<< "$volume_rows")"
+if [[ -z "$volume_rows" ]]; then
+  fail 'Longhorn returned no volumes.'
+elif [[ -z "$unhealthy_volumes" ]]; then
+  pass 'Longhorn volumes are healthy attached or detached.'
+else
+  fail "Longhorn has unhealthy or transitioning volumes: $unhealthy_volumes"
+fi
 
 check_flux_kind flux-system kustomizations.kustomize.toolkit.fluxcd.io
 check_flux_kind kube-system helmreleases.helm.toolkit.fluxcd.io

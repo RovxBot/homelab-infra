@@ -79,7 +79,7 @@ This audit has Git scope. Validate workstation kubeconfig/Talos endpoints,
 router configuration, and runtime or UI-only settings separately.
 
 - Homepage now links Jellyfin via `10.70.60.17:32096` and Longhorn via
-  `10.70.60.10:30080`; its LAN host allowlist uses
+  `10.70.60.10:30080`. Its LAN host allowlist uses
   `10.70.60.10:30300`. The Gitea SSH clone address uses
   `10.70.60.10:30222`. Check reachability from the intended LAN/VPN
   client, including Gitea SSH advertisements and LAN HTTP on 30301.
@@ -120,7 +120,7 @@ router configuration, and runtime or UI-only settings separately.
 2. Check the existing recovery inventory. The Arch baseline from
    `~/.talos-upgrade-path` is
    `~/homelab-backups/talos-upgrade/20261228-162236`. The restoration
-   directory is selected by `~/.homelab-restoration-path`; its
+   directory is selected by `~/.homelab-restoration-path`. Its
    `original-replicas.tsv` and the original `shutdown-group*.tsv` are
    evidence of the prior scale recovery. The cutover snapshot pointer is
    `~/.control-plane-cutover-path`. Keep all recovery material private.
@@ -172,7 +172,7 @@ router configuration, and runtime or UI-only settings separately.
 5. Expected workload rolls from this diff are Home Assistant (Recreate),
    Homepage, the MCP Portal, and the Gitea chart workload on SSH config
    change. Validate these explicitly. StackRox's CIDR change updates policy
-   only; review its deployments and collectors without forcing a rollout.
+   only. Review its deployments and collectors in their current rollout.
    There is no Cloudflared, Music Assistant, Cilium, Longhorn or Tuppr pod
    template change in the PR.
 
