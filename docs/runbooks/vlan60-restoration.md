@@ -108,114 +108,176 @@ router configuration, and runtime or UI-only settings separately.
 
 ## Arch operator sequence
 
-1. Obtain explicit merge and restoration approval and green CI. Use a
-   checkout at the exact reviewed merge SHA. Keep unrelated main merges
-   paused during handback. Review the diff from the last production Flux
-   revision to the approved merge, including composed child roots, for
-   retired or new workloads, Jobs and schedules. Confirm the three
-   previously zero-scale workloads and intended suspension state.
-   The script works against the saved names and UIDs and does not recreate
-   missing resources or change workload replicas. Existing Flux desired
-   state will still be reconciled.
-2. Check the existing recovery inventory. The Arch baseline from
-   `~/.talos-upgrade-path` is
-   `~/homelab-backups/talos-upgrade/20261228-162236`. The restoration
-   directory is selected by `~/.homelab-restoration-path`. Its
-   `original-replicas.tsv` and the original `shutdown-group*.tsv` are
-   evidence of the prior scale recovery. The cutover snapshot pointer is
-   `~/.control-plane-cutover-path`. Keep all recovery material private.
-   The script reads `flux-kustomizations.json`, `flux-helmreleases.json`,
-   and `workloads.json` for original suspension and zero replicas.
-   It never replays saved manifests or runs a new backup.
-3. Confirm API readiness, the three etcd members and their common leader,
-   and the live node, Cilium, kube-proxy, Longhorn and Tuppr safety gates.
-   Confirm root and app reconciliation and CronJobs are still frozen. Keep
-   administrative access independent of the in-cluster MCP Portal.
+Obtain merge and handback approval and green CI. Pause unrelated merges and
+other operators' Flux and CronJob writes for the handback. Review the
+production diff from the last applied Flux revision to the approved merge,
+including Kustomization inventories and Helm chart manifests for removed
+resources, namespace deletion, Jobs and schedules. Confirm each of the three
+original zero-scale workloads. Confirm no Helm hook, controller or external
+schedule can reassert their scale or a frozen schedule during restoration.
+The handback models direct Flux ownership, including all inventoried
+CronJobs. Review native Longhorn recurring schedules separately.
 
-   ```bash
-   k() { kubectl --context entra@homelab --request-timeout=30s "$@"; }
-   k --server=https://10.70.60.5:6443 get --raw=/readyz
-   k get nodes -o wide
-   for node in 10.70.60.10 10.70.60.12 10.70.60.13; do
-     talosctl -e "$node" -n "$node" etcd status
-   done
-   k -n kube-system get ds cilium kube-proxy
-   k -n longhorn-system get ds longhorn-manager
-   k -n longhorn-system get volumes.longhorn.io
-   k get kustomizations,helmreleases,cronjobs -A
-   k get talosupgrades,kubernetesupgrades
-   k -n system-upgrade get networkpolicy tuppr-default-deny
-   k -n system-upgrade get jobs
-   ```
+Run from the approved merge checkout on Arch with kubectl access, Python
+with PyYAML, and Kustomize. Use the workstation's synchronized clock.
 
-4. Run the reviewable [Arch shell script](../../ops/vlan60/restore-flux.sh)
-   from the exact reviewed checkout. Replace the placeholder with the merge
-   SHA. `plan` is offline and emits the saved restoration order. The
-   `flux` phase holds the original zero-scale objects and suspended
-   resources, parks Tuppr's Kustomization and HelmRelease and holds every
-   inventoried CronJob before releasing the root. A resource-level
-   `kustomize.toolkit.fluxcd.io/reconcile: disabled` hold prevents the
-   parent from reasserting their desired specs. Active HelmReleases are
-   resumed with their parents, and Kustomizations follow the saved Flux
-   dependency order with exact revision and readiness checks. If it stops,
-   inspect the named resource and keep remaining gates closed. A new run
-   of the Flux phase requires the root to be suspended again. Review and
-   account for any missing or replaced workload against Git and the
-   inventory.
+```bash
+git fetch origin main
+REV='<approved 40-character merge SHA>'
+git worktree add --detach "../vlan60-handback-${REV:0:12}" "$REV"
+cd "../vlan60-handback-${REV:0:12}"
+python3 -c 'import yaml'
+kustomize version
+k() { kubectl --context entra@homelab --request-timeout=30s "$@"; }
+bash ops/vlan60/restore-flux.sh "$REV" plan
+```
 
-   ```bash
-   REV='REPLACE_WITH_APPROVED_MERGE_SHA'
-   bash ops/vlan60/restore-flux.sh "$REV" plan
-   bash ops/vlan60/restore-flux.sh "$REV" flux
-   ```
+The script reads `flux-kustomizations.json`, `flux-helmreleases.json` and
+`workloads.json` from `~/.talos-upgrade-path`. Its lock and
+`vlan60-flux-handback.json` checkpoint live under `~/.homelab-restoration-path`.
+Keep the original inventory, cutover evidence and checkpoint private. Use the
+same directory, checkout and SHA when retrying. The plan prints each
+Kustomization's owning Flux object and `dependsOn` edges, its HelmReleases,
+the CronJob baseline and explicit Tuppr deviations.
 
-5. Expected workload rolls from this diff are Home Assistant (Recreate),
-   Homepage, the MCP Portal, and the Gitea chart workload on SSH config
-   change. Validate these explicitly. StackRox's CIDR change updates policy
-   only. Review its deployments and collectors in their current rollout.
-   There is no Cloudflared, Music Assistant, Cilium, Longhorn or Tuppr pod
-   template change in the PR.
+Confirm that independent administration, API and etcd quorum, Cilium and
+kube-proxy, and Longhorn are healthy. Verify the approved source artifact
+before releasing any holds. The source-controller normally fetches main
+during the freeze. If it does not serve the approved artifact, inspect its
+suspension and status before changing anything.
 
-   ```bash
-   k -n home-assistant rollout status deploy/home-assistant --timeout=5m
-   k -n home-assistant logs deploy/home-assistant -c migrate-vlan60-proxies
-   k -n homepage rollout status deploy/homepage --timeout=5m
-   k -n gitea get deploy,statefulset,pods
-   k -n diagnostics-pilot rollout status deploy/kubernetes-mcp-portal --timeout=5m
-   k -n stackrox get deployments,daemonsets
-   k -n music-assistant get endpointslices -l kubernetes.io/service-name=music-assistant
-   curl -fsS --max-time 15 -o /dev/null -w '%{http_code}\n' https://home.cooked.beer/
-   ```
+```bash
+k --server=https://10.70.60.5:6443 get --raw=/readyz
+k get nodes -o wide
+for node in 10.70.60.10 10.70.60.12 10.70.60.13; do
+  talosctl -e "$node" -n "$node" etcd status
+done
+k -n kube-system get ds cilium kube-proxy
+k -n longhorn-system get ds longhorn-manager
+k -n longhorn-system get volumes.longhorn.io -o json |
+  jq -e '[.items[] | [.status.state,.status.robustness]] as $v |
+    ($v | length) == 47 and
+    ([$v[] | select(.[0]=="attached" and .[1]=="healthy")] | length) == 39 and
+    ([$v[] | select(.[0]=="detached")] | length) == 8 and
+    all($v[]; .[1] != "degraded" and .[1] != "faulted")'
+k get kustomizations,helmreleases,cronjobs -A
+k get talosupgrades,kubernetesupgrades
+k -n system-upgrade get jobs
+k -n flux-system get gitrepository flux-system -o jsonpath='{.status.artifact.revision}{"
+"}'
+```
 
-   Check HA through an authenticated browser as well. Review MCP Portal
-   readiness and Entra tier access with existing diagnostics. Complete the
-   Music Assistant UI procedure and application checks above.
+With the freeze still in place, run:
 
-6. Compare each originally active CronJob's schedule, timezone, current
-   `status.lastScheduleTime`, and `spec.startingDeadlineSeconds` against
-   the freeze window. Unsuspending can immediately start work missed during
-   the freeze, especially with no deadline. Release each named CronJob
-   only after the owner approves the next or catch-up execution. Hold any
-   maintenance or backup schedule whose recovery gate remains open, even
-   if it was active before. The command restores only an originally active
-   saved object with the same UID. Keep originally suspended jobs
-   suspended. Use `verify` after all authorised schedules have returned to
-   their saved states. It will report any deferred schedule as a difference.
+```bash
+bash ops/vlan60/restore-flux.sh "$REV" flux
+bash ops/vlan60/restore-flux.sh "$REV" verify
+```
 
-   ```bash
-   k get cronjobs -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,SCHEDULE:.spec.schedule,TZ:.spec.timeZone,LAST:.status.lastScheduleTime,DEADLINE:.spec.startingDeadlineSeconds,SUSPENDED:.spec.suspend'
-   read -r -p "Approved namespace/cronjob: " TARGET
-   bash ops/vlan60/restore-flux.sh "$REV" cronjobs "$TARGET"
-   bash ops/vlan60/restore-flux.sh "$REV" verify
-   ```
+The handback checks the saved identities and live ownership against the exact
+Git render before writing. It records the holds it adds, protects all
+inventoried child Kustomizations and HelmReleases, protects CronJobs and
+Git-managed zero-scale workloads, and parks Tuppr. Only then does it release
+the root. Each Kustomization waits for its owner and `dependsOn` prerequisites
+to be Ready at the approved revision. The stage exposes only its own active
+HelmReleases to the owner. Their suspension stays in place until the owner
+applies Git or explicitly reasserts its approved active spec in that stage.
+The handback verifies the HelmReleases and Kustomization before advancing.
+It removes holds only when Git preserves the approved state. It reports the
+retained holds, including Tuppr's HelmRelease and deferred schedules.
 
-7. Inventory the remaining holds and remove only restoration-added holds
-   whose reviewed Git explicitly preserves the original suspension or zero
-   replicas. Review existing annotations before removing any. Keep Tuppr's
-   Kustomization and its HelmRelease suspended. Keep the failed Kubernetes
-   upgrade record and completed Talos records, and check for unexpected
-   Jobs. Record the final Flux revision, counts, app checks and each
-   intentionally deferred schedule in the acceptance record.
+Flux v2.9.0's pinned kustomize-controller v1.9.1 [excludes held objects from
+SSA and its owner-scoped inventory deletion](https://github.com/fluxcd/kustomize-controller/blob/v1.9.1/internal/controller/kustomization_controller.go),
+skips them in implicit health checks, and publishes its health check phase
+after apply and prune. The handback uses that phase to avoid deadlock when
+a Kustomization waits on Helm. `spec.suspend` is the controller gate for the
+held Flux objects. A Kustomize hold only covers the Kustomize owner's direct
+writes and pruning of that object. Keep the separate review for namespace
+cascades, Helm hooks, Helm pruning and other controllers. The approved root
+already declares Tuppr suspended, including when its Kustomization is absent
+from the saved inventory. The existing Tuppr HelmRelease must be present.
+Keep both suspended. The script checks the failed Kubernetes plan, both
+completed Talos records and terminal upgrade Jobs.
+
+If a run stops, inspect the last stage, artifact and named objects read-only.
+Keep the remaining holds in place. Resolve the discrepancy and rerun
+`flux` with the same checkpoint and SHA. The checkpoint records the active
+stage before releasing it and supports interruption with the root already
+active. A replaced UID, changed graph, unexpected controller or CronJob, or
+lost hold requires review.
+
+## Restore schedules individually
+
+List names, schedules, timezones, last observed slots and current deadlines.
+For each originally active CronJob, obtain approval for its **next regular
+execution**. Keep backups and maintenance deferred until their independent
+gates are met. Leave originally suspended jobs, including WotLK schedules,
+suspended. Longhorn native RecurringJobs follow their separate procedure.
+
+```bash
+k get cronjobs -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,SCHEDULE:.spec.schedule,TZ:.spec.timeZone,LAST:.status.lastScheduleTime,DEADLINE:.spec.startingDeadlineSeconds,SUSPENDED:.spec.suspend'
+read -r -p "Approved namespace/cronjob: " TARGET
+NS=${TARGET%/*}
+NAME=${TARGET#*/}
+k -n "$NS" get cronjob "$NAME" -o json |
+  jq '{schedule:.spec.schedule,zone:.spec.timeZone,last:.status.lastScheduleTime,deadline:.spec.startingDeadlineSeconds,active:.status.active}'
+read -r -p "Most recent scheduled slot in UTC (YYYY-MM-DDTHH:MM:SSZ): " PREVIOUS
+read -r -p "Next approved scheduled slot in UTC (YYYY-MM-DDTHH:MM:SSZ): " NEXT
+bash ops/vlan60/restore-flux.sh "$REV" cron-start "$TARGET" "$PREVIOUS" "$NEXT"
+```
+
+Calculate the two consecutive slots from the live cron expression and its
+timezone. For an empty timezone, verify the kube-controller-manager's timezone
+before calculating. Use the most recent **scheduled** slot even if its Job
+was missed. Arm the schedule well between those slots. The script checks the
+time window and sets a temporary deadline of at most 30 seconds in the same
+write that unsuspends the job. The old slot is outside that window. Keep the
+Flux hold while the temporary deadline applies. Kubernetes v1.35 otherwise
+[considers suspended executions missed](https://v1-35.docs.kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
+
+At the approved slot, observe `lastScheduleTime` advance. Complete handback
+within 50 seconds of the latest reviewed regular slot, using the timestamp
+actually reported by the controller. The command restores the original
+deadline, including an unset deadline, and removes only its own hold.
+If the next slot is missed or the finish window expires, keep the temporary
+deadline and review the next regular slot before trying again. `verify`
+reports deferred and armed schedules separately from drift.
+
+```bash
+k -n "$NS" get cronjob "$NAME" -w -o custom-columns='NAME:.metadata.name,LAST:.status.lastScheduleTime'
+# Stop the watch after the approved run is recorded.
+LATEST=$(k -n "$NS" get cronjob "$NAME" -o jsonpath='{.status.lastScheduleTime}')
+bash ops/vlan60/restore-flux.sh "$REV" cron-finish "$TARGET" "$LATEST"
+bash ops/vlan60/restore-flux.sh "$REV" verify
+```
+
+## Validate cluster health
+
+Repeat the API, node, etcd, Cilium, Longhorn and Tuppr checks above. Expect
+Home Assistant (Recreate), Homepage, the Kubernetes MCP Portal and Gitea to
+roll from this diff. StackRox's change takes effect as network policy.
+Check the existing Gitea/Zabbix/Kubernetes MCP tools with approved read-only
+access. Use the application procedures for Music Assistant and HA.
+
+```bash
+k -n home-assistant rollout status deploy/home-assistant --timeout=5m
+k -n home-assistant logs deploy/home-assistant -c migrate-vlan60-proxies
+k -n homepage rollout status deploy/homepage --timeout=5m
+k -n gitea get deployments,statefulsets,pods
+k -n diagnostics-pilot rollout status deploy/kubernetes-mcp-portal --timeout=5m
+k -n stackrox get deployments,daemonsets
+k -n music-assistant get svc music-assistant
+k -n music-assistant get endpointslices -l kubernetes.io/service-name=music-assistant
+curl -fsS --max-time 15 -o /dev/null -w '%{http_code}\n' https://home.cooked.beer/
+curl -fsS --max-time 15 -o /dev/null -w '%{http_code}\n' http://10.70.60.17:32096/
+curl -fsS --max-time 15 -o /dev/null -w '%{http_code}\n' https://jellyfin.cooked.beer/
+bash ops/vlan60/restore-flux.sh "$REV" verify
+```
+
+Check HA through an authenticated browser, the supported Music Assistant
+integration and Cast playback, and Gitea's LAN/web and SSH access. Record
+the applied Flux revision, app health and each intentionally deferred
+schedule. Shared internal HTTPS is tracked separately in [#2812](https://github.com/RovxBot/homelab-infra/issues/2812).
 
 ## Recovery if reconciliation fails
 
