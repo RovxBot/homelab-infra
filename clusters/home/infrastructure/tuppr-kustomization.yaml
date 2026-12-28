@@ -16,5 +16,6 @@ spec:
     - name: cilium
   sourceRef:
     kind: GitRepository
-    name: flux-system
+    name: tuppr
+    namespace: flux-system
   wait: true
