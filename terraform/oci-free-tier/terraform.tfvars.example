@@ -62,5 +62,7 @@ matrix_acme_email    = "ops@example.com"
 #
 # [Peer]
 # PublicKey = ...
-# AllowedIPs = 10.77.0.2/32
+# AllowedIPs = 10.77.0.2/32, 192.168.1.197/32, 192.168.1.47/32, 10.70.60.17/32, 10.70.60.14/32
+# Preserve legacy routes until real WotLK login and approved retirement.
+# Restore the separate admin peer using the documented systemd drop-in.
 # EOT
