@@ -229,9 +229,11 @@ bash ops/vlan60/restore-flux.sh "$REV" cron-start "$TARGET" "$PREVIOUS" "$NEXT"
 Calculate the two consecutive slots from the live cron expression and its
 timezone. For an empty timezone, verify the kube-controller-manager's timezone
 before calculating. Use the most recent **scheduled** slot even if its Job
-was missed. Arm the schedule well between those slots. The script checks the
-time window and sets a temporary deadline of at most 30 seconds in the same
-write that unsuspends the job. The old slot is outside that window. Keep the
+was missed. Arm the schedule well between those slots, between seconds 20
+and 34 of a UTC minute. The script checks the time window and sets a temporary
+deadline of at most 15 seconds in the same write that unsuspends the job.
+That window excludes missed slots for the five-field cron schedules in this
+inventory. Keep the
 Flux hold while the temporary deadline applies. Kubernetes v1.35 otherwise
 [considers suspended executions missed](https://v1-35.docs.kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/).
 

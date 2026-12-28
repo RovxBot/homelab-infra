@@ -26,7 +26,7 @@ TUPPR = {TUPPR_KS, TUPPR_HR}
 CONTROL = {"Kustomization", "HelmRelease", "CronJob"}
 SCALED = {"Deployment", "StatefulSet"}
 WORKLOAD = SCALED | {"DaemonSet"}
-DEADLINE = 30
+DEADLINE = 15
 
 RESOURCES = {
     "Kustomization": "kustomizations.kustomize.toolkit.fluxcd.io",
@@ -302,8 +302,10 @@ class Handback:
         for key, saved in self.saved.items():
             if saved["kind"] in CONTROL:
                 require(key in live, f"Missing saved control object: {key}")
+            if saved["kind"] in WORKLOAD and key in live:
+                require(uid(live[key]) == uid(saved), f"Replaced saved workload: {key}")
             if saved["kind"] in SCALED and spec(saved).get("replicas", 1) == 0:
-                require(key in live and uid(live[key]) == uid(saved) and spec(live[key]).get("replicas") == 0,
+                require(key in live and spec(live[key]).get("replicas") == 0,
                         f"Originally zero-scale workload drift: {key}")
                 desired_owner = self.owners.get(key)
                 require(owner(live[key]) == desired_owner, f"Changed zero-scale ownership: {key}")
@@ -394,11 +396,15 @@ class Handback:
             expected_absent = added and record["released"]
             require((not has_hold if expected_absent else has_hold or (added and releasing)), f"Hold drift: {key}")
             if kind in CONTROL:
-                active = key in done or (kind == "HelmRelease" and not self.expected_suspension(key)
-                                         and self.owners.get(key) in done)
-                active = active or bool(cron) or staged
-                require(active or suspended(live[key]), f"Premature activation: {key}")
-        require(self.state["done"] or started == ROOT_KS or suspended(live[ROOT_KS]), "Root resumed early")
+                complete = key in done or (kind == "HelmRelease" and not self.expected_suspension(key)
+                                           and self.owners.get(key) in done)
+                if complete:
+                    require(not suspended(live[key]), f"Completed stage was suspended: {key}")
+                require(complete or cron or staged or suspended(live[key]), f"Premature activation: {key}")
+        if ROOT_KS in done:
+            require(not suspended(live[ROOT_KS]), "Root was suspended after restoration")
+        else:
+            require(started == ROOT_KS or suspended(live[ROOT_KS]), "Root resumed early")
         if TUPPR_KS in live:
             require(suspended(live[TUPPR_KS]), "Tuppr Kustomization is active")
 
@@ -539,7 +545,10 @@ class Handback:
         require(key in self.saved and not self.expected_suspension(key), f"Schedule was not originally active: {key}")
         obj = self.current(key)
         require(not obj.get("status", {}).get("active"), f"An existing Job is active: {key}")
+        require(len(spec(obj)["schedule"].split()) == 5,
+                f"Only standard five-field CronJob schedules are qualified: {key}")
         old = spec(obj).get("startingDeadlineSeconds")
+        require(old is None or old >= 10, f"CronJob deadline below 10 seconds requires separate review: {key}")
         entry = self.state["cron"].get(key)
         if entry is None:
             entry = {"phase": "starting", "next": following, "previous": previous,
@@ -549,8 +558,11 @@ class Handback:
         if suspended(obj):
             now = datetime.now(timezone.utc)
             margin = timedelta(seconds=entry["deadline"] + 5)
-            require(timestamp(previous) + margin < now < timestamp(following) - timedelta(seconds=35),
+            require(timestamp(previous) + margin < now < timestamp(following) - timedelta(seconds=25),
                     "Outside the approved between-schedules window")
+            # The current inventory uses minute-based cron. Even an incorrectly
+            # entered previous slot cannot make a missed minute eligible here.
+            require(20 <= now.second <= 34, "Arm between seconds 20 and 34 of a UTC minute")
             last = obj.get("status", {}).get("lastScheduleTime")
             require(not last or timestamp(last) <= timestamp(previous), f"Schedule advanced: {key}")
             self.state["cron"][key] = entry
@@ -622,11 +634,14 @@ def main():
         for key in stages:
             print(f"{key} owner={owners[key]} dependsOn={','.join(sorted(dependencies(desired[key])))}"
                   f" HelmReleases={','.join(releases[key])}")
+            for release in releases[key]:
+                print(f"  {release} dependsOn={','.join(sorted(dependencies(desired[release])))}")
         for key in sorted(TUPPR):
             print(f"Intentional suspension: {key}, saved={suspended(saved[key]) if key in saved else 'absent'}")
         for key, obj in sorted(saved.items()):
             if obj["kind"] == "CronJob":
-                print(f"CronJob: {key}, saved suspend={suspended(obj)}, deferred until reviewed")
+                state = "originally suspended" if suspended(obj) else "deferred until reviewed"
+                print(f"CronJob: {key}, {state}")
         return
     restore_dir = os.environ.get("VLAN60_RESTORATION") or (home / ".homelab-restoration-path").read_text().strip()
     path = Path(restore_dir).resolve()

@@ -1,5 +1,6 @@
 """Exercise the handback state machine with a Flux ownership model."""
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -81,7 +82,11 @@ class ControllerModel:
             else:
                 ann[label] = value
         if fields:
-            obj["spec"].update(fields)
+            for field, value in fields.items():
+                if value is None:
+                    obj["spec"].pop(field, None)
+                else:
+                    obj["spec"][field] = value
         self.events.append((key, fields, annotation))
         self.reconcile()
 
@@ -201,6 +206,25 @@ class HandbackTests(unittest.TestCase):
         model.live[CRON]["metadata"]["uid"] = "new"
         with self.assertRaisesRegex(flux.Stop, "Replaced"):
             handback().restore()
+
+    def test_cron_armed_then_finish_restores_absent_deadline(self):
+        model, handback = self.harness()
+        handback().restore()
+        previous, following = "2026-12-28T10:25:00Z", "2026-12-28T11:25:00Z"
+        with patch.object(flux, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = flux.timestamp("2026-12-28T11:00:24Z")
+            handback().cron_start(CRON, previous, following)
+        cron = model.live[CRON]
+        self.assertFalse(flux.suspended(cron))
+        self.assertEqual(flux.spec(cron)["startingDeadlineSeconds"], 15)
+        self.assertEqual(flux.annotations(cron)[flux.RECONCILE], "disabled")
+        cron["status"] = {"lastScheduleTime": following}
+        with patch.object(flux, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = flux.timestamp("2026-12-28T11:25:08Z")
+            handback().cron_finish(CRON, following)
+        self.assertNotIn("startingDeadlineSeconds", flux.spec(cron))
+        self.assertNotIn(flux.RECONCILE, flux.annotations(cron))
+        handback().verify()
 
     def test_out_of_window_catchup_is_rejected(self):
         model, handback = self.harness()
