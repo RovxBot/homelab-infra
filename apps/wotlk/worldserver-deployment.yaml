@@ -257,7 +257,7 @@ spec:
             - name: world
               containerPort: 8085
               hostPort: 8085
-              hostIP: 192.168.1.47
+              hostIP: 10.70.60.14
               protocol: TCP
             - name: soap
               # No hostPort: this administrative interface is service-only.
