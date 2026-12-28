@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from reconcile_wireguard_edge_routes import reconcile
+
 
 def decrypt_secret(secret_path: Path) -> dict:
     result = subprocess.run(
@@ -43,7 +45,7 @@ def main() -> int:
 
     secret_doc = decrypt_secret(secret_path)
     terraform_vars = {
-        "wireguard_peer_config": extract_wireguard_peer_config(secret_doc),
+        "wireguard_peer_config": reconcile(extract_wireguard_peer_config(secret_doc)),
     }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
