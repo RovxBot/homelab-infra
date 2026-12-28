@@ -105,9 +105,9 @@ spec:
                 - name: REALM_ADDRESS
                   value: "grim.cooked.beer"
                 - name: REALM_LOCAL_ADDRESS
-                  value: "192.168.1.47"
+                  value: "10.70.60.14"
                 - name: REALM_LOCAL_SUBNET
-                  value: "255.255.255.0"
+                  value: "255.255.255.224"
                 - name: REALM_WORLD_PORT
                   value: "8443"
                 - name: REALM_FLAG
