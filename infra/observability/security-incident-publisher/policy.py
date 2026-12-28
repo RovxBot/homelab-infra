@@ -17,7 +17,7 @@ IGNORED_SCOPE_KINDS = {"Pod", "ReplicaSet", "Job"}
 IGNORED_POLICIES = {"platform-flux-guardrails"}
 EXCLUDE_NAMESPACE_RE = re.compile(r"^(flux-system|kube-.*|kyverno|sops)$")
 EXCEPTIONS = {"chart-managed-workloads", "gpu-operator-workloads", "home-assistant",
-              "internal-ingress", "mutable-image-tags", "privileged-namespaces", "music-assistant"}
+              "mutable-image-tags", "privileged-namespaces", "music-assistant"}
 
 WARNING_DAYS = 14
 IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
@@ -253,7 +253,6 @@ EXCEPTION_GUIDANCE = {
     "chart-managed-workloads": "Review the chart values for owner labels, resource requests/limits and probes. Narrow the exception to only the settings the chart cannot support.",
     "gpu-operator-workloads": "Review the GPU Operator and device-discovery hardware-access requirements. Preserve necessary host access; narrow unrelated exceptions only after device and workload tests.",
     "home-assistant": "Review the host networking and runtime-hardening requirements for LAN discovery. Test discovery and device connectivity before removing an exception.",
-    "internal-ingress": "Verify the private TCP 443 listener still needs host networking. Check that the dedicated Pod guard restricts the listener and test household access and denied sources before changing the exception.",
     "music-assistant": "Review whether Google Cast still needs LAN multicast and host networking. Verify the dedicated Pod guard and test playback before narrowing or removing the exception.",
     "mutable-image-tags": "Check whether affected workloads can use immutable digest pins and reviewed image updates instead of mutable tags.",
     "privileged-namespaces": "Review the storage, networking and game-workload host access requirements individually. Do not remove necessary privileges without compatibility tests.",
