@@ -456,7 +456,7 @@ spec:
             - type: github
         - name: wotlk-authserver
           group: internal
-          url: tcp://192.168.1.197:3724
+          url: tcp://10.70.60.17:3724
           interval: 1m
           conditions:
             - "[CONNECTED] == true"
@@ -464,7 +464,7 @@ spec:
             - type: github
         - name: wotlk-worldserver
           group: internal
-          url: tcp://192.168.1.47:8085
+          url: tcp://10.70.60.14:8085
           interval: 1m
           conditions:
             - "[CONNECTED] == true"

@@ -593,8 +593,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                 {'ipBlock': {'cidr': '10.77.0.0/24'}},
                 pod_peer({'app': 'wireguard-client'}, 'wireguard'), GATUS]
         for app, port, host in (
-                ('wotlk-authserver', 3724, '192.168.1.197'),
-                ('wotlk-worldserver', 8085, '192.168.1.47')):
+                ('wotlk-authserver', 3724, '10.70.60.17'),
+                ('wotlk-worldserver', 8085, '10.70.60.14')):
             deploy, = documents(f'apps/wotlk/{app.removeprefix("wotlk-")}-deployment.yaml')
             pod = deploy['spec']['template']['spec']
             self.assertFalse(pod.get('hostNetwork', False))
@@ -610,6 +610,17 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
         self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
+
+    def test_realm_jobs_use_kubernetes_vlan_address(self):
+        for filename in ('realm-upsert', 'db-bootstrap'):
+            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
+            containers = job['spec']['jobTemplate']['spec']['template']['spec']['containers']
+            env = {entry['name']: entry.get('value')
+                   for container in containers for entry in container.get('env', [])}
+            self.assertEqual(env['REALM_LOCAL_ADDRESS'], '10.70.60.14')
+            self.assertEqual(env['REALM_LOCAL_SUBNET'], '255.255.255.224')
+            self.assertEqual(env['REALM_ADDRESS'], 'grim.cooked.beer')
+            self.assertEqual(env['REALM_WORLD_PORT'], '8443')
 
     def test_production_mysql_is_the_only_rendered_wotlk_policy(self):
         owner, = documents('clusters/home/apps/wotlk-kustomization.yaml')
