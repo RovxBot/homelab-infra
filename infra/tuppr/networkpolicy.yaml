@@ -1,0 +1,99 @@
+# No external ingress, cluster-wide node/port or registry allow.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tuppr-controller
+  namespace: system-upgrade
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab.cooked.beer/tuppr-role: controller
+      io.cilium.k8s.policy.serviceaccount: tuppr
+  ingress:
+    - fromEntities: [host]
+      toPorts:
+        - ports: [{port: "8081", protocol: TCP}]
+    # kube-apiserver may be represented by a host identity with legacy routing.
+    - fromEntities: [kube-apiserver, host, remote-node]
+      toPorts:
+        - ports: [{port: "9443", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: UDP}, {port: "53", protocol: TCP}]
+          rules:
+            dns:
+              - matchPattern: "*"
+    - toEntities: [kube-apiserver]
+      toPorts:
+        - ports: [{port: "6443", protocol: TCP}]
+    # Node IPs may be classified as host/remote-node, not CIDR. Limit the
+    # privileged path to the Talos API port; these entities are cluster nodes.
+    - toEntities: [host, remote-node, kube-apiserver]
+      toPorts:
+        - ports: [{port: "50000", protocol: TCP}]
+    - toCIDR:
+        - 10.70.60.10/32
+        - 10.70.60.12/32
+        - 10.70.60.13/32
+        - 10.70.60.14/32
+        - 10.70.60.15/32
+        - 10.70.60.16/32
+        - 10.70.60.17/32
+        - 10.70.60.18/32
+        - 192.168.1.190/32
+        - 192.168.1.191/32
+        - 192.168.1.193/32
+      toPorts:
+        - ports: [{port: "50000", protocol: TCP}]
+    - toFQDNs:
+        - matchName: factory.talos.dev
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tuppr-upgrade-jobs
+  namespace: system-upgrade
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab.cooked.beer/tuppr-role: upgrade
+      app.kubernetes.io/part-of: tuppr
+  ingress: []
+  egress:
+    - toEntities: [host, remote-node, kube-apiserver]
+      toPorts:
+        - ports: [{port: "50000", protocol: TCP}]
+    - toCIDR:
+        - 10.70.60.10/32
+        - 10.70.60.12/32
+        - 10.70.60.13/32
+        - 10.70.60.14/32
+        - 10.70.60.15/32
+        - 10.70.60.16/32
+        - 10.70.60.17/32
+        - 10.70.60.18/32
+        - 192.168.1.190/32
+        - 192.168.1.191/32
+        - 192.168.1.193/32
+      toPorts:
+        - ports: [{port: "50000", protocol: TCP}]
+---
+# Even unlabelled workloads in this privileged namespace are isolated.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: tuppr-default-deny
+  namespace: system-upgrade
+spec:
+  endpointSelector: {}
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress: []
+  egress: []

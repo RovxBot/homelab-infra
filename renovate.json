@@ -104,6 +104,16 @@
       "matchStrings": [
         "repository: (?<depName>quay\\.io/jetstack/cert-manager-[a-z]+)\\n[ ]+tag: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n[ ]+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
       ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^infra\\/tuppr\\/ocirepository\\.yaml$/"
+      ],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "# renovate: datasource=docker depName=(?<depName>\\S+)\\s+tag: \"(?<currentValue>[^\"]+)\"\\s+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "schedule": [
@@ -674,6 +684,34 @@
       ],
       "matchDepNames": [
         "registry.k8s.io/kube-state-metrics/kube-state-metrics"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Tuppr chart and digest require separate approval; never update staged plans automatically.",
+      "matchFileNames": [
+        "infra/tuppr/**"
+      ],
+      "groupName": "tuppr controller",
+      "groupSlug": "tuppr-controller",
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Scoped regex manager owns Tuppr OCI tag and digest together.",
+      "matchManagers": [
+        "flux"
+      ],
+      "matchFileNames": [
+        "infra/tuppr/ocirepository.yaml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Upgrade plans are explicitly approved maintenance inputs, never Renovate targets.",
+      "matchFileNames": [
+        "ops/tuppr/stage2/**"
       ],
       "enabled": false
     }
