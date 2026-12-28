@@ -183,7 +183,7 @@ class ProductionDiscoveryTests(unittest.TestCase):
              "metadata": {"name": "tuppr", "namespace": "flux-system"},
              "spec": {"interval": "10m",
                       "url": "https://github.com/RovxBot/homelab-infra.git",
-                      "ref": {"branch": "main"}, "secretRef": {"name": "flux-system"}}},
+                      "ref": {"branch": "main"}}},
         ])
         graph["infra/cilium"] = [MARKER]
         graph["infra/tuppr"] = [MARKER]
@@ -198,6 +198,7 @@ class ProductionDiscoveryTests(unittest.TestCase):
         for change in (
             {"url": "https://example.invalid/other.git"},
             {"ref": {"branch": "unreviewed"}},
+            {"secretRef": {"name": "flux-system"}},
             {"secretRef": {"name": "other"}},
             {"ignore": "infra/tuppr"},
             {"include": [{"repository": {"name": "other"}}]},
