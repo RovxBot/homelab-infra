@@ -1,0 +1,10 @@
+# REVIEW TEMPLATE ONLY: merge with, never replace, existing roles/namespaces.
+# Apply through the existing per-node backed-up Talos configuration workflow.
+machine:
+  features:
+    kubernetesTalosAPIAccess:
+      enabled: true
+      allowedRoles:
+        - os:admin
+      allowedKubernetesNamespaces:
+        - system-upgrade
