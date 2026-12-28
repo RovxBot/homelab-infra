@@ -1,5 +1,6 @@
 # REVIEW TEMPLATE ONLY: merge with, never replace, existing roles/namespaces.
-# Apply through the existing per-node backed-up Talos configuration workflow.
+# Apply only to control-plane nodes (metal0, metal2, metal3), one at a time,
+# through the existing backed-up Talos configuration workflow. Never apply to workers.
 machine:
   features:
     kubernetesTalosAPIAccess:

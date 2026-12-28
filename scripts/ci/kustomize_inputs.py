@@ -106,7 +106,7 @@ def production_entries(root, rendered=None):
     queue = list(root_docs)
     # This one independent source is intentionally equivalent to the existing
     # main-branch artifact. Never render arbitrary external/alternate sources
-    # from the local tree or permit another owner to use this credential path.
+    # from the local tree or permit another owner to use this independent source.
     tuppr_sources = [
         doc for doc in root_docs
         if doc.get("kind") == "GitRepository"
@@ -139,7 +139,6 @@ def production_entries(root, rendered=None):
                 "interval": "10m",
                 "url": "https://github.com/RovxBot/homelab-infra.git",
                 "ref": {"branch": "main"},
-                "secretRef": {"name": "flux-system"},
             }
             if (path != "infra/tuppr"
                     or source != {"kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}

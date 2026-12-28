@@ -26,6 +26,30 @@ def load(path):
     return yaml.safe_load(path.read_text())
 
 
+def check_network_policies(docs):
+    expected = {
+        "tuppr-default-deny": ("networking.k8s.io/v1", "NetworkPolicy"),
+        "tuppr-controller": ("cilium.io/v2", "CiliumNetworkPolicy"),
+        "tuppr-upgrade-jobs": ("cilium.io/v2", "CiliumNetworkPolicy"),
+    }
+    assert len(docs) == len(expected)
+    by_name = {doc["metadata"]["name"]: doc for doc in docs}
+    assert set(by_name) == set(expected)
+    for name, (api, kind) in expected.items():
+        doc = by_name[name]
+        assert doc["apiVersion"] == api and doc["kind"] == kind
+        assert doc["metadata"]["namespace"] == "system-upgrade"
+    assert by_name["tuppr-default-deny"]["spec"] == {
+        "podSelector": {}, "policyTypes": ["Ingress", "Egress"],
+        "ingress": [], "egress": [],
+    }
+    for name in ("tuppr-controller", "tuppr-upgrade-jobs"):
+        spec = by_name[name]["spec"]
+        assert spec["endpointSelector"]["matchLabels"]
+        assert spec["ingress"] or spec["egress"]
+        assert not ({"ingressDeny", "egressDeny", "enableDefaultDeny"} & spec.keys())
+
+
 def sha(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
@@ -96,12 +120,13 @@ def main():
     assert git_source["metadata"] == {"name": "tuppr", "namespace": "flux-system"}
     assert git_source["spec"] == {"interval": "10m",
                                  "url": "https://github.com/RovxBot/homelab-infra.git",
-                                 "ref": {"branch": "main"},
-                                 "secretRef": {"name": "flux-system"}}
+                                 "ref": {"branch": "main"}}
     flux = load(ROOT / "clusters/home/infrastructure/tuppr-kustomization.yaml")
     assert flux["spec"]["suspend"] is True and flux["spec"]["path"] == "./infra/tuppr"
     assert flux["spec"]["sourceRef"] == {"kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}
     assert flux["spec"]["dependsOn"] == [{"name": "cilium"}]
+    assert flux["spec"]["prune"] is False
+    check_network_policies(list(yaml.safe_load_all((TUPPR / "networkpolicy.yaml").read_text())))
     assert set(load(TUPPR / "kustomization.yaml")["resources"]) == {
         "namespace.yaml", "networkpolicy.yaml", "job-mutation.yaml", "ocirepository.yaml", "helmrelease.yaml"}
     inventory = load(STAGE / "inventory.yaml")
