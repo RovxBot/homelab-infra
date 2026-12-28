@@ -6,6 +6,7 @@ on:
       - 'infra/tuppr/**'
       - 'ops/tuppr/**'
       - 'clusters/home/infrastructure/tuppr-kustomization.yaml'
+      - 'clusters/home/infrastructure/tuppr-source.yaml'
       - 'clusters/home/kustomization.yaml'
       - 'scripts/ci/tuppr/**'
       - '.github/workflows/tuppr-qualification.yml'
