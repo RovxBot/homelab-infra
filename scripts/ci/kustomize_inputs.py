@@ -102,7 +102,17 @@ def production_entries(root, rendered=None):
             local[path] = render_kustomization(root, path)
         return local[path]
 
-    queue = list(render("clusters/home"))
+    root_docs = render("clusters/home")
+    queue = list(root_docs)
+    # This one independent source is intentionally equivalent to the existing
+    # main-branch artifact. Never render arbitrary external/alternate sources
+    # from the local tree or permit another owner to use this credential path.
+    tuppr_sources = [
+        doc for doc in root_docs
+        if doc.get("kind") == "GitRepository"
+        and doc.get("metadata", {}).get("name") == "tuppr"
+        and doc.get("metadata", {}).get("namespace") == "flux-system"
+    ]
     definitions = {}
     entries = []
     for doc in queue:
@@ -124,7 +134,21 @@ def production_entries(root, rendered=None):
             raise InputError(f"Invalid Flux source path for {key}")
         path = Path(path).as_posix()
         source = spec.get("sourceRef", {})
-        if (source.get("kind") != "GitRepository" or source.get("name") != "flux-system"
+        if key == ("flux-system", "tuppr"):
+            expected = {
+                "interval": "10m",
+                "url": "https://github.com/RovxBot/homelab-infra.git",
+                "ref": {"branch": "main"},
+                "secretRef": {"name": "flux-system"},
+            }
+            if (path != "infra/tuppr"
+                    or source != {"kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}
+                    or len(tuppr_sources) != 1
+                    or tuppr_sources[0].get("apiVersion") != "source.toolkit.fluxcd.io/v1"
+                    or tuppr_sources[0].get("spec") != expected
+                    or spec.get("dependsOn") != [{"name": "cilium"}]):
+                raise InputError(f"Unqualified Tuppr source or dependency for {key}")
+        elif (source.get("kind") != "GitRepository" or source.get("name") != "flux-system"
                 or source.get("namespace", key[0]) != "flux-system"):
             raise InputError(f"Unqualified Flux source for {key}")
         # Source renders are equivalent today. New controller transformations or

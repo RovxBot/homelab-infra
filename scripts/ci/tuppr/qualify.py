@@ -88,9 +88,20 @@ def main():
     source = load(TUPPR / "ocirepository.yaml")["spec"]["ref"]
     release = load(TUPPR / "helmrelease.yaml")
     root = load(ROOT / "clusters/home/kustomization.yaml")
+    assert "infrastructure/tuppr-source.yaml" in root["resources"]
     assert "infrastructure/tuppr-kustomization.yaml" in root["resources"]
+    git_source = load(ROOT / "clusters/home/infrastructure/tuppr-source.yaml")
+    assert git_source["apiVersion"] == "source.toolkit.fluxcd.io/v1"
+    assert git_source["kind"] == "GitRepository"
+    assert git_source["metadata"] == {"name": "tuppr", "namespace": "flux-system"}
+    assert git_source["spec"] == {"interval": "10m",
+                                 "url": "https://github.com/RovxBot/homelab-infra.git",
+                                 "ref": {"branch": "main"},
+                                 "secretRef": {"name": "flux-system"}}
     flux = load(ROOT / "clusters/home/infrastructure/tuppr-kustomization.yaml")
     assert flux["spec"]["suspend"] is True and flux["spec"]["path"] == "./infra/tuppr"
+    assert flux["spec"]["sourceRef"] == {"kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}
+    assert flux["spec"]["dependsOn"] == [{"name": "cilium"}]
     assert set(load(TUPPR / "kustomization.yaml")["resources"]) == {
         "namespace.yaml", "networkpolicy.yaml", "job-mutation.yaml", "ocirepository.yaml", "helmrelease.yaml"}
     inventory = load(STAGE / "inventory.yaml")
