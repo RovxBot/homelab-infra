@@ -12,6 +12,8 @@ spec:
   suspend: true
   prune: false
   deletionPolicy: Orphan
+  dependsOn:
+    - name: cilium
   sourceRef:
     kind: GitRepository
     name: flux-system
