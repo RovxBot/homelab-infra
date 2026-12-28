@@ -241,10 +241,8 @@ jobs:
           set -euo pipefail
           python3 scripts/ci/test_platform_resources.py --kyverno /usr/local/bin/kyverno
 
-      - name: Test dedicated host-network admission boundaries
-        run: |
-          python3 scripts/ci/test_music_assistant_admission.py --kyverno /usr/local/bin/kyverno
-          python3 scripts/ci/test_internal_ingress_admission.py --kyverno /usr/local/bin/kyverno
+      - name: Test Music Assistant admission boundary
+        run: python3 scripts/ci/test_music_assistant_admission.py --kyverno /usr/local/bin/kyverno
 
       - name: Run Kyverno baseline gate
         shell: bash

@@ -24,10 +24,8 @@ Longhorn v1.13.0 and Flux v2.9.0. VLAN60 is `10.70.60.0/27` with gateway
 The operator reported eight Ready nodes and three healthy etcd members, with
 39 healthy attached Longhorn volumes and eight intentionally detached.
 The Arch inventory records all eight nodes as untainted and schedulable before
-maintenance. Restored read-only MCP access confirmed the eight Ready nodes,
-the suspended Flux root, nine Ready StackRox deployments, eight Ready
-collectors and the Ready Music Assistant endpoint on metal8. Reconfirm live
-state before applying the handback.
+maintenance. Current read-only MCP verification was blocked by connector
+reauthentication. Reconfirm live state before applying the handback.
 
 ## Application connectivity
 
@@ -68,12 +66,6 @@ state before applying the handback.
   `http://music-assistant.music-assistant.svc.cluster.local:8095` through the
   supported UI. Check DNS, API and WebSocket access from HA, plus the
   LAN-reachable Cast streaming address on 8097. [Exact procedure and playback checks](music-assistant.md#reconfigure-the-existing-home-assistant-integration-after-vlan60)
-
-- **Internal Jellyfin HTTPS.** The new ingress waits for its delegated
-  production certificate. Obtain separate UniFi and Cloudflare approval,
-  publish the challenge CNAME before the handback, then validate the private
-  listener, exact Jellyfin Known Proxy and monitoring. Existing NodePort
-  and OCI access continue independently. [Internal Jellyfin runbook](jellyfin-internal-https.md)
 
 ## Address audit and deliberate exceptions
 
@@ -124,8 +116,7 @@ router configuration, and runtime or UI-only settings separately.
    previously zero-scale workloads and intended suspension state.
    The script works against the saved names and UIDs and does not recreate
    missing resources or change workload replicas. Existing Flux desired
-   state will still be reconciled. Review the three newly enrolled Jellyfin
-   ingress Kustomizations and the separate certificate/DNS prerequisites.
+   state will still be reconciled.
 2. Check the existing recovery inventory. The Arch baseline from
    `~/.talos-upgrade-path` is
    `~/homelab-backups/talos-upgrade/20261228-162236`. The restoration
@@ -182,10 +173,8 @@ router configuration, and runtime or UI-only settings separately.
    Homepage, the MCP Portal, and the Gitea chart workload on SSH config
    change. Validate these explicitly. StackRox's CIDR change updates policy
    only. Review its deployments and collectors in their current rollout.
-   The internal-DNS Deployment rolls for the Jellyfin alias and Gatus
-   reconciles its Helm configuration for monitoring. The new ingress
-   schedules its own Pod. Application-side Known Proxies acceptance is
-   separate from the ingress rollout.
+   There is no Cloudflared, Music Assistant, Cilium, Longhorn or Tuppr pod
+   template change in the PR.
 
    ```bash
    k -n home-assistant rollout status deploy/home-assistant --timeout=5m

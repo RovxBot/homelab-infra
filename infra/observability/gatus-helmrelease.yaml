@@ -404,18 +404,6 @@ spec:
             - "[STATUS] < 300"
           alerts:
             - type: github
-        - name: jellyfin-internal-https
-          group: internal
-          url: https://jellyfin.internal.cooked.beer/health
-          interval: 1m
-          client:
-            dns-resolver: udp://10.96.0.53:53
-            timeout: 5s
-          conditions:
-            - "[STATUS] == 200"
-            - "[CERTIFICATE_EXPIRATION] > 336h"
-          alerts:
-            - type: github
         - name: jellyfin
           group: internal
           url: http://jellyfin.media.svc.cluster.local:8096

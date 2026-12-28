@@ -187,16 +187,6 @@ verify() {
     done < "$work/plan"
     k -n flux-system get kustomization tuppr -o json | jq -e '.spec.suspend == true' >/dev/null
     k -n system-upgrade get helmrelease tuppr -o json | jq -e '.spec.suspend == true' >/dev/null
-    if [[ "$stage" == final ]]; then
-        for name in internal-ingress-foundation internal-ingress-certificates internal-ingress; do
-            k -n flux-system get kustomization "$name" -o json |
-                jq -e --arg rev "$expected" '
-                  .spec.suspend != true and .status.lastAppliedRevision == $rev and
-                  .status.observedGeneration == .metadata.generation and
-                  any(.status.conditions[]?; .type == "Ready" and .status == "True")
-                  ' >/dev/null || die "Jellyfin ingress gate pending: $name"
-        done
-    fi
 }
 
 plan
@@ -211,15 +201,12 @@ case "$mode" in
         jq -e 'any(.[]; .kind == "Kustomization" and .metadata.namespace == "flux-system"
           and .metadata.name == "flux-system" and .spec.suspend == true)' "$work/live" >/dev/null ||
             die "the Flux root must still be suspended before setting restoration holds"
-        # Halt on unreviewed Flux objects or schedules added since the inventory.
+        # Halt on resources that did not exist in the original inventory, except Tuppr.
         jq -en --slurpfile live "$work/live" --slurpfile saved "$work/saved" '
           all($live[0][] | select(.kind == "Kustomization" or .kind == "HelmRelease" or .kind == "CronJob");
             . as $item | any($saved[0][]; .metadata.uid == $item.metadata.uid) or
             ((.kind == "Kustomization" and .metadata.namespace == "flux-system" or
-              .kind == "HelmRelease" and .metadata.namespace == "system-upgrade") and .metadata.name == "tuppr") or
-            (.kind == "Kustomization" and .metadata.namespace == "flux-system" and
-              (.metadata.name == "internal-ingress-foundation" or
-               .metadata.name == "internal-ingress-certificates" or .metadata.name == "internal-ingress")))' \
+              .kind == "HelmRelease" and .metadata.namespace == "system-upgrade") and .metadata.name == "tuppr"))' \
           >/dev/null || die "unexpected live Flux object or CronJob"
         while IFS=$'\t' read -r kind ns name uid saved parent_ns parent; do
             case "$kind/$saved" in

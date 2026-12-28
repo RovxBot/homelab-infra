@@ -153,25 +153,3 @@ spec:
         object.kind == 'Deployment' &&
         request.namespace == 'music-assistant' &&
         object.metadata.name == 'music-assistant'
----
-apiVersion: policies.kyverno.io/v1
-kind: PolicyException
-metadata:
-  name: internal-ingress
-  namespace: kyverno
-  labels:
-    homelab.cooked.beer/owner: platform
-  annotations:
-    kyverno.cooked.beer/reason: The private TLS listener binds one approved node IP and uses a fail-closed namespaced Pod guard.
-    kyverno.cooked.beer/expires-at: '2027-03-31'
-    github.cooked.beer/issue-create: 'true'
-spec:
-  policyRefs:
-    - name: platform-pod-standards-disallow-host-network
-      kind: ValidatingPolicy
-  matchConditions:
-    - name: exact-internal-ingress-deployment
-      expression: >-
-        object.kind == 'Deployment' &&
-        request.namespace == 'internal-ingress' &&
-        object.metadata.name == 'internal-ingress'
