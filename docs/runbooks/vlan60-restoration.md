@@ -1,6 +1,6 @@
 # VLAN60 restoration and Flux handback
 
-Intended Wiki page is [Cluster Maintenance](https://github.com/RovxBot/homelab-infra/wiki/Cluster-Maintenance). Tracking is this remediation PR, following [OCI edge #2787](https://github.com/RovxBot/homelab-infra/pull/2787), [Home Assistant #2788](https://github.com/RovxBot/homelab-infra/pull/2788) and [Kubernetes maintenance #2793](https://github.com/RovxBot/homelab-infra/pull/2793). Status is implementation pending merge and production acceptance.
+Intended Wiki page is [Cluster Maintenance](https://github.com/RovxBot/homelab-infra/wiki/Cluster-Maintenance). Tracking is [remediation PR #2811](https://github.com/RovxBot/homelab-infra/pull/2811), following [OCI edge #2787](https://github.com/RovxBot/homelab-infra/pull/2787), [Home Assistant #2788](https://github.com/RovxBot/homelab-infra/pull/2788) and [Kubernetes maintenance #2793](https://github.com/RovxBot/homelab-infra/pull/2793). Status is implementation pending merge and production acceptance.
 
 ## Current platform
 
@@ -35,8 +35,11 @@ reauthentication. Reconfirm live state before applying the handback.
   deployments and eight Ready collectors. Confirm OIDC discovery and
   config-controller authentication after reconciliation. [StackRox runbook](stackrox.md)
 - **Home Assistant.** Cloudflared is pod-networked and uses the Home Assistant
-  ClusterIP on TCP 8123. Its existing Cilium allow selects the Cloudflared
-  workload and permits this port to host and remote-node identities. Home
+  ClusterIP on TCP 8123. The Cloudflared Cilium candidate for TCP 8123
+  selects Cloudflared and matches host and remote-node destinations. It
+  remains outside the production graph, as does the transitional Cloudflared
+  Kubernetes NetworkPolicy. Keep those candidates staged. The reported
+  HTTP 400 confirms that the live request reached the HA listener. Home
   Assistant runs on the host network. The Service follows the HA pod, but it
   does not give Cloudflared a stable source address. The reported HTTP 400
   identified the Cloudflared node address after translation. Cilium retains
