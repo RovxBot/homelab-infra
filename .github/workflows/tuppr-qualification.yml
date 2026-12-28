@@ -1,0 +1,39 @@
+name: Tuppr qualification
+
+on:
+  pull_request:
+    paths:
+      - 'infra/tuppr/**'
+      - 'ops/tuppr/**'
+      - 'clusters/home/infrastructure/tuppr-kustomization.yaml'
+      - 'clusters/home/kustomization.yaml'
+      - 'scripts/ci/tuppr/**'
+      - '.github/workflows/tuppr-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  schema-and-chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install validation dependencies
+        run: python3 -m pip install PyYAML==6.0.3 jsonschema==4.26.0
+      - name: Install Helm
+        run: |
+          set -euo pipefail
+          version=v3.19.0
+          archive="helm-${version}-linux-amd64.tar.gz"
+          cd "$(mktemp -d)"
+          curl -fsSLO "https://get.helm.sh/$archive"
+          curl -fsSLO "https://get.helm.sh/$archive.sha256sum"
+          sha256sum -c "$archive.sha256sum"
+          tar xzf "$archive"
+          sudo install linux-amd64/helm /usr/local/bin/helm
+      - name: Verify OCI artifacts and exact upgrade schemas
+        run: python3 scripts/ci/tuppr/qualify.py
