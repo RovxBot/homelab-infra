@@ -1,0 +1,80 @@
+# Server dry-run only; activation script fills owner UID from the suspended plan.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stage3-kubernetes-135-dry-run
+  namespace: system-upgrade
+  labels:
+    app.kubernetes.io/name: kubernetes-upgrade
+    app.kubernetes.io/part-of: tuppr
+    app.kubernetes.io/instance: stage3-kubernetes-135
+    tuppr.home-operations.com/target-node: metal0
+  ownerReferences:
+    - apiVersion: tuppr.home-operations.com/v1alpha1
+      kind: KubernetesUpgrade
+      name: stage3-kubernetes-135
+      uid: OWNER_UID
+      controller: true
+      blockOwnerDeletion: true
+spec:
+  backoffLimit: 5
+  completions: 1
+  parallelism: 1
+  ttlSecondsAfterFinished: 300
+  activeDeadlineSeconds: 3600
+  podReplacementPolicy: Failed
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kubernetes-upgrade
+        app.kubernetes.io/part-of: tuppr
+        app.kubernetes.io/instance: stage3-kubernetes-135
+        tuppr.home-operations.com/target-node: metal0
+        homelab.cooked.beer/owner: platform
+        homelab.cooked.beer/tuppr-role: upgrade
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 300
+      priorityClassName: system-node-critical
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: upgrade-k8s
+          image: ghcr.io/siderolabs/talosctl:v1.13.14
+          imagePullPolicy: IfNotPresent
+          args:
+            - upgrade-k8s
+            - --endpoints=192.168.1.190
+            - --nodes=192.168.1.190
+            - --to=v1.35.12
+            - --endpoint=https://10.96.0.1:443
+          env:
+            - name: TALOSCONFIG
+              value: /var/run/secrets/talos.dev/talosconfig
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: talosconfig
+              mountPath: /var/run/secrets/talos.dev
+              readOnly: true
+      volumes:
+        - name: talosconfig
+          secret:
+            secretName: tuppr-talosconfig
+            defaultMode: 272
