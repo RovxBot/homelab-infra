@@ -31,6 +31,7 @@ def check_network_policies(docs):
         "tuppr-default-deny": ("networking.k8s.io/v1", "NetworkPolicy"),
         "tuppr-controller": ("cilium.io/v2", "CiliumNetworkPolicy"),
         "tuppr-upgrade-jobs": ("cilium.io/v2", "CiliumNetworkPolicy"),
+        "tuppr-kubernetes-upgrade-api": ("cilium.io/v2", "CiliumNetworkPolicy"),
     }
     assert len(docs) == len(expected)
     by_name = {doc["metadata"]["name"]: doc for doc in docs}
@@ -43,11 +44,76 @@ def check_network_policies(docs):
         "podSelector": {}, "policyTypes": ["Ingress", "Egress"],
         "ingress": [], "egress": [],
     }
-    for name in ("tuppr-controller", "tuppr-upgrade-jobs"):
+    for name in ("tuppr-controller", "tuppr-upgrade-jobs", "tuppr-kubernetes-upgrade-api"):
         spec = by_name[name]["spec"]
         assert spec["endpointSelector"]["matchLabels"]
-        assert spec["ingress"] or spec["egress"]
+        assert spec.get("ingress") or spec.get("egress")
         assert not ({"ingressDeny", "egressDeny", "enableDefaultDeny"} & spec.keys())
+
+    assert by_name["tuppr-kubernetes-upgrade-api"]["spec"] == {
+        "endpointSelector": {"matchLabels": {
+            "homelab.cooked.beer/tuppr-role": "upgrade",
+            "app.kubernetes.io/part-of": "tuppr",
+            "app.kubernetes.io/name": "kubernetes-upgrade",
+            "app.kubernetes.io/instance": "stage3-kubernetes-135",
+            "homelab.cooked.beer/tuppr-kubernetes-api": "v1.35.12",
+            "io.cilium.k8s.policy.serviceaccount": "default",
+        }},
+        "egress": [
+            {"toCIDR": ["10.96.0.1/32"],
+             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"}]}]},
+            {"toEntities": ["kube-apiserver"],
+             "toPorts": [{"ports": [{"port": "443", "protocol": "TCP"},
+                                    {"port": "6443", "protocol": "TCP"}]}]},
+        ],
+    }
+
+
+def check_kubernetes_plan(plan, schema, health_checks):
+    assert plan["apiVersion"] == "tuppr.home-operations.com/v1alpha1"
+    assert plan["kind"] == "KubernetesUpgrade"
+    assert plan["metadata"] == {"name": "stage3-kubernetes-135",
+                                "annotations": {SUSPEND: "true"}}
+    spec = plan["spec"]
+    validator = Draft7Validator(strict_schema(schema["properties"]["spec"]))
+    validator.validate(spec)
+    assert spec == {
+        "kubernetes": {"version": "v1.35.12", "endpoint": "https://10.96.0.1:443"},
+        "talosctl": {"image": {"repository": "ghcr.io/siderolabs/talosctl",
+                               "tag": "v1.13.14", "pullPolicy": "IfNotPresent"}},
+        "healthChecks": health_checks,
+    }
+    for forbidden in ("parallelism", "nodeSelector", "policy"):
+        assert not validator.is_valid({**spec, forbidden: {}})
+
+
+def check_kubernetes_job_contract():
+    policies = list(yaml.safe_load_all((TUPPR / "job-mutation.yaml").read_text()))
+    assert [p["metadata"]["name"] for p in policies] == [
+        "tuppr-stage2-job-hardening", "tuppr-kubernetes135-job-hardening"]
+    policy = policies[1]["spec"]
+    condition = policy["matchConditions"][0]["expression"]
+    for required in ("request.namespace == 'system-upgrade'",
+                     "request.userInfo.username == 'system:serviceaccount:system-upgrade:tuppr'",
+                     "o.kind == 'KubernetesUpgrade'", "o.name == 'stage3-kubernetes-135'",
+                     "'upgrade-k8s'", "'--to=v1.35.12'",
+                     "'--endpoint=https://10.96.0.1:443'"):
+        assert required in condition
+    patch = policy["mutations"][0]["jsonPatch"]["expression"]
+    assert "ghcr.io/siderolabs/talosctl:v1.13.14@sha256:b5dcfbb7c52fc889298863e7c4808ea480990b9efd3f09e0901d1da7ec3823c2" in patch
+    assert "/spec/template/spec/automountServiceAccountToken', value: false" in patch
+    assert "/spec/template/spec/containers/0/resources/limits/cpu', value: '1'" in patch
+    assert "/spec/template/metadata/labels/homelab.cooked.beer~1tuppr-kubernetes-api', value: 'v1.35.12'" in patch
+    job = load(STAGE / "kubernetes-job-dry-run.yaml")
+    pod = job["spec"]["template"]
+    assert job["metadata"]["ownerReferences"][0]["name"] == "stage3-kubernetes-135"
+    assert pod["metadata"]["labels"]["app.kubernetes.io/name"] == "kubernetes-upgrade"
+    container = pod["spec"]["containers"][0]
+    assert container["name"] == "upgrade-k8s"
+    assert container["image"] == "ghcr.io/siderolabs/talosctl:v1.13.14"
+    assert container["args"] == ["upgrade-k8s", "--endpoints=192.168.1.190",
+                                  "--nodes=192.168.1.190", "--to=v1.35.12",
+                                  "--endpoint=https://10.96.0.1:443"]
 
 
 def sha(data):
@@ -129,6 +195,7 @@ def main():
     check_network_policies(list(yaml.safe_load_all((TUPPR / "networkpolicy.yaml").read_text())))
     assert set(load(TUPPR / "kustomization.yaml")["resources"]) == {
         "namespace.yaml", "networkpolicy.yaml", "job-mutation.yaml", "ocirepository.yaml", "helmrelease.yaml"}
+    check_kubernetes_job_contract()
     inventory = load(STAGE / "inventory.yaml")
     assert set(inventory["profiles"]["gpu"]["nodes"]) == {"metal4"}
     assert set(inventory["profiles"]["standard"]["nodes"]) == ALL_NODES - {"metal4"}
@@ -158,6 +225,8 @@ def main():
         remaining = load(STAGE / "remaining.yaml")
         assert check_plan(canary, schema) == {"metal5"}
         assert check_plan(remaining, schema) == ALL_NODES - {"metal5"}
+        kubernetes_schema = crds["KubernetesUpgrade"]["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+        check_kubernetes_plan(load(STAGE / "kubernetes-135.yaml"), kubernetes_schema, canary["spec"]["healthChecks"])
         # Deliberate unknown-field rejection (Kubernetes would otherwise prune).
         bad = json.loads(json.dumps(canary))
         bad["spec"]["concurrency"] = 2
