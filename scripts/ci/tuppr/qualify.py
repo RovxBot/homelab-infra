@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Validate immutable release artifacts and inactive plans without cluster credentials."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import urllib.parse
+import urllib.request
+import yaml
+from jsonschema import Draft7Validator
+
+# Upstream CRD uses the YAML 1.1 special scalar `=` for a string default.
+yaml.SafeLoader.add_constructor('tag:yaml.org,2002:value', yaml.SafeLoader.construct_scalar)
+
+ROOT = Path(__file__).resolve().parents[3]
+TUPPR = ROOT / "infra/tuppr"
+STAGE = ROOT / "ops/tuppr/stage2"
+REGISTRY = "https://ghcr.io"
+SUSPEND = "tuppr.home-operations.com/suspend"
+ALL_NODES = {"metal0", "metal2", "metal3", "metal4", "metal5", "metal6", "metal7", "metal8"}
+
+
+def load(path):
+    return yaml.safe_load(path.read_text())
+
+
+def sha(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def registry(repo, ref, expected):
+    token_url = REGISTRY + "/token?" + urllib.parse.urlencode({
+        "service": "ghcr.io", "scope": f"repository:{repo}:pull"
+    })
+    with urllib.request.urlopen(token_url, timeout=60) as response:
+        token = json.load(response)["token"]
+    headers = {"Authorization": "Bearer " + token, "Accept":
+               "application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json"}
+    def get(path):
+        request = urllib.request.Request(f"{REGISTRY}/v2/{repo}/{path}", headers=headers)
+        with urllib.request.urlopen(request, timeout=90) as response:
+            return response.read()
+    data = get("manifests/" + ref)
+    assert sha(data) == expected, f"registry digest mismatch: {repo}:{ref}"
+    return json.loads(data), get
+
+
+def strict_schema(schema):
+    # Kubernetes structural schemas prune unspecified fields. Reject them in CI.
+    if isinstance(schema, dict):
+        schema = {key: strict_schema(value) for key, value in schema.items()}
+        if schema.get("type") == "object" and "properties" in schema:
+            schema.setdefault("additionalProperties", False)
+    elif isinstance(schema, list):
+        schema = [strict_schema(value) for value in schema]
+    return schema
+
+
+def check_plan(plan, schema):
+    assert plan["apiVersion"] == "tuppr.home-operations.com/v1alpha1"
+    assert plan["kind"] == "TalosUpgrade"
+    assert plan["metadata"]["annotations"][SUSPEND] == "true"
+    Draft7Validator(strict_schema(schema["properties"]["spec"])).validate(plan["spec"])
+    spec = plan["spec"]
+    assert spec["talos"] == {"version": "v1.13.14", "prePull": True}
+    assert spec["talosctl"]["image"]["tag"] == spec["talos"]["version"]
+    assert spec["parallelism"] == 1
+    assert spec["policy"]["force"] is False
+    assert spec["policy"]["nodrain"] is False
+    assert spec["policy"]["waitForVolumeDetach"] is True
+    assert spec["policy"]["placement"] == "hard"
+    assert spec["policy"]["stage"] is False
+    assert not spec.get("hooks")
+    assert {x["name"] for x in spec["healthChecks"] if x["apiVersion"] == "v1" and x["kind"] == "Node"} == ALL_NODES
+    assert any(x["kind"] == "Volume" and "detached" in x["expr"] for x in spec["healthChecks"])
+    selector = spec["nodeSelector"]["matchExpressions"]
+    assert len(selector) == 1 and selector[0]["key"] == "kubernetes.io/hostname" and selector[0]["operator"] == "In"
+    return set(selector[0]["values"])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--chart", type=Path, help="locally downloaded, independently verified OCI chart layer")
+    parser.add_argument("--helm", default="helm")
+    args = parser.parse_args()
+    source = load(TUPPR / "ocirepository.yaml")["spec"]["ref"]
+    release = load(TUPPR / "helmrelease.yaml")
+    root = load(ROOT / "clusters/home/kustomization.yaml")
+    assert "infrastructure/tuppr-kustomization.yaml" in root["resources"]
+    flux = load(ROOT / "clusters/home/infrastructure/tuppr-kustomization.yaml")
+    assert flux["spec"]["suspend"] is True and flux["spec"]["path"] == "./infra/tuppr"
+    assert set(load(TUPPR / "kustomization.yaml")["resources"]) == {
+        "namespace.yaml", "networkpolicy.yaml", "job-mutation.yaml", "ocirepository.yaml", "helmrelease.yaml"}
+    inventory = load(STAGE / "inventory.yaml")
+    assert set(inventory["profiles"]["gpu"]["nodes"]) == {"metal4"}
+    assert set(inventory["profiles"]["standard"]["nodes"]) == ALL_NODES - {"metal4"}
+    assert inventory["profiles"]["gpu"]["schematic"] != inventory["profiles"]["standard"]["schematic"]
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        if args.chart:
+            chart = args.chart
+        else:
+            manifest, get = registry("home-operations/charts/tuppr", source["tag"], source["digest"])
+            layer = next(x for x in manifest["layers"] if x["mediaType"] == "application/vnd.cncf.helm.chart.content.v1.tar+gzip")
+            layer_bytes = get("blobs/" + layer["digest"])
+            assert sha(layer_bytes) == layer["digest"]
+            chart = tmp / "chart.tgz"
+            chart.write_bytes(layer_bytes)
+        values = tmp / "values.yaml"
+        values.write_text(yaml.safe_dump(release["spec"]["values"]))
+        rendered = subprocess.check_output([args.helm, "template", "tuppr", str(chart), "--namespace", "system-upgrade", "--kube-version", "1.34.1", "--include-crds", "-f", str(values)], text=True)
+        docs = [d for d in yaml.safe_load_all(rendered) if d]
+        crds = {d["spec"]["names"]["kind"]: d for d in docs if d["kind"] == "CustomResourceDefinition"}
+        assert set(crds) == {"TalosUpgrade", "KubernetesUpgrade"}
+        for crd in crds.values():
+            assert crd["spec"]["scope"] == "Cluster"
+            assert [v["name"] for v in crd["spec"]["versions"] if v["served"]] == ["v1alpha1"]
+        schema = crds["TalosUpgrade"]["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+        canary = load(STAGE / "canary.yaml")
+        remaining = load(STAGE / "remaining.yaml")
+        assert check_plan(canary, schema) == {"metal5"}
+        assert check_plan(remaining, schema) == ALL_NODES - {"metal5"}
+        # Deliberate unknown-field rejection (Kubernetes would otherwise prune).
+        bad = json.loads(json.dumps(canary))
+        bad["spec"]["concurrency"] = 2
+        assert not Draft7Validator(strict_schema(schema["properties"]["spec"])).is_valid(bad["spec"])
+        deployment = next(d for d in docs if d["kind"] == "Deployment")
+        pod = deployment["spec"]["template"]
+        manager = pod["spec"]["containers"][0]
+        assert deployment["spec"]["replicas"] == 2
+        assert pod["metadata"]["labels"]["homelab.cooked.beer/owner"] == "platform"
+        assert "@sha256:" in manager["image"] and manager["resources"]["limits"]["cpu"]
+        assert manager["securityContext"]["allowPrivilegeEscalation"] is False
+        assert manager["readinessProbe"] and manager["livenessProbe"]
+        assert pod["spec"]["securityContext"]["seccompProfile"]["type"] == "RuntimeDefault"
+        assert any(d["apiVersion"] == "talos.dev/v1alpha1" and d["spec"]["roles"] == ["os:admin"] for d in docs)
+        role = next(d for d in docs if d["kind"] == "ClusterRole")
+        assert all("*" not in rule["resources"] and "secrets" not in rule["resources"] for rule in role["rules"])
+        if not args.chart:
+            controller_ref = manager["image"].split("@")[1]
+            registry("home-operations/tuppr", source["tag"], controller_ref)
+            registry("siderolabs/talosctl", "v1.13.14", "sha256:b5dcfbb7c52fc889298863e7c4808ea480990b9efd3f09e0901d1da7ec3823c2")
+    print("PASS: pinned artifacts, Helm render at Kubernetes 1.34.1, both exact CRDs, suspended plan schemas and safety invariants. Live CEL admission and network qualification remain required.")
+
+
+if __name__ == "__main__":
+    main()
