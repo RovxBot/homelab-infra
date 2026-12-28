@@ -1,0 +1,32 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: internal-ingress-acme
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: internal-ingress-acme-account
+    solvers:
+      - selector:
+          dnsNames: [jellyfin.internal.cooked.beer]
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: stackrox-dns01
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jellyfin-internal
+spec:
+  secretName: jellyfin-internal-tls
+  dnsNames: [jellyfin.internal.cooked.beer]
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: internal-ingress-acme
+  privateKey:
+    rotationPolicy: Always

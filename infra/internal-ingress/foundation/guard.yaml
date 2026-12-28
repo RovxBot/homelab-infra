@@ -1,0 +1,104 @@
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedValidatingPolicy
+metadata:
+  name: internal-ingress-pods
+  namespace: internal-ingress
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: pod
+      expression: object.spec
+    - name: container
+      expression: object.spec.containers[0]
+    - name: security
+      expression: object.spec.containers[0].?securityContext.orValue({})
+  validations:
+    - message: Only the reviewed internal ingress ReplicaSet can create this host-networked Pod.
+      expression: >-
+        request.?subResource.orValue('') == '' &&
+        object.metadata.?labels.orValue({}).?app.orValue('') == 'internal-ingress' &&
+        object.metadata.?ownerReferences.orValue([]).size() == 1 &&
+        object.metadata.ownerReferences.all(o, o.kind == 'ReplicaSet' && o.apiVersion == 'apps/v1' &&
+          o.name.startsWith('internal-ingress-') && o.uid != '' && o.?controller.orValue(false)) &&
+        (request.operation == 'CREATE' ?
+          request.userInfo.username == 'system:serviceaccount:kube-system:replicaset-controller' :
+          oldObject != null && object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+        variables.pod.?hostNetwork.orValue(false) &&
+        !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false) &&
+        !variables.pod.?shareProcessNamespace.orValue(false) &&
+        variables.pod.nodeSelector == {'kubernetes.io/hostname': 'metal7'} &&
+        variables.pod.serviceAccountName == 'internal-ingress' &&
+        !variables.pod.?automountServiceAccountToken.orValue(true) &&
+        variables.pod.?initContainers.orValue([]).size() == 0 &&
+        variables.pod.?ephemeralContainers.orValue([]).size() == 0 &&
+        variables.pod.containers.size() == 1
+    - message: Internal ingress must use the pinned non-root TLS proxy with only the socket-bind capability.
+      expression: >-
+        variables.container.name == 'nginx' &&
+        variables.container.image == 'nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e' &&
+        variables.container.command == ['/usr/sbin/nginx'] &&
+        variables.container.args == ['-c', '/etc/internal-ingress/nginx.conf', '-g', 'daemon off;'] &&
+        variables.container.?env.orValue([]).size() == 0 &&
+        variables.container.?envFrom.orValue([]).size() == 0 &&
+        !has(variables.container.lifecycle) &&
+        variables.security.?runAsUser.orValue(0) == 101 &&
+        variables.security.?runAsGroup.orValue(0) == 101 &&
+        variables.security.?runAsNonRoot.orValue(false) &&
+        !variables.security.?allowPrivilegeEscalation.orValue(true) &&
+        !variables.security.?privileged.orValue(false) &&
+        variables.security.?readOnlyRootFilesystem.orValue(false) &&
+        variables.security.?procMount.orValue('Default') == 'Default' &&
+        variables.security.capabilities.drop == ['ALL'] &&
+        variables.security.capabilities.add == ['NET_BIND_SERVICE'] &&
+        variables.pod.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        variables.pod.securityContext.?sysctls.orValue([]).size() == 0 &&
+        variables.pod.securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+        variables.security.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+        !has(variables.pod.securityContext.seLinuxOptions) && !has(variables.security.seLinuxOptions) &&
+        variables.annotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') &&
+          !k.startsWith('container.seccomp.security.alpha.kubernetes.io/') &&
+          k != 'seccomp.security.alpha.kubernetes.io/pod') &&
+        variables.container.readinessProbe.exec.command == ['sh', '-ec',
+          'curl --fail --silent --max-time 3 --output /dev/null --resolve jellyfin.internal.cooked.beer:443:10.70.60.17 https://jellyfin.internal.cooked.beer/health'] &&
+        variables.container.livenessProbe.tcpSocket.port == 'https' &&
+        variables.container.livenessProbe.tcpSocket.?host.orValue('') == '' &&
+        !has(variables.container.startupProbe) &&
+        variables.container.ports.size() == 1 &&
+        variables.container.ports.all(p, p.containerPort == 443 &&
+          p.?hostPort.orValue(443) == 443 && p.?hostIP.orValue('') in ['', '10.70.60.17'])
+    - message: The ingress Pod may mount only its generated configuration, certificate and scratch directory.
+      expression: >-
+        variables.pod.volumes.size() == 3 &&
+        variables.pod.volumes.all(v,
+          (v.name == 'config' && v.all(k, k in ['name', 'configMap']) &&
+            v.configMap.name.matches('^internal-ingress-config-[a-z0-9]+$')) ||
+          (v.name == 'tls' && v.all(k, k in ['name', 'secret']) &&
+            v.secret.secretName == 'jellyfin-internal-tls') ||
+          (v.name == 'scratch' && v.all(k, k in ['name', 'emptyDir']))) &&
+        variables.container.volumeMounts.size() == 3 &&
+        variables.container.volumeMounts.all(m, m.?mountPropagation.orValue('None') == 'None' &&
+          !has(m.subPath) && !has(m.subPathExpr) &&
+          ((m.name == 'config' && m.mountPath == '/etc/internal-ingress' && m.?readOnly.orValue(false)) ||
+           (m.name == 'tls' && m.mountPath == '/etc/ingress-tls/jellyfin' && m.?readOnly.orValue(false)) ||
+           (m.name == 'scratch' && m.mountPath == '/tmp')))
