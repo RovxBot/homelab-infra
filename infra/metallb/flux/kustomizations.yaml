@@ -1,0 +1,49 @@
+# Staged only: do not enroll in clusters/home until runbook gates pass.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: metallb-controller
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 15m
+  path: ./infra/metallb/controller
+  prune: false
+  deletionPolicy: Orphan
+  wait: true
+  sourceRef: {kind: GitRepository, name: flux-system}
+  dependsOn:
+    - name: cilium
+    - name: kyverno-policies
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: metallb-vlan60-pool
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 5m
+  path: ./infra/metallb/pool
+  prune: true
+  wait: true
+  sourceRef: {kind: GitRepository, name: flux-system}
+  dependsOn:
+    - name: metallb-controller
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: jellyfin-lan-https
+  namespace: flux-system
+spec:
+  interval: 5m
+  timeout: 10m
+  path: ./infra/media-internal/lan
+  prune: true
+  wait: true
+  sourceRef: {kind: GitRepository, name: flux-system}
+  dependsOn:
+    - name: metallb-vlan60-pool
+    - name: media-private-certificates
+    - name: media-private-https
