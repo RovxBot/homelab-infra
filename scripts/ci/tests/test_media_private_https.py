@@ -186,7 +186,8 @@ class MediaPrivateHTTPS(unittest.TestCase):
 
 class JellyfinLANStaging(unittest.TestCase):
     def test_exact_pool_and_service(self):
-        pool, adv = docs(ROOT / "infra/metallb/pool/pool.yaml")
+        pool, = docs(ROOT / "infra/metallb/pool/pool.yaml")
+        adv, = docs(ROOT / "infra/metallb/pool/advertisement.yaml")
         self.assertEqual(pool["spec"]["addresses"], ["10.70.60.20-10.70.60.29"])
         self.assertIs(pool["spec"]["autoAssign"], False)
         self.assertEqual(pool["spec"]["serviceAllocation"], {
@@ -262,6 +263,21 @@ class JellyfinLANStaging(unittest.TestCase):
             with self.subTest(resource=resource), self.assertRaises(ValueError):
                 checks["check_rendered"]([resource])
 
+    def test_pool_crd_scope_contract_is_exact(self):
+        import copy
+        import runpy
+        check = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))["check_pool_crd_scopes"]
+        crds = [{"kind": "CustomResourceDefinition",
+                 "spec": {"group": "metallb.io", "names": {"kind": kind},
+                          "scope": "Namespaced"}}
+                for kind in ("IPAddressPool", "L2Advertisement")]
+        check(crds)
+        changed = copy.deepcopy(crds)
+        changed[0]["spec"]["scope"] = "Cluster"
+        for invalid in (changed, crds[:1], crds + [crds[0]]):
+            with self.assertRaisesRegex(ValueError, "CRD scope contract"):
+                check(invalid)
+
     def test_controller_self_pod_rbac_is_least_privilege(self):
         import copy
         import runpy
@@ -326,7 +342,7 @@ class JellyfinLANStaging(unittest.TestCase):
         controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
         self.assertIn({"name": "kyverno-policies"}, controller["spec"]["dependsOn"])
 
-    def test_native_metallb_speaker_only_enrollment(self):
+    def test_native_metallb_speaker_and_idle_pool_only_enrollment(self):
         _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
         values = release["spec"]["values"]
         self.assertEqual(release["spec"]["chart"]["spec"]["version"], "0.16.1")
@@ -338,7 +354,8 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertFalse(values["frrk8s"]["external"])
         self.assertTrue(values["crds"]["enabled"])
         controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
-        pool, proxy = docs(ROOT / "infra/metallb/flux/kustomizations.yaml")
+        pool, = docs(ROOT / "infra/metallb/flux/pool-kustomization.yaml")
+        proxy, = docs(ROOT / "infra/metallb/flux/kustomizations.yaml")
         self.assertEqual(controller["spec"]["path"], "./infra/metallb/controller")
         self.assertEqual(controller["metadata"]["name"], "metallb-controller")
         self.assertIn({"name": "metallb-controller"}, pool["spec"]["dependsOn"])
@@ -346,7 +363,12 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertIn({"name": "media-private-certificates"}, proxy["spec"]["dependsOn"])
         home = (ROOT / "clusters/home/kustomization.yaml").read_text()
         self.assertIn("  - infrastructure/metallb-controller-kustomization.yaml", home)
-        self.assertNotIn("infra/metallb", home)
+        root, = docs(ROOT / "clusters/home/kustomization.yaml")
+        self.assertEqual([p for p in root["resources"] if "metallb" in p],
+                         ["infrastructure/metallb-controller-kustomization.yaml",
+                          "../../infra/metallb/flux/pool-kustomization.yaml"])
+        pool_root, = docs(ROOT / "infra/metallb/pool/kustomization.yaml")
+        self.assertEqual(pool_root["resources"], ["pool.yaml"])
         self.assertNotIn("infra/media-internal/lan", home)
 
     def test_metallb_admission_fixtures_are_structurally_consistent(self):

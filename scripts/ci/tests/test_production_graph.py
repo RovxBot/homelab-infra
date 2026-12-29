@@ -613,6 +613,21 @@ class CombinedGraphTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting resource scope'):
                 self.errors([owner('a', [self.crd('', 'Namespace', scope)])])
 
+    def test_metallb_reviewed_crds_keep_namespace_and_owner_identity(self):
+        for kind in ('IPAddressPool', 'L2Advertisement'):
+            with self.subTest(kind=kind):
+                a = resource(kind, 'vlan60-jellyfin', 'metallb-system', 'metallb.io/v1beta1')
+                b = resource(kind, 'vlan60-jellyfin', 'other', 'metallb.io/v1beta1')
+                self.assertEqual(self.errors([owner('a', [a]), owner('b', [b])]), [])
+                self.assertIn('Unexpected multiple ownership',
+                              str(self.errors([owner('a', [a]), owner('b', [a])])))
+                self.assertIn('Unexpected multiple ownership',
+                              str(self.errors([owner('a', [a]), owner('b', [b], targetNamespace='metallb-system')])))
+                with self.assertRaisesRegex(ValueError, 'conflicting resource scope'):
+                    graph.scopes_for([self.crd('metallb.io', kind, 'Cluster')])
+        with self.assertRaisesRegex(ValueError, 'Unknown resource scope'):
+            self.errors([owner('unknown', [resource('Unreviewed', api='metallb.io/v1beta1')])])
+
     def test_collection_failure_is_nonzero_and_payload_is_suppressed(self):
         with patch.object(graph, 'render_roots', side_effect=ValueError('PRIVATE-SENTINEL')), patch.object(sys, 'argv', ['check']), contextlib.redirect_stderr(io.StringIO()) as out:
             self.assertEqual(graph.main(), 1)

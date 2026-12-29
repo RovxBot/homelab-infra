@@ -49,19 +49,43 @@ def check_configuration():
     require(source["spec"]["url"] == "https://metallb.github.io/metallb", "chart source")
     root, = load(ROOT / "clusters/home/kustomization.yaml")
     active = [p for p in root["resources"] if "metallb" in p or "media-internal/lan" in p]
-    require(active == ["infrastructure/metallb-controller-kustomization.yaml"], "only controller/speaker may be enrolled")
+    require(active == ["infrastructure/metallb-controller-kustomization.yaml",
+                       "../../infra/metallb/flux/pool-kustomization.yaml"], "only controller/speaker and idle pool may be enrolled")
     flux, = load(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
     require(flux["spec"]["path"] == "./infra/metallb/controller", "controller path")
     require(flux["spec"]["wait"] is True, "wait for HelmRelease")
     require(flux["spec"]["dependsOn"] == [{"name": "cilium"}, {"name": "kyverno-policies"}], "dependencies")
     require(flux["spec"]["prune"] is False and flux["spec"]["deletionPolicy"] == "Orphan", "preserve CRDs on handback")
+    check_pool_configuration()
     staged = load(ROOT / "infra/metallb/flux/kustomizations.yaml")
-    require([d["metadata"]["name"] for d in staged] == ["metallb-vlan60-pool", "jellyfin-lan-https"], "staged gate")
+    require([d["metadata"]["name"] for d in staged] == ["jellyfin-lan-https"], "LAN owner remains staged")
     root, = load(CONTROLLER / "kustomization.yaml")
     require(root["resources"] == ["namespace.yaml", "rbac.yaml", "release.yaml"], "controller resources only")
     check_supplemental_rbac(load(CONTROLLER / "rbac.yaml"))
     check_guard_configuration()
     return source, release, namespace
+
+
+def check_pool_configuration():
+    pool_root = ROOT / "infra/metallb/pool"
+    manifest, = load(pool_root / "pool.yaml")
+    require(manifest == {
+        "apiVersion": "metallb.io/v1beta1", "kind": "IPAddressPool",
+        "metadata": {"name": "vlan60-jellyfin", "namespace": "metallb-system"},
+        "spec": {"addresses": ["10.70.60.20-10.70.60.29"], "autoAssign": False,
+                 "serviceAllocation": {"namespaces": ["media"], "serviceSelectors": [
+                     {"matchLabels": {"homelab.cooked.beer/lan-vip": "jellyfin"}}]}}
+    }, "exact non-auto-assign pool and service scope")
+    root, = load(pool_root / "kustomization.yaml")
+    require(root["resources"] == ["pool.yaml"], "pool only; no advertisement")
+    owner, = load(ROOT / "infra/metallb/flux/pool-kustomization.yaml")
+    require(owner["metadata"] == {"name": "metallb-vlan60-pool", "namespace": "flux-system"}, "pool owner")
+    require(owner["spec"] == {"interval": "10m", "timeout": "5m",
+        "path": "./infra/metallb/pool", "prune": True, "wait": True,
+        "sourceRef": {"kind": "GitRepository", "name": "flux-system"},
+        "dependsOn": [{"name": "metallb-controller"}]}, "pool owner gate")
+    staged_root, = load(ROOT / "infra/metallb/flux/kustomization.yaml")
+    require(staged_root["resources"] == ["kustomizations.yaml"], "no duplicate pool owner or LAN enrollment")
 
 
 NS = "metallb-system"
@@ -221,6 +245,17 @@ def check_startup_rbac(chart, supplemental):
 
 
 
+def check_pool_crd_scopes(resources):
+    # Match the precise Helm-installed contracts in check_production_graph.
+    reviewed = {"IPAddressPool", "L2Advertisement"}
+    scopes = [(d["spec"]["names"]["kind"], d["spec"]["scope"])
+              for d in resources if d["kind"] == "CustomResourceDefinition"
+              and d["spec"]["group"] == "metallb.io"
+              and d["spec"]["names"]["kind"] in reviewed]
+    require(sorted(scopes) == sorted((kind, "Namespaced") for kind in reviewed),
+            "reviewed MetalLB CRD scope contract")
+
+
 def check_rendered(resources):
     forbidden = {"IPAddressPool", "L2Advertisement", "BGPAdvertisement", "BGPPeer",
                  "BFDProfile", "StatefulSet", "Job", "CronJob", "Pod"}
@@ -230,6 +265,7 @@ def check_rendered(resources):
     require(not any(d["kind"] == "Service" and any("nodePort" in p for p in d["spec"].get("ports", []))
                     for d in resources), "NodePort")
     require(len([d for d in resources if d["kind"] == "CustomResourceDefinition"]) == 9, "unexpected CRD inventory")
+    check_pool_crd_scopes(resources)
     deployment, = [d for d in resources if d["kind"] == "Deployment"]
     require(deployment["metadata"]["name"] == "metallb-controller", "controller identity")
     require(deployment["metadata"]["namespace"] == "metallb-system", "controller namespace")

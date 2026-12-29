@@ -1,19 +1,4 @@
-# Staged only: do not enroll until the separate speaker and VIP gates pass.
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: metallb-vlan60-pool
-  namespace: flux-system
-spec:
-  interval: 10m
-  timeout: 5m
-  path: ./infra/metallb/pool
-  prune: true
-  wait: true
-  sourceRef: {kind: GitRepository, name: flux-system}
-  dependsOn:
-    - name: metallb-controller
----
+# Staged only: do not enroll until the pool, L2 and VIP gates pass.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
