@@ -76,13 +76,26 @@ class PolicyAssuranceTests(unittest.TestCase):
         self.assertNotIn("private-namespace",json.dumps(result))
 
     def test_retired_exception_is_absent_and_reintroduction_is_drift(self):
-        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 8)
+        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 9)
         self.assertIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
         self.assertNotIn("wotlk-latest-tag", ASSURANCE["EXCEPTIONS"])
         items = self.objects[BASE+"policyexceptions"]
         retired = copy.deepcopy(items[0])
         retired["metadata"]["name"] = "wotlk-latest-tag"
         items.append(retired)
+        self.assertEqual(self.evaluate()["exceptionInventory"], 1)
+
+    def test_metallb_speaker_exception_remains_subject_to_review_and_drift(self):
+        items = self.objects[BASE+"policyexceptions"]
+        speaker = next(item for item in items
+                       if item["metadata"]["name"] == "metallb-native-speaker")
+        annotations = speaker["metadata"]["annotations"]
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-12-08"
+        self.assertEqual(self.evaluate()["exceptionDue"], 1)
+        self.assertEqual(self.evaluate()["exceptionInventory"], 0)
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-11-23"
+        self.assertEqual(self.evaluate()["exceptionExpired"], 1)
+        items.remove(speaker)
         self.assertEqual(self.evaluate()["exceptionInventory"], 1)
 
     def test_missing_or_weak_policy_and_unready_status(self):
