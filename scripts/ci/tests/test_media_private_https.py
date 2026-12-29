@@ -349,5 +349,39 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertNotIn("infra/metallb", home)
         self.assertNotIn("infra/media-internal/lan", home)
 
+    def test_metallb_admission_fixtures_are_structurally_consistent(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+
+        # Exercise the exact fixture generator used by the isolated cluster,
+        # rather than a duplicate implementation of the mutations.
+        script = (ROOT / "scripts/ci/qualify_metallb_runtime.sh").read_text()
+        generator = script.split("<<'PY_SPEAKER'\n", 1)[1].split("\nPY_SPEAKER\n", 1)[0]
+        context = {"privileged": False, "allowPrivilegeEscalation": False,
+                   "capabilities": {"drop": ["ALL"], "add": ["NET_RAW"]}}
+        ds = {"metadata": {"name": "metallb-speaker", "uid": "fixture-uid"},
+              "spec": {"template": {"metadata": {"labels": {"app": "speaker"}},
+                  "spec": {"containers": [{"name": "speaker", "securityContext": context}],
+                           "volumes": [], "hostNetwork": True}}}}
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / "speaker-ds.json").write_text(json.dumps(ds))
+            subprocess.run([sys.executable, "-c", generator, temp], check=True)
+            def fixture(name):
+                return json.loads((work / (name + ".json")).read_text())
+            def security(name):
+                return fixture(name)["spec"]["containers"][0]["securityContext"]
+            self.assertEqual(security("allowed-speaker"), context)
+            self.assertIs(security("denied-privileged")["privileged"], True)
+            self.assertIs(security("denied-privileged")["allowPrivilegeEscalation"], True)
+            self.assertIs(security("denied-privilege-escalation")["privileged"], False)
+            self.assertIs(security("denied-privilege-escalation")["allowPrivilegeEscalation"], True)
+            self.assertEqual({p.stem for p in work.glob("denied-*.json")},
+                             {"denied-privileged", "denied-privilege-escalation",
+                              "denied-extra-cap", "denied-host-file", "denied-command",
+                              "denied-host-pid"})
+
 if __name__ == "__main__":
     unittest.main()

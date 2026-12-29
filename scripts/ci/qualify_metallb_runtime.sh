@@ -145,7 +145,13 @@ pod = {"apiVersion": "v1", "kind": "Pod",
        "spec": template["spec"]}
 (work / "allowed-speaker.json").write_text(json.dumps(pod))
 for name, change in (
-    ("privileged", lambda p: p["spec"]["containers"][0]["securityContext"].update(privileged=True)),
+    # Kubernetes rejects privileged=true with allowPrivilegeEscalation=false
+    # before admission policy evaluation. Use a structurally valid attack
+    # fixture so the denial must come from the MetalLB guard.
+    ("privileged", lambda p: p["spec"]["containers"][0]["securityContext"].update(
+        privileged=True, allowPrivilegeEscalation=True)),
+    ("privilege-escalation", lambda p: p["spec"]["containers"][0]["securityContext"].update(
+        allowPrivilegeEscalation=True)),
     ("extra-cap", lambda p: p["spec"]["containers"][0]["securityContext"]["capabilities"]["add"].append("NET_ADMIN")),
     ("host-file", lambda p: p["spec"]["volumes"].append({"name": "host", "hostPath": {"path": "/"}})),
     ("command", lambda p: p["spec"]["containers"][0].update(command=["/bin/sh"])),
