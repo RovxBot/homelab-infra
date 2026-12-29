@@ -1,5 +1,19 @@
 default_config:
 
+# First boot imports these settings into .storage/http. The offline migration
+# updates the persistent list for instances that already imported HTTP YAML.
+http:
+  use_x_forwarded_for: true
+  trusted_proxies:
+    - 10.70.60.10/32
+    - 10.70.60.12/32
+    - 10.70.60.13/32
+    - 10.70.60.14/32
+    - 10.70.60.15/32
+    - 10.70.60.16/32
+    - 10.70.60.17/32
+    - 10.70.60.18/32
+
 homeassistant:
   packages:
     birdnet: !include packages/birdnet.yaml

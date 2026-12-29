@@ -51,8 +51,8 @@ spec:
           imagePullPolicy: IfNotPresent
           args:
             - upgrade-k8s
-            - --endpoints=192.168.1.190
-            - --nodes=192.168.1.190
+            - --endpoints=10.70.60.10
+            - --nodes=10.70.60.10
             - --to=v1.35.12
             - --endpoint=https://10.96.0.1:443
           env:

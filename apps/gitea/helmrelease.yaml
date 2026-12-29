@@ -115,7 +115,7 @@ spec:
           DOMAIN: git.cooked.beer
           ROOT_URL: https://git.cooked.beer/
           HTTP_PORT: 3000
-          SSH_DOMAIN: 192.168.1.190
+          SSH_DOMAIN: 10.70.60.10
           SSH_PORT: 30222
           SSH_LISTEN_PORT: 2222
           START_SSH_SERVER: true
