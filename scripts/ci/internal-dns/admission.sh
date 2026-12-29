@@ -24,7 +24,40 @@ networking:
 YAML
 kind create cluster --name "$cluster" --kubeconfig "$work/kubeconfig" --image "$node" --config "$work/kind.yaml" --wait 90s
 k create -f "$work/cnp.yaml"
-k wait --for=condition=Established crd/ciliumnetworkpolicies.cilium.io --timeout=30s
+# CRD creation can return before the API server has populated status.conditions.
+# kubectl wait --for=condition may error on a null conditions array instead
+# of waiting. Poll the typed condition explicitly, with the same bounded timeout.
+deadline=$((SECONDS + 30))
+while :; do
+  state=$(k get crd/ciliumnetworkpolicies.cilium.io -o json | python3 -c '
+import json
+import sys
+
+conditions = (json.load(sys.stdin).get("status") or {}).get("conditions") or []
+if any(c["type"] == "NamesAccepted" and c["status"] == "False" for c in conditions):
+    print("Rejected")
+elif any(c["type"] == "Established" and c["status"] == "True" for c in conditions):
+    print("Established")
+else:
+    print("Pending")
+')
+  case "$state" in
+    Established) break ;;
+    Rejected)
+      k describe crd/ciliumnetworkpolicies.cilium.io >&2
+      echo "Cilium CRD names rejected" >&2
+      exit 1
+      ;;
+    Pending) ;;
+    *) echo "Unexpected Cilium CRD state: $state" >&2; exit 1 ;;
+  esac
+  if (( SECONDS >= deadline )); then
+    k describe crd/ciliumnetworkpolicies.cilium.io >&2
+    echo "Cilium CRD did not establish within 30s" >&2
+    exit 1
+  fi
+  sleep 1
+done
 k apply -k infra/internal-dns/foundation
 k apply --dry-run=server --validate=strict -k infra/internal-dns/resolver
 kubectl kustomize infra/internal-dns/resolver | python3 -c '
