@@ -145,7 +145,7 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual(cidr_rules, [{
             'endpointSelector': {'matchLabels': {
                 'app': 'central', 'io.cilium.k8s.policy.serviceaccount': 'central'}},
-            'egress': [{'toCIDR': ['192.168.1.199/32'],
+            'egress': [{'toCIDR': ['10.70.60.5/32'],
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         }])
 

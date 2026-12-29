@@ -24,8 +24,8 @@ metadata or compare current development branches to the archived source tips.
 the stopped mirror console and export repository roles for restore verification.
 Historical guard repositories, bundles and the mirror console PVC are retained.
 
-Public hostname: `https://git.cooked.beer`. LAN HTTP: `http://192.168.1.190:30301`;
-private SSH: `ssh://git@192.168.1.190:30222`. Every healthy node serves the
+Public hostname: `https://git.cooked.beer`. LAN HTTP: `http://10.70.60.10:30301`;
+private SSH: `ssh://git@10.70.60.10:30222`. Every healthy node serves the
 NodePorts; HTTP recovery administration should use a localhost port-forward.
 The verified proxied CNAME targets tunnel
 `19dd24d6-5e63-4ba3-a23c-fbebc7312e3f.cfargotunnel.com`.

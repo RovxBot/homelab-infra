@@ -30,6 +30,38 @@ spec:
           type: RuntimeDefault
 
       initContainers:
+        - name: migrate-vlan60-proxies
+          # HA 2026.8+ ignores HTTP YAML after migrating to .storage/http.
+          # The Recreate strategy stops the old process before this offline,
+          # schema-guarded migration updates the eligible node proxy addresses.
+          image: ghcr.io/home-assistant/home-assistant:2026.12.3@sha256:c4db5b6ae253e6484e896265cce937feb9abfa4e89eb5b27e744f5fa04d24aeb
+          imagePullPolicy: IfNotPresent
+          command:
+            - python3
+            - /gitops-assets/migrate-vlan60-proxies.py
+            - /config/.storage/http
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: default-config
+              mountPath: /gitops-assets
+              readOnly: true
         - name: install-airtouch-timer-picker
           # Install the reviewed dashboard module from the generated ConfigMap
           # before Home Assistant starts serving /local assets.

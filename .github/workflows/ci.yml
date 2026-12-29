@@ -104,6 +104,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Require digest-pinned Flux bootstrap controller images
         shell: bash
@@ -146,6 +147,12 @@ jobs:
       - name: Install manifest validator dependencies
         run: python3 -m pip install PyYAML==6.0.3
 
+      - name: Verify media private HTTPS contracts
+        run: python3 -m unittest discover -s scripts/ci/tests -p test_media_private_https.py -v
+
+      - name: Qualify media TLS listener isolation and certificate rotation
+        run: python3 scripts/ci/qualify_media_private_https.py
+
       - name: Test Kyverno policy assurance
         run: python3 -m unittest discover -s scripts/ci/tests -p test_kyverno_policy_assurance.py -v
 
@@ -179,6 +186,42 @@ jobs:
           TRUST_SCOPE=cli bash scripts/ci/kyverno/trust.sh
           sudo cp .work/cel/bin/kyverno /usr/local/bin/kyverno
           kyverno version
+
+      - name: Qualify MetalLB controller chart and CEL admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          helm version --short
+          python3 scripts/ci/qualify_metallb_controller.py --output-dir .work/metallb-controller
+          kubeconform -strict -kubernetes-version 1.34.0 .work/metallb-controller/controller.yaml .work/metallb-controller/namespace.yaml .work/metallb-controller/rbac.yaml
+          kyverno apply infra/kyverno-policies/policies/workloads.yaml \
+            --resource .work/metallb-controller/controller.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+          kyverno apply infra/kyverno-policies/policies/namespace.yaml \
+            --resource .work/metallb-controller/namespace.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+
+      - name: Qualify MetalLB controller startup in isolated Kubernetes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep the disposable runtime test focused on MetalLB or its CI changes.
+          # If the PR parent is unavailable, fail safe by running the test.
+          if [[ "${{ github.event_name }}" == pull_request ]] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if ! grep -Eq '^(infra/metallb/|clusters/home/infrastructure/metallb-controller-kustomization[.]yaml$|scripts/ci/qualify_metallb_|[.]github/workflows/ci[.]yml$)' <<< "$changed"; then
+              echo "No MetalLB runtime inputs changed"
+              exit 0
+            fi
+          fi
+          kind_tools="$(mktemp -d)"
+          kind_url="https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64"
+          curl -fsSL --retry 2 --max-time 120 "$kind_url" -o "$kind_tools/kind"
+          curl -fsSL --retry 2 --max-time 60 "${kind_url}.sha256sum" -o "$kind_tools/kind.sha256"
+          printf '%s  %s\n' "$(cut -d ' ' -f1 "$kind_tools/kind.sha256")" "$kind_tools/kind" | sha256sum -c -
+          chmod +x "$kind_tools/kind"
+          PATH="$kind_tools:$PATH" bash scripts/ci/qualify_metallb_runtime.sh .work/metallb-controller
+          rm -rf "$kind_tools"
 
       - name: Validate rendered manifests
         shell: bash

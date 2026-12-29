@@ -1,0 +1,238 @@
+"""Render the exact enrolled MetalLB chart and fail closed on new exposure."""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTROLLER = ROOT / "infra/metallb/controller"
+OWNER = "homelab.cooked.beer/owner"
+CONTROLLER_IMAGE = "quay.io/metallb/controller:v0.16.1@sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420"
+SPEAKER_IMAGE = "quay.io/metallb/speaker:v0.16.1@sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc"
+
+
+def load(path):
+    return [d for d in yaml.safe_load_all(path.read_text()) if d]
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def check_configuration():
+    source, release = load(CONTROLLER / "release.yaml")
+    namespace, = load(CONTROLLER / "namespace.yaml")
+    spec = release["spec"]
+    values = spec["values"]
+    labels = namespace["metadata"]["labels"]
+    require(namespace["metadata"]["name"] == "metallb-system", "wrong namespace")
+    require(labels[OWNER] == "platform", "namespace owner")
+    for level in ("enforce", "audit", "warn"):
+        require(labels[f"pod-security.kubernetes.io/{level}"] == "restricted", "restricted PSA")
+        require(labels[f"pod-security.kubernetes.io/{level}-version"] == "latest", "PSA version")
+    require(values["loadBalancerClass"] == "metallb.io/metallb", "class scope")
+    require(values["crds"] == {"enabled": True, "validationFailurePolicy": "Fail"}, "CRD gate")
+    require(values["controller"]["enabled"] is True, "controller disabled")
+    require(values["speaker"]["enabled"] is False, "speaker must remain disabled")
+    require(values["speaker"]["memberlist"]["enabled"] is False, "memberlist disabled")
+    require(values["speaker"]["frr"]["enabled"] is False, "FRR disabled")
+    require(values["frrk8s"] == {"enabled": False, "external": False}, "FRR-K8s disabled")
+    require("quay.io/metallb/controller:" + values["controller"]["image"]["tag"] == CONTROLLER_IMAGE, "controller pin")
+    require("quay.io/metallb/speaker:" + values["speaker"]["image"]["tag"] == SPEAKER_IMAGE, "speaker pin")
+    require(spec["chart"]["spec"]["version"] == "0.16.1", "chart pin")
+    require(source["spec"]["url"] == "https://metallb.github.io/metallb", "chart source")
+    root, = load(ROOT / "clusters/home/kustomization.yaml")
+    active = [p for p in root["resources"] if "metallb" in p or "media-internal/lan" in p]
+    require(active == ["infrastructure/metallb-controller-kustomization.yaml"], "only controller may be enrolled")
+    flux, = load(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
+    require(flux["spec"]["path"] == "./infra/metallb/controller", "controller path")
+    require(flux["spec"]["wait"] is True, "wait for HelmRelease")
+    require(flux["spec"]["dependsOn"] == [{"name": "cilium"}, {"name": "kyverno-policies"}], "dependencies")
+    require(flux["spec"]["prune"] is False and flux["spec"]["deletionPolicy"] == "Orphan", "preserve CRDs on handback")
+    staged = load(ROOT / "infra/metallb/flux/kustomizations.yaml")
+    require([d["metadata"]["name"] for d in staged] == ["metallb-vlan60-pool", "jellyfin-lan-https"], "staged gate")
+    root, = load(CONTROLLER / "kustomization.yaml")
+    require(root["resources"] == ["namespace.yaml", "rbac.yaml", "release.yaml"], "controller resources only")
+    check_supplemental_rbac(load(CONTROLLER / "rbac.yaml"))
+    return source, release, namespace
+
+
+NS = "metallb-system"
+SA = "metallb-controller"
+LOCAL_ROLE = "metallb-controller-self-pod"
+RBAC = "rbac.authorization.k8s.io"
+
+
+def check_supplemental_rbac(resources):
+    require(len(resources) == 2, "exactly one supplemental Role and RoleBinding")
+    role, binding = resources
+    for obj, kind in ((role, "Role"), (binding, "RoleBinding")):
+        require(obj["apiVersion"] == RBAC + "/v1" and obj["kind"] == kind,
+                "namespace-scoped RBAC only")
+        require(obj["metadata"] == {"name": LOCAL_ROLE, "namespace": NS,
+                                    "labels": {OWNER: "platform"}}, "RBAC identity")
+    require(role["rules"] == [{"apiGroups": [""], "resources": ["pods"],
+                               "verbs": ["get"]}], "only GET in own namespace")
+    require(binding["roleRef"] == {"apiGroup": RBAC, "kind": "Role",
+                                   "name": LOCAL_ROLE}, "exact Role reference")
+    require(binding["subjects"] == [{"kind": "ServiceAccount", "name": SA,
+                                     "namespace": NS}], "only controller SA")
+
+
+def bound_rules(resources):
+    """Resolve explicit chart bindings for this service account, retaining scope."""
+    roles = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d["rules"]
+             for d in resources if d["kind"] in ("Role", "ClusterRole")}
+    result = []
+    for d in resources:
+        if d["kind"] not in ("RoleBinding", "ClusterRoleBinding"):
+            continue
+        ns = d["metadata"].get("namespace")
+        if not any(s["kind"] == "ServiceAccount" and s["name"] == SA
+                   and s.get("namespace", ns) == NS for s in d["subjects"]):
+            continue
+        ref = d["roleRef"]
+        scope = ns if d["kind"] == "RoleBinding" else None
+        key = (ref["kind"], ns if ref["kind"] == "Role" else None, ref["name"])
+        require(key in roles, f"unresolved controller RBAC: {key}")
+        result.extend((scope, rule) for rule in roles[key])
+    return result
+
+
+def allows(rules, namespace, group, resource, verb, name=None):
+    return any(
+        (scope is None or scope == namespace)
+        and (group in rule["apiGroups"] or "*" in rule["apiGroups"])
+        and (resource in rule["resources"] or "*" in rule["resources"])
+        and (verb in rule["verbs"] or "*" in rule["verbs"])
+        and ("resourceNames" not in rule or name in rule["resourceNames"])
+        for scope, rule in rules
+    )
+
+
+def check_startup_rbac(chart, supplemental):
+    """Qualify controller-only startup, reconciliation and webhook RBAC.
+
+    Based on v0.16.1 controller/main.go, internal/k8s/k8s.go, webhook.go,
+    pool_controller.go, pool_status_controller.go and configuration_state_controller.go.
+    The webhook uses the uncached APIReader; BGP/L2 config reads need get/list,
+    not speaker watch or memberlist permissions.
+    """
+    check_supplemental_rbac(supplemental)
+    baseline = bound_rules(chart)
+    require(not allows(baseline, NS, "", "pods", "get"),
+            "upstream now grants pod GET; review and retire supplemental RBAC")
+    effective = bound_rules(chart + supplemental)
+    # Namespace None means the permission is required cluster-wide. Named
+    # certificate operations must match the chart's restricted resourceNames.
+    checks = [
+        (NS, "", "pods", ("get",), None),
+        (None, "", "services", ("get", "list", "watch"), None),
+        (None, "", "services/status", ("update",), None),
+        (None, "", "namespaces", ("get", "list", "watch"), None),
+        (None, "", "nodes", ("list",), None),
+        (None, "", "events", ("create", "patch"), None),
+        (NS, "", "secrets", ("get", "list", "watch", "create", "update", "patch"), None),
+        (NS, "metallb.io", "ipaddresspools", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "ipaddresspools/status", ("update",), None),
+        (NS, "metallb.io", "communities", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "bfdprofiles", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "bgppeers", ("get", "list"), None),
+        (NS, "metallb.io", "bgpadvertisements", ("get", "list"), None),
+        (NS, "metallb.io", "l2advertisements", ("get", "list"), None),
+        (None, "metallb.io", "configurationstates", ("get", "list", "watch", "create", "patch"), None),
+        (None, "metallb.io", "configurationstates/status", ("get", "patch", "update"), None),
+        (None, "admissionregistration.k8s.io", "validatingwebhookconfigurations", ("list", "watch"), None),
+        (None, "admissionregistration.k8s.io", "validatingwebhookconfigurations",
+         ("get", "update", "patch"), "metallb-webhook-configuration"),
+        (None, "apiextensions.k8s.io", "customresourcedefinitions", ("list", "watch"), None),
+        (None, "apiextensions.k8s.io", "customresourcedefinitions",
+         ("get", "update", "patch"), "bgppeers.metallb.io"),
+        (None, "authentication.k8s.io", "tokenreviews", ("create",), None),
+        (None, "authorization.k8s.io", "subjectaccessreviews", ("create",), None),
+    ]
+    for namespace, group, resource, verbs, name in checks:
+        for verb in verbs:
+            require(allows(effective, namespace, group, resource, verb, name),
+                    f"missing controller permission: {namespace} {group}/{resource} {verb} {name}")
+    for namespace in (None, "default", NS):
+        for verb in ("get", "list", "watch", "create", "update", "patch", "delete"):
+            if namespace == NS and verb == "get":
+                continue
+            require(not allows(effective, namespace, "", "pods", verb),
+                    f"unexpected pod permission: {namespace} {verb}")
+    # No memberlist deployment read is required without the memberlist env.
+    require(not allows(effective, NS, "apps", "deployments", "get", SA),
+            "unexpected memberlist deployment permission")
+
+
+def check_rendered(resources):
+    forbidden = {"IPAddressPool", "L2Advertisement", "BGPAdvertisement", "BGPPeer",
+                 "BFDProfile", "DaemonSet", "StatefulSet", "Job", "CronJob", "Pod"}
+    require(not any(d["kind"] in forbidden for d in resources), "unexpected advertising or workload resource")
+    require(not any(d["kind"] == "Service" and d["spec"].get("type", "ClusterIP") != "ClusterIP"
+                    for d in resources), "exposed service")
+    require(not any(d["kind"] == "Service" and any("nodePort" in p for p in d["spec"].get("ports", []))
+                    for d in resources), "NodePort")
+    require(len([d for d in resources if d["kind"] == "CustomResourceDefinition"]) == 9, "unexpected CRD inventory")
+    deployment, = [d for d in resources if d["kind"] == "Deployment"]
+    require(deployment["metadata"]["name"] == "metallb-controller", "controller identity")
+    require(deployment["metadata"]["namespace"] == "metallb-system", "controller namespace")
+    template = deployment["spec"]["template"]
+    require(template["metadata"]["labels"][OWNER] == "platform", "owner label")
+    require(deployment["metadata"]["labels"][OWNER] == "platform", "deployment owner")
+    pod = template["spec"]
+    require(not any(pod.get(k, False) for k in ("hostNetwork", "hostPID", "hostIPC")), "host namespace access")
+    require(not pod.get("initContainers") and not pod.get("ephemeralContainers"), "unexpected containers")
+    require(not any("hostPath" in v for v in pod.get("volumes", [])), "hostPath")
+    require(pod["serviceAccountName"] == "metallb-controller", "service account")
+    context = pod["securityContext"]
+    require(context["runAsNonRoot"] is True and context["runAsUser"] == 65534, "nonroot")
+    require(context["seccompProfile"] == {"type": "RuntimeDefault"}, "seccomp")
+    container, = pod["containers"]
+    require(container["name"] == "controller" and container["image"] == CONTROLLER_IMAGE, "controller image")
+    require("--lb-class=metallb.io/metallb" in container["args"], "class argument")
+    require("--webhook-mode=enabled" in container["args"], "webhook disabled")
+    require(not any(e["name"] in {"METALLB_ML_SECRET_NAME", "METALLB_BGP_TYPE"} for e in container.get("env", [])), "memberlist/BGP configuration")
+    require(all("hostPort" not in p for p in container.get("ports", [])), "host port")
+    context = container["securityContext"]
+    require(context["allowPrivilegeEscalation"] is False and not context.get("privileged", False), "privilege")
+    require(context["readOnlyRootFilesystem"] is True, "read-only root")
+    require(context["capabilities"] == {"drop": ["ALL"]}, "capabilities")
+    require("readinessProbe" in container and "livenessProbe" in container, "probes")
+    for key in ("requests", "limits"):
+        require(all(container["resources"][key].get(r) for r in ("cpu", "memory")), "resource budgets")
+    return deployment
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", type=Path, required=True)
+    args = parser.parse_args()
+    source, release, namespace = check_configuration()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    spec = release["spec"]
+    with tempfile.TemporaryDirectory() as temp:
+        values = Path(temp) / "values.yaml"
+        values.write_text(yaml.safe_dump(spec["values"]))
+        rendered = subprocess.run(
+            ["helm", "template", spec["releaseName"], spec["chart"]["spec"]["chart"],
+             "--repo", source["spec"]["url"], "--version", spec["chart"]["spec"]["version"],
+             "--namespace", namespace["metadata"]["name"], "--include-crds",
+             "--values", str(values)], check=True, text=True, capture_output=True).stdout
+    chart = [d for d in yaml.safe_load_all(rendered) if d]
+    deployment = check_rendered(chart)
+    supplemental = load(CONTROLLER / "rbac.yaml")
+    check_startup_rbac(chart, supplemental)
+    (args.output_dir / "rbac.yaml").write_text(yaml.safe_dump_all(supplemental))
+    (args.output_dir / "rendered.yaml").write_text(rendered)
+    (args.output_dir / "controller.yaml").write_text(yaml.safe_dump(deployment))
+    (args.output_dir / "namespace.yaml").write_text(yaml.safe_dump(namespace))
+    print("MetalLB controller-only rendering, startup RBAC and restricted security contract passed")
+
+
+if __name__ == "__main__":
+    main()

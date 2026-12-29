@@ -22,6 +22,7 @@ configMapGenerator:
   - name: home-assistant-default-config
     files:
       - configuration.yaml=config/configuration.yaml
+      - migrate-vlan60-proxies.py=config/migrate-vlan60-proxies.py
       - birdnet.yaml=config/packages/birdnet.yaml
       - birds-dashboard.yaml=config/dashboards/birds-dashboard.yaml
       - home-dashboard.yaml=config/dashboards/home-dashboard.yaml

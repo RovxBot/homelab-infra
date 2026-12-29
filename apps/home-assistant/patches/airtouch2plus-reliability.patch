@@ -370,6 +370,44 @@ index 451ab0e..7f2b24e 100644
      # Return info that you want to store in the config entry.
      return {"title": "Airtouch 2+ Control System"}
  
+@@ -68,8 +72,37 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+         return self.async_show_form(
+             step_id="user", data_schema=STEP_USER_DATA_SCHEMA, errors=errors
+         )
+ 
+ 
++    async def async_step_reconfigure(
++        self, user_input: dict[str, Any] | None = None
++    ) -> FlowResult:
++        """Change the host without replacing the existing config entry."""
++        entry = self._get_reconfigure_entry()
++        errors = {}
++        if user_input is not None:
++            try:
++                await validate_input(self.hass, user_input)
++            except CannotConnect:
++                errors["base"] = "cannot_connect"
++            except NoUnits:
++                errors["base"] = "no_units"
++            except Exception:  # pylint: disable=broad-except
++                _LOGGER.exception("Unexpected exception")
++                errors["base"] = "unknown"
++            else:
++                return self.async_update_reload_and_abort(
++                    entry, data_updates={CONF_HOST: user_input[CONF_HOST]}
++                )
++        return self.async_show_form(
++            step_id="reconfigure",
++            data_schema=vol.Schema({
++                vol.Required(CONF_HOST, default=(user_input or entry.data)[CONF_HOST]): str
++            }),
++            errors=errors,
++        )
++
++
+ class CannotConnect(HomeAssistantError):
+     """Error to indicate we cannot connect."""
+ 
 diff --git a/custom_components/airtouch2plus/fan.py b/custom_components/airtouch2plus/fan.py
 index 974fc1e..cb6b3ed 100644
 --- a/custom_components/airtouch2plus/fan.py
@@ -610,3 +648,35 @@ index 0000000..7f5a33d
 +        await asyncio.gather(*tasks, return_exceptions=True)
 +        self._status_times.clear()
 +        self._notify()
+
+diff --git a/custom_components/airtouch2plus/strings.json b/custom_components/airtouch2plus/strings.json
+--- a/custom_components/airtouch2plus/strings.json
++++ b/custom_components/airtouch2plus/strings.json
+@@ -2,5 +2,11 @@
+   "config": {
+     "step": {
++      "reconfigure": {
++        "title": "Change AirTouch2+ host IP",
++        "data": {
++          "host": "Host"
++        }
++      },
+       "user": {
+         "title": "Enter AirTouch2+ host IP",
+         "data": {
+
+diff --git a/custom_components/airtouch2plus/translations/en.json b/custom_components/airtouch2plus/translations/en.json
+--- a/custom_components/airtouch2plus/translations/en.json
++++ b/custom_components/airtouch2plus/translations/en.json
+@@ -14,5 +14,11 @@
+                 "description": "Do you want to start setup?"
+             },
++            "reconfigure": {
++              "title": "Change AirTouch2+ host IP",
++              "data": {
++                "host": "Host"
++              }
++            },
+             "user": {
+                 "data": {
+                     "host": "Host"

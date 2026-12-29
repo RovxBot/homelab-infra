@@ -1,16 +1,16 @@
 # WotLK HostPort migration
 
-The WotLK auth and world servers currently use `hostNetwork` only to expose
+Historical procedure: the WotLK auth and world servers previously used `hostNetwork` only to expose
 two game listeners on their pinned nodes. Move them to explicit `hostPort`
 only after the portmap preflight below succeeds. This is a player-visible
 maintenance change; it is intentionally split from enabling the CNI support.
 
 | Workload | Node | LAN address | Listener |
 | --- | --- | --- | --- |
-| `wotlk-authserver` | `metal7` | `192.168.1.197` | TCP 3724 |
-| `wotlk-worldserver` | `metal4` | `192.168.1.47` | TCP 8085 |
+| `wotlk-authserver` | `metal7` | `10.70.60.17` | TCP 3724 |
+| `wotlk-worldserver` | `metal4` | `10.70.60.14` | TCP 8085 |
 
-The OCI edge continues forwarding to those same LAN addresses and ports. SOAP
+As of 28 December 2026, PR #2767 is merged and the OCI edge forwards to these VLAN60 addresses. The historical hostPort procedure below is not an instruction to repeat the migration. Actual public game login remains pending; retain old peer routes until verified. SOAP
 TCP 7878, MariaDB TCP 3306 and registration stay ClusterIP-only.
 
 ## Portmap preflight
@@ -49,8 +49,8 @@ After a successful preflight, use a distinct PR to:
 
 1. Remove `hostNetwork: true` and `ClusterFirstWithHostNet` from the two
    Deployments.
-2. Add `hostPort` and `hostIP` only to auth TCP 3724 on `192.168.1.197` and
-   world TCP 8085 on `192.168.1.47`. Do not expose SOAP.
+2. Add `hostPort` and `hostIP` only to auth TCP 3724 on `10.70.60.17` and
+   world TCP 8085 on `10.70.60.14`. Do not expose SOAP.
 3. Roll auth first, test LAN and public `grim.cooked.beer:3724`, then roll
    world and test its existing OCI public `grim.cooked.beer:8443` path with a
    real game client.
