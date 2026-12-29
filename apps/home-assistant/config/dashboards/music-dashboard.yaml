@@ -13,18 +13,6 @@ views:
             heading_style: title
             icon: mdi:music-note
           - type: media-control
-            entity: media_player.shed_shield
-            name: SHIELD — Shed
-          - type: entities
-            show_header_toggle: false
-            entities:
-              - entity: switch.shed_shield_autoplay
-                name: Autoplay
-              - entity: switch.shed_shield_crossfade
-                name: Crossfade
-              - entity: button.shed_shield_favorite_current_song
-                name: Favorite current song
-          - type: media-control
             entity: media_player.living_room_living_room_tv
             name: Living Room TV
           - type: entities
@@ -38,7 +26,7 @@ views:
                 name: Favorite current song
           - type: media-control
             entity: media_player.shield_3
-            name: SHIELD — Unassigned
+            name: SHIELD
           - type: entities
             show_header_toggle: false
             entities:

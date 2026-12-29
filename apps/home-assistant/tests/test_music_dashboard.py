@@ -50,10 +50,20 @@ class MusicDashboardTests(unittest.TestCase):
         music = cards(load('config/dashboards/music-dashboard.yaml'))
         players = {card['entity'] for card in music if card['type'] == 'media-control'}
         self.assertEqual(players, {
-            'media_player.shed_shield',
             'media_player.living_room_living_room_tv',
             'media_player.shield_3',
         })
+        shield_controls = [
+            entity['entity']
+            for card in music if card['type'] == 'entities'
+            for entity in card['entities'] if 'shield' in entity['entity']
+        ]
+        self.assertCountEqual(shield_controls, [
+            'switch.shield_autoplay',
+            'switch.shield_crossfade',
+            'button.shield_favorite_current_song',
+        ])
+        self.assertNotIn('shed_shield', str(music))
         embed, = [card for card in music if card['type'] == 'iframe']
         self.assertEqual(embed['url'], 'https://koito.cooked.beer/listens?period=all_time')
         self.assertFalse(embed.get('disable_sandbox', False))
