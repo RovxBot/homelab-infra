@@ -119,6 +119,60 @@ Capture each original integration URL and test the new connection in the
 application settings before saving. Do not change the public Jellyfin URL or
 other public links. The pre-change API URLs remain available for rollback.
 The staged candidate policies add exact proxy-to-backend and authorized
-client-to-proxy/DNS flows, but are not included in production. The remaining
-Radarr/Sonarr/Prowlarr consumer opt-ins and actual media policy activation
-follow the successful Seerr canary in separate reviewed changes.
+client-to-proxy/DNS flows, but are not included in production. Seerr's canary
+passed private, cluster and public DNS, NXDOMAIN and normal TLS validation;
+the owner confirmed the three integration URLs were migrated successfully.
+
+## Remaining media DNS consumers
+
+Radarr, Sonarr and Prowlarr opt in to the same resolver (10.96.0.53). The
+owner-provided pre-canary baseline for all three matched the Seerr search list
+and ndots:5. Only their exact media namespace, app and default service-account
+identities are added to the resolver's UDP/TCP 53 allowlist. The existing
+apps-arr dependency on internal-dns orders the rollout; all three Deployments
+retain their Recreate strategy, so expect a brief interruption during the
+shared GitOps reconciliation. No storage, external ingress, public URL, proxy
+policy or certificate changes. Jellyfin and SABnzbd remain DNS destinations
+and do not opt in; LAN Jellyfin access is separate work.
+
+After the owner merges, confirm the new Git revision is applied by
+internal-dns-foundation, internal-dns, apps-arr and media-private-https.
+Confirm each Deployment has rolled out and its resolver configuration matches:
+
+```sh
+for app in radarr sonarr prowlarr; do
+  kubectl -n media rollout status deployment/"$app" --timeout=5m
+  kubectl -n media exec deployment/"$app" -- cat /etc/resolv.conf
+done
+```
+
+Use actual DNS (no --resolve and no --insecure) from each caller:
+
+```sh
+for pair in radarr:prowlarr radarr:sabnzbd sonarr:prowlarr sonarr:sabnzbd \
+            prowlarr:radarr prowlarr:sonarr prowlarr:sabnzbd; do
+  app=${pair%%:*}; target=${pair#*:}
+  kubectl -n media exec deployment/"$app" -- curl -fsS --max-time 10 \
+    -o /dev/null -w "$app -> $target HTTP %{http_code}; TLS %{ssl_verify_result}\n" \
+    "https://$target.internal.cooked.beer/__media_tls_ready"
+done
+```
+
+Expect HTTP 204 and TLS verify 0 for all seven paths. Also verify each app's
+existing service discovery, external DNS and unknown private name NXDOMAIN;
+verify TLS to an unapproved listener fails from a non-authorized source.
+The readiness endpoint tests the proxy, not authenticated backend operations.
+
+Before changing app settings, retain each existing URL and confirm public
+access. In Prowlarr's existing application definitions use the internal HTTPS
+Radarr and Sonarr URLs and the internal Prowlarr URL advertised to those apps;
+test each before saving/syncing. For each existing SABnzbd download client in
+Radarr, Sonarr and Prowlarr, set host sabnzbd.internal.cooked.beer, port 443,
+SSL enabled, and preserve existing URL base, credentials, categories and paths.
+If SABnzbd rejects the Host header, add only sabnzbd.internal.cooked.beer to
+its existing host allowlist; never disable host verification. Test in each
+app before saving. Verify indexer sync, download client tests, existing NAS
+imports, Seerr requests and public access. Roll back any failing integration
+to its former URL before reverting this DNS enrollment through Git.
+Do not activate the staged enforcement root, change the public URLs, or
+resume Tuppr/deferred CronJobs in this change.

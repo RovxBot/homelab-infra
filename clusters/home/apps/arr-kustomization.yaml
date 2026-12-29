@@ -7,7 +7,7 @@ spec:
   interval: 5m
   path: ./clusters/home/apps/arr
   prune: true
-  # Do not roll the Seerr resolver opt-in until the shared DNS owner is Ready.
+  # Do not roll the media consumer resolver opt-ins until the shared DNS owner is Ready.
   dependsOn:
     - name: internal-dns
   sourceRef:

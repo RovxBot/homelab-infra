@@ -17,6 +17,13 @@ spec:
         app: radarr
     spec:
       automountServiceAccountToken: false
+      # Use the qualified, restricted private DNS resolver for media integrations.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: [10.96.0.53]
+        searches: [media.svc.cluster.local, svc.cluster.local, cluster.local]
+        options:
+          - {name: ndots, value: "5"}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
