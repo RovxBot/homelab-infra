@@ -105,7 +105,9 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                     self.assertEqual(service['ports'][0]['nodePort'], 30283)
                     spec = self.policies[namespace]['immich-server']
                     peers = [GATUS, pod_peer({'app': 'wireguard-client'}, 'wireguard'),
-                             {'ipBlock': {'cidr': '192.168.1.0/24'}}]
+                             {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                             *({'ipBlock': {'cidr': cidr}} for cidr in
+                               ('10.70.10.0/26', '10.70.30.0/27', '10.70.90.2/32'))]
                 else:
                     self.assertEqual(service.get('type', 'ClusterIP'), 'ClusterIP')
                     spec = self.policies[namespace]['invoiceninja-app']
@@ -349,6 +351,9 @@ class MediaNetworkPolicyTests(unittest.TestCase):
                 ingress, = self.policies[app]['ingress']
                 self.assertCountEqual(ingress['from'], [
                     {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                    *({'ipBlock': {'cidr': cidr}} for cidr in
+                      ('10.70.10.0/26', '10.70.30.0/27', '10.70.50.0/27', '10.70.90.2/32')
+                      if app == 'jellyfin'),
                     GATUS, HOMEPAGE, edge,
                     *(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app]),
                 ])
