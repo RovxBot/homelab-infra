@@ -245,6 +245,17 @@ def check_startup_rbac(chart, supplemental):
 
 
 
+def check_pool_crd_scopes(resources):
+    # Match the precise Helm-installed contracts in check_production_graph.
+    reviewed = {"IPAddressPool", "L2Advertisement"}
+    scopes = [(d["spec"]["names"]["kind"], d["spec"]["scope"])
+              for d in resources if d["kind"] == "CustomResourceDefinition"
+              and d["spec"]["group"] == "metallb.io"
+              and d["spec"]["names"]["kind"] in reviewed]
+    require(sorted(scopes) == sorted((kind, "Namespaced") for kind in reviewed),
+            "reviewed MetalLB CRD scope contract")
+
+
 def check_rendered(resources):
     forbidden = {"IPAddressPool", "L2Advertisement", "BGPAdvertisement", "BGPPeer",
                  "BFDProfile", "StatefulSet", "Job", "CronJob", "Pod"}
@@ -254,6 +265,7 @@ def check_rendered(resources):
     require(not any(d["kind"] == "Service" and any("nodePort" in p for p in d["spec"].get("ports", []))
                     for d in resources), "NodePort")
     require(len([d for d in resources if d["kind"] == "CustomResourceDefinition"]) == 9, "unexpected CRD inventory")
+    check_pool_crd_scopes(resources)
     deployment, = [d for d in resources if d["kind"] == "Deployment"]
     require(deployment["metadata"]["name"] == "metallb-controller", "controller identity")
     require(deployment["metadata"]["namespace"] == "metallb-system", "controller namespace")

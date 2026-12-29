@@ -263,6 +263,21 @@ class JellyfinLANStaging(unittest.TestCase):
             with self.subTest(resource=resource), self.assertRaises(ValueError):
                 checks["check_rendered"]([resource])
 
+    def test_pool_crd_scope_contract_is_exact(self):
+        import copy
+        import runpy
+        check = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))["check_pool_crd_scopes"]
+        crds = [{"kind": "CustomResourceDefinition",
+                 "spec": {"group": "metallb.io", "names": {"kind": kind},
+                          "scope": "Namespaced"}}
+                for kind in ("IPAddressPool", "L2Advertisement")]
+        check(crds)
+        changed = copy.deepcopy(crds)
+        changed[0]["spec"]["scope"] = "Cluster"
+        for invalid in (changed, crds[:1], crds + [crds[0]]):
+            with self.assertRaisesRegex(ValueError, "CRD scope contract"):
+                check(invalid)
+
     def test_controller_self_pod_rbac_is_least_privilege(self):
         import copy
         import runpy

@@ -45,6 +45,9 @@ SCOPE_GROUPS = {
     ('policies.kyverno.io', 'Namespaced'): 'NamespacedValidatingPolicy PolicyException',
     # Cilium v1.19.6 chart CRDs, installed by its HelmRelease.
     ('cilium.io', 'Namespaced'): 'CiliumNetworkPolicy',
+    # MetalLB v0.16.1 charts/metallb/charts/crds/templates/crds.yaml.
+    # Only the reviewed pool and staged L2 advertisement types are registered.
+    ('metallb.io', 'Namespaced'): 'IPAddressPool L2Advertisement',
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
