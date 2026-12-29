@@ -1,0 +1,29 @@
+# MetalLB 0.16.1 creates the shared pod-lister Role only with speaker.enabled.
+# The controller nevertheless GETs its own dynamically named Pod at startup.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: metallb-controller-self-pod
+  namespace: metallb-system
+  labels:
+    homelab.cooked.beer/owner: platform
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: metallb-controller-self-pod
+  namespace: metallb-system
+  labels:
+    homelab.cooked.beer/owner: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: metallb-controller-self-pod
+subjects:
+  - kind: ServiceAccount
+    name: metallb-controller
+    namespace: metallb-system

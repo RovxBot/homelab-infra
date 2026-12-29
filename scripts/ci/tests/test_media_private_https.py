@@ -262,6 +262,52 @@ class JellyfinLANStaging(unittest.TestCase):
             with self.subTest(resource=resource), self.assertRaises(ValueError):
                 checks["check_rendered"]([resource])
 
+    def test_controller_self_pod_rbac_is_least_privilege(self):
+        import copy
+        import runpy
+        checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
+        rbac = docs(ROOT / "infra/metallb/controller/rbac.yaml")
+        checks["check_supplemental_rbac"](rbac)
+        rules = checks["bound_rules"](rbac)
+        self.assertTrue(checks["allows"](rules, "metallb-system", "", "pods", "get"))
+        self.assertFalse(checks["allows"](rules, "default", "", "pods", "get"))
+        self.assertFalse(checks["allows"](rules, None, "", "pods", "get"))
+        for verb in ("list", "watch", "create", "patch", "delete"):
+            self.assertFalse(checks["allows"](rules, "metallb-system", "", "pods", verb))
+        self.assertFalse(checks["allows"](rules, "metallb-system", "", "secrets", "get"))
+        for mutation in ("verb", "subject", "namespace", "cluster-role", "missing"):
+            changed = copy.deepcopy(rbac)
+            if mutation == "verb":
+                changed[0]["rules"][0]["verbs"].append("list")
+            elif mutation == "subject":
+                changed[1]["subjects"][0]["name"] = "default"
+            elif mutation == "namespace":
+                changed[0]["metadata"]["namespace"] = "default"
+            elif mutation == "cluster-role":
+                changed[0]["kind"] = "ClusterRole"
+            else:
+                changed.pop()
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                checks["check_supplemental_rbac"](changed)
+
+    def test_controller_startup_rbac_fails_closed(self):
+        import runpy
+        checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
+        rbac = docs(ROOT / "infra/metallb/controller/rbac.yaml")
+        # CI runs this same check against the actual Helm render. Reject
+        # both a missing chart binding and a redundant upstream fix.
+        with self.assertRaisesRegex(ValueError, "missing controller permission"):
+            checks["check_startup_rbac"]([], rbac)
+        with self.assertRaisesRegex(ValueError, "upstream now grants pod GET"):
+            checks["check_startup_rbac"](rbac, rbac)
+        named = [(None, {"apiGroups": ["apiextensions.k8s.io"],
+                         "resources": ["customresourcedefinitions"],
+                         "verbs": ["patch"], "resourceNames": ["bgppeers.metallb.io"]})]
+        self.assertTrue(checks["allows"](named, None, "apiextensions.k8s.io",
+                        "customresourcedefinitions", "patch", "bgppeers.metallb.io"))
+        self.assertFalse(checks["allows"](named, None, "apiextensions.k8s.io",
+                         "customresourcedefinitions", "patch", "unrelated.example.com"))
+
     def test_native_metallb_controller_only_enrollment(self):
         _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
         values = release["spec"]["values"]

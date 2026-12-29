@@ -166,3 +166,69 @@ namespace or CRDs. The controller owner uses prune=false and Orphan to avoid
 accidental removal of CRDs; simply removing its enrollment does not uninstall
 the release.
 
+## Controller-only startup recovery (0.16.1)
+
+PR #2821 exposed an upstream chart RBAC defect: `internal/k8s/k8s.go`
+unconditionally GETs the controller's own Pod to set ConfigurationState owner
+references. The 0.16.1 `charts/metallb/templates/rbac.yaml` emits and binds
+the shared pod-lister Role only when the speaker is enabled. The normal
+controller Role and ClusterRole remain present with speaker disabled.
+
+The GitOps-owned `metallb-controller-self-pod` Role/RoleBinding adds exactly
+`get` on core `pods` in `metallb-system`, only for the controller service
+account. The generated Pod name changes on each rollout, so a fixed
+resourceNames restriction would break replacement Pods. There is no list,
+watch, mutation, cross-namespace or additional cluster-wide permission.
+The chart's existing bindings cover service/configuration state reconciliation,
+pool status, webhook Secret and CA rotation, and metrics authentication.
+Memberlist deployment discovery is not invoked without its environment
+variables. Revisit and remove this supplemental Role/RoleBinding when
+speaker activation or an upstream fix makes it redundant; because the Flux
+owner uses prune=false, explicitly review removal of the two named objects.
+
+Sources pinned to v0.16.1:
+- https://github.com/metallb/metallb/blob/v0.16.1/charts/metallb/templates/rbac.yaml
+- https://github.com/metallb/metallb/blob/v0.16.1/internal/k8s/k8s.go
+- https://github.com/metallb/metallb/blob/v0.16.1/controller/main.go
+- https://github.com/metallb/metallb/blob/v0.16.1/internal/k8s/webhook.go
+
+CI checks the effective bound RBAC from the actual Helm render and the
+supplemental manifest, schema and CEL admission. An isolated kind startup
+test also verifies that the real pinned controller becomes available, creates
+its Pod-owned ConfigurationState, rotates the webhook CA and exposes a ready
+webhook endpoint; it checks negative Pod authorization and absence of
+speaker, pools, advertisements and LoadBalancer Services. This is not a
+production apply and does not qualify the future speaker or network path.
+Do not merge if the startup test fails; do not grant speculative RBAC.
+
+After merging the correction, wait for Flux to apply the supplemental RBAC,
+then verify the following (read-only):
+
+```sh
+SA=system:serviceaccount:metallb-system:metallb-controller
+kubectl -n metallb-system get role/metallb-controller-self-pod rolebinding/metallb-controller-self-pod
+kubectl auth can-i get pods -n metallb-system --as="$SA"       # yes
+kubectl auth can-i list pods -n metallb-system --as="$SA"      # no
+kubectl auth can-i get pods -n default --as="$SA"              # no
+kubectl -n metallb-system get helmrelease metallb
+kubectl -n metallb-system rollout status deployment/metallb-controller --timeout=5m
+kubectl -n metallb-system logs deployment/metallb-controller --tail=100
+kubectl -n metallb-system get configurationstates,endpointslices
+kubectl -n flux-system get kustomization metallb-controller
+```
+
+The existing Pod should retry without deletion. If HelmRelease is terminal
+after the original failed install, review its conditions first and request a
+**targeted** retry only after the RoleBinding is present and GET succeeds
+(requires operator approval):
+
+```sh
+STAMP=$(date -Is)
+kubectl -n metallb-system annotate helmrelease metallb \
+  reconcile.fluxcd.io/requestedAt="$STAMP" \
+  reconcile.fluxcd.io/resetAt="$STAMP" --overwrite
+```
+
+Then repeat the controller-only verification above, including Tuppr and
+CronJob suspensions. Do not resume other Flux owners, prune the namespace or
+CRDs, or enroll speaker/pool/LAN components during recovery.
