@@ -42,6 +42,7 @@ resources:
   - ../../infra/stackrox/flux/secured-cluster.yaml
   - ../../infra/internal-dns/flux
   - ../../infra/media-internal/flux
+  - infrastructure/metallb-controller-kustomization.yaml
   - infrastructure/tuppr-source.yaml
   - infrastructure/tuppr-kustomization.yaml
 
