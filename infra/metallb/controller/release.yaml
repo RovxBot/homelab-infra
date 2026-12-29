@@ -33,19 +33,33 @@ spec:
       validationFailurePolicy: Fail
     frrk8s:
       enabled: false
+      external: false
+    # Speaker and memberlist are deliberately disabled until a later PR.
     speaker:
-      enabled: true
+      enabled: false
+      image:
+        tag: "v0.16.1@sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc"
       frr:
         enabled: false
       ignoreExcludeLB: false
       memberlist:
-        enabled: true
+        enabled: false
         mlBindPort: 7946
       resources:
         requests: {cpu: 50m, memory: 64Mi}
         limits: {cpu: 250m, memory: 256Mi}
     controller:
       enabled: true
+      image:
+        tag: "v0.16.1@sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420"
+      labels:
+        homelab.cooked.beer/owner: platform
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       resources:
         requests: {cpu: 50m, memory: 64Mi}
         limits: {cpu: 250m, memory: 256Mi}

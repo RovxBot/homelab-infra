@@ -1,21 +1,4 @@
-# Staged only: do not enroll in clusters/home until runbook gates pass.
-apiVersion: kustomize.toolkit.fluxcd.io/v1
-kind: Kustomization
-metadata:
-  name: metallb-controller
-  namespace: flux-system
-spec:
-  interval: 10m
-  timeout: 15m
-  path: ./infra/metallb/controller
-  prune: false
-  deletionPolicy: Orphan
-  wait: true
-  sourceRef: {kind: GitRepository, name: flux-system}
-  dependsOn:
-    - name: cilium
-    - name: kyverno-policies
----
+# Staged only: do not enroll until the separate speaker and VIP gates pass.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:

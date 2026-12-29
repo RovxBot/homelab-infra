@@ -4,9 +4,8 @@ metadata:
   name: metallb-system
   labels:
     homelab.cooked.beer/owner: platform
-    # Speaker needs host networking and NET_RAW for ARP; only this namespace.
-    # Admission qualification and exact workload exceptions are activation gates.
-    pod-security.kubernetes.io/enforce: privileged
+    # Controller only: speaker security boundary requires separate review.
+    pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/audit-version: latest

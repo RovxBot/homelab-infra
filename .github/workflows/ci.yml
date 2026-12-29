@@ -186,6 +186,20 @@ jobs:
           sudo cp .work/cel/bin/kyverno /usr/local/bin/kyverno
           kyverno version
 
+      - name: Qualify MetalLB controller chart and CEL admission
+        shell: bash
+        run: |
+          set -euo pipefail
+          helm version --short
+          python3 scripts/ci/qualify_metallb_controller.py --output-dir .work/metallb-controller
+          kubeconform -strict -kubernetes-version 1.34.0 .work/metallb-controller/controller.yaml .work/metallb-controller/namespace.yaml
+          kyverno apply infra/kyverno-policies/policies/workloads.yaml \
+            --resource .work/metallb-controller/controller.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+          kyverno apply infra/kyverno-policies/policies/namespace.yaml \
+            --resource .work/metallb-controller/namespace.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+
       - name: Validate rendered manifests
         shell: bash
         run: |

@@ -247,23 +247,43 @@ class JellyfinLANStaging(unittest.TestCase):
             self.assertNotIn(name(host), nginx)
         self.assertNotIn("real_ip_header", nginx)
 
-    def test_native_metallb_and_not_enrolled(self):
+    def test_controller_configuration_and_exposure_guard(self):
+        import runpy
+        checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
+        checks["check_configuration"]()
+        for resource in (
+            {"kind": "DaemonSet"},
+            {"kind": "IPAddressPool"},
+            {"kind": "L2Advertisement"},
+            {"kind": "BGPPeer"},
+            {"kind": "Service", "spec": {"type": "LoadBalancer"}},
+            {"kind": "Service", "spec": {"ports": [{"nodePort": 32000}]}}
+        ):
+            with self.subTest(resource=resource), self.assertRaises(ValueError):
+                checks["check_rendered"]([resource])
+
+    def test_native_metallb_controller_only_enrollment(self):
         _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
         values = release["spec"]["values"]
         self.assertEqual(release["spec"]["chart"]["spec"]["version"], "0.16.1")
         self.assertEqual(values["loadBalancerClass"], "metallb.io/metallb")
         self.assertFalse(values["frrk8s"]["enabled"])
         self.assertFalse(values["speaker"]["frr"]["enabled"])
-        self.assertTrue(values["speaker"]["memberlist"]["enabled"])
+        self.assertFalse(values["speaker"]["enabled"])
+        self.assertFalse(values["speaker"]["memberlist"]["enabled"])
+        self.assertFalse(values["frrk8s"]["external"])
         self.assertTrue(values["crds"]["enabled"])
-        controller, pool, proxy = docs(ROOT / "infra/metallb/flux/kustomizations.yaml")
+        controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
+        pool, proxy = docs(ROOT / "infra/metallb/flux/kustomizations.yaml")
+        self.assertEqual(controller["spec"]["path"], "./infra/metallb/controller")
+        self.assertEqual(controller["metadata"]["name"], "metallb-controller")
         self.assertIn({"name": "metallb-controller"}, pool["spec"]["dependsOn"])
         self.assertIn({"name": "metallb-vlan60-pool"}, proxy["spec"]["dependsOn"])
         self.assertIn({"name": "media-private-certificates"}, proxy["spec"]["dependsOn"])
         home = (ROOT / "clusters/home/kustomization.yaml").read_text()
+        self.assertIn("  - infrastructure/metallb-controller-kustomization.yaml", home)
         self.assertNotIn("infra/metallb", home)
         self.assertNotIn("infra/media-internal/lan", home)
 
 if __name__ == "__main__":
     unittest.main()
-
