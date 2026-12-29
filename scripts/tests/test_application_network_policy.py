@@ -450,7 +450,7 @@ class MediaNetworkPolicyTests(unittest.TestCase):
     def test_candidate_targets_only_media(self):
         candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
         self.assertEqual(candidate['namespace'], 'media')
-        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
+        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml', 'private-https-connectivity.yaml'])
 
 
 class HomeAutomationNetworkPolicyTests(unittest.TestCase):

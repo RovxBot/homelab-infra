@@ -20,6 +20,11 @@ spec:
             app.kubernetes.io/name: gatus
             homelab.cooked.beer/component: internal-health
             io.cilium.k8s.policy.serviceaccount: default
+        # First media consumer canary; only the existing Seerr identity.
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: jellyseerr
+            io.cilium.k8s.policy.serviceaccount: default
       toPorts:
         - ports:
             - {port: '53', protocol: UDP}
