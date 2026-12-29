@@ -116,24 +116,36 @@ class MediaPrivateHTTPS(unittest.TestCase):
             self.assertIn(f"rewrite stop name exact {name(host)}. {host}-internal.media.svc.cluster.local.", rewrites)
         self.assertNotIn("rewrite stop name suffix", rewrites)
 
-    def test_seer_dns_canary_only_and_staged_policies(self):
+    def test_exact_media_dns_consumers_and_staged_policies(self):
         root, = docs(ROOT / "infra/internal-dns/foundation/networkpolicy.yaml")
         peers = root["spec"]["ingress"][0]["fromEndpoints"]
         media = [x["matchLabels"] for x in peers if x["matchLabels"].get("io.kubernetes.pod.namespace") == "media"]
-        self.assertEqual(media, [{"io.kubernetes.pod.namespace": "media", "app": "jellyseerr",
-                                 "io.cilium.k8s.policy.serviceaccount": "default"}])
+        consumers = {"jellyseerr", "radarr", "sonarr", "prowlarr"}
+        self.assertCountEqual(media, [{"io.kubernetes.pod.namespace": "media", "app": app,
+                                       "io.cilium.k8s.policy.serviceaccount": "default"} for app in consumers])
+        self.assertEqual(root["spec"]["ingress"][0]["toPorts"],
+            [{"ports": [{"port": "53", "protocol": "UDP"}, {"port": "53", "protocol": "TCP"}]}])
         for host, (app, _, _, _) in APPS.items():
             dep, = docs(ROOT / "apps" / app / "deployment.yaml")
             pod = dep["spec"]["template"]["spec"]
-            if app == "jellyseerr":
+            if app in consumers:
+                self.assertEqual(dep["metadata"]["namespace"], "media")
+                self.assertEqual(dep["spec"]["template"]["metadata"]["labels"]["app"], app)
+                self.assertEqual(pod.get("serviceAccountName", "default"), "default")
                 self.assertEqual(pod["dnsPolicy"], "None")
                 self.assertEqual(pod["dnsConfig"], {"nameservers": ["10.96.0.53"],
                     "searches": ["media.svc.cluster.local", "svc.cluster.local", "cluster.local"],
                     "options": [{"name": "ndots", "value": "5"}]})
             else:
                 self.assertNotEqual(pod.get("dnsPolicy"), "None")
+                self.assertNotIn("10.96.0.53", pod.get("dnsConfig", {}).get("nameservers", []))
         arr, = docs(ROOT / "clusters/home/apps/arr-kustomization.yaml")
-        self.assertIn({"name": "internal-dns"}, arr["spec"]["dependsOn"])
+        self.assertEqual(arr["spec"]["dependsOn"], [{"name": "internal-dns"}])
+        arr_root, = docs(ROOT / "clusters/home/apps/arr/kustomization.yaml")
+        self.assertTrue(all(f"../../../../apps/{app}" in arr_root["resources"] for app in consumers))
+        # SABnzbd is a destination, not a DNS consumer; all three download clients
+        # already have exactly scoped access to its HTTPS listener.
+        self.assertEqual(APPS["sabnzbd"][3], {"radarr", "sonarr", "prowlarr"})
         candidate = ROOT / "clusters/home/apps/media/policies"
         resources = docs(candidate / "private-https-connectivity.yaml")
         self.assertEqual(len(resources), 6)
