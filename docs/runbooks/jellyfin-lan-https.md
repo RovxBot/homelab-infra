@@ -363,3 +363,75 @@ gates; do not add DNS until the VIP has passed actual HTTPS and negative
 network tests. For pool-only rollback with no allocations, revert the
 pool-only enrollment via GitOps; do not delete the MetalLB namespace,
 controller or CRDs.
+
+## Dedicated Jellyfin HTTPS VIP activation
+
+The operator confirmed VLAN90 Admin access in addition to the existing
+Wi-Fi, LAN and Media zones. The owner-provided address inventory shows the
+tagged VLAN60 /27 on every node: metal4 uses `enp0s25.60`; metal0, metal2,
+metal3, and metal5–metal8 use `enp0s31f6.60`. The advertisement selects
+only metal4–metal8, matching the dedicated proxy affinity, and only these
+two tagged interfaces. Node exclusion labels are still respected; check
+that at least two eligible worker nodes without exclusion labels can host
+the proxy before merging.
+
+The pool is live and Ready at merged #2826 with 10 available, 0 assigned;
+MCP confirmed 60/60 Flux owners Ready before preparing this change. Your
+confirmation of free addresses remains operator evidence, not independent
+ARP evidence. The next change enrolls the exact L2Advertisement and
+Jellyfin owner only. The service explicitly requests 10.70.60.21, uses
+Local external traffic policy and no application NodePort. All source
+filters (Service, Cilium and Nginx) allow only:
+
+- Wi-Fi: `10.70.10.0/26`
+- LAN: `10.70.30.0/27`
+- Media: `10.70.50.0/27`
+- Admin: `10.70.90.0/28`
+
+The separate staged Jellyfin ingress candidate includes the exact new
+proxy service account on TCP 8096; it is not enrolled or enforced by
+this change. No first enforcing policy is added to the Jellyfin backend.
+Existing NodePort 32096, public exposure, existing ClusterIP TLS proxy,
+NAS rules and maintenance suspensions are unchanged.
+
+**Before merge:** confirm `kubectl get nodes -L node.kubernetes.io/exclude-from-external-load-balancers`
+and install or confirm the narrow UniFi allow rule from the four approved
+subnets to `10.70.60.21/32`, TCP 443 only, ahead of relevant denies. Ensure
+no broader rules permit unapproved sources or ports to this VIP; use a
+specific deny for other sources/ports if necessary, without changing
+NodePort or unrelated Kubernetes policies. Do not expose a health-check
+NodePort, add a WAN rule or DNS yet. Verify the existing certificate is
+Ready and the candidate media policy remains unenrolled. Stop if any
+prerequisite is not met.
+
+CI adds a dedicated exact-image TLS/Host/SNI test for the LAN proxy and
+validates the rendered Deployment against schema and CEL. It exercises
+the actual pool, advertisement CRD and Service allocation/release in
+the isolated kind test; production worker names are absent there, so no
+physical advertisement is made. This does not validate source preservation
+or physical network connectivity.
+
+**After merge, before DNS:**
+
+```sh
+kubectl -n flux-system get kustomization metallb-vlan60-pool jellyfin-lan-https
+kubectl -n media rollout status deployment/jellyfin-lan-https --timeout=300s
+kubectl -n media get pods -l app=jellyfin-lan-https -o wide
+kubectl -n media get service jellyfin-lan-https -o wide
+kubectl -n metallb-system get ipaddresspool vlan60-jellyfin -o json | jq '.status'
+kubectl -n metallb-system get servicel2statuses -o wide
+curl --noproxy '*' --resolve jellyfin.internal.cooked.beer:443:10.70.60.21 \
+  -sS -o /dev/null -w 'HTTP %{http_code}; TLS %{ssl_verify_result}\n' \
+  https://jellyfin.internal.cooked.beer/__media_tls_ready
+```
+
+Require both proxy replicas Ready on distinct eligible workers, 1 assigned
+and 9 available addresses, exactly one announcing node, and HTTP 204 with
+TLS verification 0 from each allowed network. Test Jellyfin playback,
+existing public access and NodePort, and negative tests from denied VLANs,
+other listener ports and other media Host/SNI names. Only then create the
+UniFi local DNS record for Jellyfin; keep Kubernetes private CoreDNS
+resolution and public DNS untouched. On failure withdraw the dedicated
+Service/advertisement by reverting this activation (retain idle pool,
+controller, speakers and old paths); remove the local DNS override first
+if it has already been created.

@@ -197,7 +197,7 @@ echo "Controller and two native speakers, memberlist secret, webhook, admission 
 # webhook in this disposable cluster only. No advertisement or Service.
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 k create namespace media
-k apply -k "$repo/infra/metallb/pool"
+k apply -f "$repo/infra/metallb/pool/pool.yaml"
 k -n metallb-system wait --for=jsonpath='{.status.availableIPv4}'=10 ipaddresspool/vlan60-jellyfin --timeout=90s
 k -n metallb-system get ipaddresspool/vlan60-jellyfin -o json | python3 -c '
 import json, sys
@@ -209,3 +209,42 @@ assert pool["spec"]["autoAssign"] is False, pool["spec"]
 test -z "$(k -n metallb-system get l2advertisements,bgpadvertisements,bgppeers -o name)"
 test -z "$(k get services -A -o json | python3 -c 'import json, sys; print("\n".join(s["metadata"]["name"] for s in json.load(sys.stdin)["items"] if s["spec"]["type"] == "LoadBalancer"))')"
 echo "Reserved pool accepted: ten available, zero assigned, no advertisements or VIP Services."
+# Exercise real allocation and the exact advertisement CRD in the disposable
+# cluster, without advertising a production address on any host interface.
+# The physical production workers must not exist in this test cluster.
+k get nodes -o json | python3 -c '
+import json, sys
+assert not {n["metadata"]["labels"].get("kubernetes.io/hostname")
+            for n in json.load(sys.stdin)["items"]} & {"metal4","metal5","metal6","metal7","metal8"}
+'
+k apply -k "$repo/infra/metallb/pool"
+k kustomize "$repo/infra/media-internal/lan" > "$work/lan-rendered.yaml"
+python3 - "$work/lan-rendered.yaml" "$work/lan-service.yaml" <<'PY_LAN'
+import sys, yaml
+from pathlib import Path
+service, = [d for d in yaml.safe_load_all(Path(sys.argv[1]).read_text())
+            if d and d["kind"] == "Service"]
+assert service["metadata"]["name"] == "jellyfin-lan-https"
+Path(sys.argv[2]).write_text(yaml.safe_dump(service))
+PY_LAN
+k apply -f "$work/lan-service.yaml"
+k -n media wait --for=jsonpath='{.status.loadBalancer.ingress[0].ip}'=10.70.60.21 service/jellyfin-lan-https --timeout=90s
+k -n metallb-system wait --for=jsonpath='{.status.assignedIPv4}'=1 ipaddresspool/vlan60-jellyfin --timeout=90s
+k -n media get service jellyfin-lan-https -o json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+assert s["spec"]["externalTrafficPolicy"] == "Local"
+assert s["spec"]["allocateLoadBalancerNodePorts"] is False
+assert len(s["spec"]["ports"]) == 1 and s["spec"]["ports"][0]["port"] == 443
+assert not s["spec"]["ports"][0].get("nodePort")
+assert s["status"]["loadBalancer"]["ingress"][0]["ip"] == "10.70.60.21"
+'
+k -n metallb-system get ipaddresspool vlan60-jellyfin -o json | python3 -c '
+import json, sys
+s = json.load(sys.stdin)["status"]
+assert s["assignedIPv4"] == 1 and s["availableIPv4"] == 9, s
+'
+k -n media delete service jellyfin-lan-https
+k -n metallb-system wait --for=jsonpath='{.status.assignedIPv4}'=0 ipaddresspool/vlan60-jellyfin --timeout=90s
+k -n metallb-system delete l2advertisement vlan60-jellyfin
+echo "Dedicated Jellyfin VIP allocation and release passed; physical L2 remains a production qualification."
