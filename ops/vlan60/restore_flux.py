@@ -268,9 +268,36 @@ class Handback:
         require(plans.keys() == expected.keys(), "Unexpected or missing upgrade records")
         for key, phase in expected.items():
             obj = plans[key]
-            require(obj["status"]["phase"] == phase and
-                    (phase == "Completed" or annotations(obj).get("tuppr.home-operations.com/suspend") == "true"),
-                    f"Unexpected upgrade state: {key}")
+            status = obj["status"]
+            valid = status["phase"] == phase
+            if phase == "Failed":
+                # Tuppr may publish Pending after the failed upgrade is parked.
+                # Qualify only the observed, explicitly suspended historical failure.
+                generation = obj["metadata"]["generation"]
+                conditions = status.get("conditions", [])
+                history = status.get("history", [])
+                suspended_pending = (
+                    status["phase"] == "Pending"
+                    and status.get("observedGeneration") == generation
+                    and spec(obj).get("kubernetes", {}).get("version") == "v1.35.12"
+                    and status.get("targetVersion") == "v1.35.12"
+                    and bool(history)
+                    and history[-1].get("phase") == "Failed"
+                    and history[-1].get("fromVersion") == "v1.34.1"
+                    and history[-1].get("toVersion") == "v1.35.12"
+                    and bool(history[-1].get("completedAt"))
+                    and all(
+                        len(matches := [c for c in conditions if c.get("type") == kind]) == 1
+                        and matches[0].get("status") == value
+                        and matches[0].get("reason") == "Suspended"
+                        and matches[0].get("observedGeneration") == generation
+                        for kind, value in (("Ready", "True"), ("Progressing", "False"))
+                    )
+                )
+                valid = (valid or suspended_pending) and (
+                    annotations(obj).get("tuppr.home-operations.com/suspend") == "true"
+                )
+            require(valid, f"Unexpected upgrade state: {key}")
         jobs = json.loads(kube("-n", "system-upgrade", "get", "jobs", "-o", "json"))["items"]
         require(all(not job.get("status", {}).get("active") and any(
             c["status"] == "True" and c["type"] in {"Complete", "Failed"}
@@ -365,6 +392,8 @@ class Handback:
             if kind in CONTROL and key not in TUPPR:
                 require(suspended(obj), f"Object left the freeze during preparation: {key}")
             patch(obj, fields, (label, value) if existing is None else None)
+        for key in TUPPR & self.state["holds"].keys():
+            require(suspended(self.current(key)), f"Tuppr suspension not established: {key}")
         self.state["prepared"] = True
         self.store()
 
@@ -383,6 +412,8 @@ class Handback:
         self.store()
 
     def assert_protected(self, live):
+        for key in TUPPR & live.keys():
+            require(suspended(live[key]), f"Tuppr must remain suspended: {key}")
         done, started = set(self.state["done"]), self.state["started"]
         for key, record in self.state["holds"].items():
             kind = live[key]["kind"]
@@ -405,8 +436,6 @@ class Handback:
             require(not suspended(live[ROOT_KS]), "Root was suspended after restoration")
         else:
             require(started == ROOT_KS or suspended(live[ROOT_KS]), "Root resumed early")
-        if TUPPR_KS in live:
-            require(suspended(live[TUPPR_KS]), "Tuppr Kustomization is active")
 
     def expected_suspension(self, key):
         return key in TUPPR or suspended(self.saved[key])
