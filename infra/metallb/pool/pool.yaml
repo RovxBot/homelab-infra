@@ -1,0 +1,22 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vlan60-jellyfin
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.70.60.20-10.70.60.29
+  autoAssign: false
+  serviceAllocation:
+    namespaces: [media]
+    serviceSelectors:
+      - matchLabels:
+          homelab.cooked.beer/lan-vip: jellyfin
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: vlan60-jellyfin
+  namespace: metallb-system
+spec:
+  ipAddressPools: [vlan60-jellyfin]

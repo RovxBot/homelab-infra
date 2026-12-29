@@ -184,5 +184,86 @@ class MediaPrivateHTTPS(unittest.TestCase):
         self.assertIn({"name": "cert-manager"}, certs["spec"]["dependsOn"])
         self.assertEqual(certs["spec"]["decryption"]["provider"], "sops")
 
+class JellyfinLANStaging(unittest.TestCase):
+    def test_exact_pool_and_service(self):
+        pool, adv = docs(ROOT / "infra/metallb/pool/pool.yaml")
+        self.assertEqual(pool["spec"]["addresses"], ["10.70.60.20-10.70.60.29"])
+        self.assertIs(pool["spec"]["autoAssign"], False)
+        self.assertEqual(pool["spec"]["serviceAllocation"], {
+            "namespaces": ["media"], "serviceSelectors": [
+                {"matchLabels": {"homelab.cooked.beer/lan-vip": "jellyfin"}}]})
+        self.assertEqual(adv["spec"], {"ipAddressPools": ["vlan60-jellyfin"]})
+        sa, pdb, deploy, svc = docs(BUNDLE / "lan/workload.yaml")
+        self.assertEqual(svc["metadata"]["annotations"], {
+            "metallb.io/address-pool": "vlan60-jellyfin",
+            "metallb.io/loadBalancerIPs": "10.70.60.21"})
+        self.assertEqual(svc["metadata"]["labels"], {"homelab.cooked.beer/lan-vip": "jellyfin"})
+        spec = svc["spec"]
+        self.assertEqual(spec["type"], "LoadBalancer")
+        self.assertEqual(spec["loadBalancerClass"], "metallb.io/metallb")
+        self.assertIs(spec["allocateLoadBalancerNodePorts"], False)
+        self.assertEqual(spec["externalTrafficPolicy"], "Local")
+        self.assertEqual(spec["ports"], [{"name": "https", "port": 443,
+            "targetPort": "jellyfin-tls", "protocol": "TCP"}])
+        self.assertEqual(spec["selector"], {"app": "jellyfin-lan-https"})
+        self.assertEqual(spec["loadBalancerSourceRanges"],
+            ["10.70.10.0/26", "10.70.30.0/27", "10.70.50.0/27"])
+
+    def test_isolated_proxy_and_source_policy(self):
+        _, pdb, deploy, svc = docs(BUNDLE / "lan/workload.yaml")
+        self.assertEqual(deploy["spec"]["replicas"], 2)
+        pod = deploy["spec"]["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "jellyfin-lan-https")
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertFalse(pod.get("hostNetwork", False))
+        self.assertTrue(pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"])
+        self.assertEqual(pdb["spec"]["minAvailable"], 1)
+        container, = pod["containers"]
+        self.assertEqual(container["ports"], [{"name": "jellyfin-tls", "containerPort": 8447, "protocol": "TCP"}])
+        self.assertIn("@sha256:", container["image"])
+        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
+        self.assertEqual([v["secret"]["secretName"] for v in pod["volumes"] if "secret" in v],
+                         ["jellyfin-origin-tls"])
+        policy, = docs(BUNDLE / "lan/networkpolicy.yaml")
+        self.assertEqual(policy["spec"]["endpointSelector"]["matchLabels"], {
+            "app": "jellyfin-lan-https", "io.cilium.k8s.policy.serviceaccount": "jellyfin-lan-https"})
+        self.assertEqual(policy["spec"]["ingress"], [{"fromCIDR": svc["spec"]["loadBalancerSourceRanges"],
+            "toPorts": [{"ports": [{"port": "8447", "protocol": "TCP"}]}]}])
+        dns, backend = policy["spec"]["egress"]
+        self.assertEqual(dns["toEndpoints"], [{"matchLabels": {
+            "io.kubernetes.pod.namespace": "kube-system", "k8s-app": "kube-dns"}}])
+        self.assertEqual(backend["toEndpoints"], [{"matchLabels": {
+            "io.kubernetes.pod.namespace": "media", "app": "jellyfin",
+            "io.cilium.k8s.policy.serviceaccount": "default"}}])
+        self.assertEqual(backend["toPorts"], [{"ports": [{"port": "8096", "protocol": "TCP"}]}])
+        nginx = (BUNDLE / "lan/nginx.conf").read_text()
+        self.assertIn("default 0;", nginx)
+        self.assertIn("if ($lan_allowed = 0) { return 403; }", nginx)
+        for cidr in svc["spec"]["loadBalancerSourceRanges"]:
+            self.assertIn(cidr + " 1;", nginx)
+        self.assertIn("ssl_reject_handshake on;", nginx)
+        self.assertIn("jellyfin.media.svc.cluster.local:8096", nginx)
+        for host in set(APPS) - {"jellyfin"}:
+            self.assertNotIn(name(host), nginx)
+        self.assertNotIn("real_ip_header", nginx)
+
+    def test_native_metallb_and_not_enrolled(self):
+        _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
+        values = release["spec"]["values"]
+        self.assertEqual(release["spec"]["chart"]["spec"]["version"], "0.16.1")
+        self.assertEqual(values["loadBalancerClass"], "metallb.io/metallb")
+        self.assertFalse(values["frrk8s"]["enabled"])
+        self.assertFalse(values["speaker"]["frr"]["enabled"])
+        self.assertTrue(values["speaker"]["memberlist"]["enabled"])
+        self.assertTrue(values["crds"]["enabled"])
+        controller, pool, proxy = docs(ROOT / "infra/metallb/flux/kustomizations.yaml")
+        self.assertIn({"name": "metallb-controller"}, pool["spec"]["dependsOn"])
+        self.assertIn({"name": "metallb-vlan60-pool"}, proxy["spec"]["dependsOn"])
+        self.assertIn({"name": "media-private-certificates"}, proxy["spec"]["dependsOn"])
+        home = (ROOT / "clusters/home/kustomization.yaml").read_text()
+        self.assertNotIn("infra/metallb", home)
+        self.assertNotIn("infra/media-internal/lan", home)
+
 if __name__ == "__main__":
     unittest.main()
+
