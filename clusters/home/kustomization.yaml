@@ -43,6 +43,7 @@ resources:
   - ../../infra/internal-dns/flux
   - ../../infra/media-internal/flux
   - infrastructure/metallb-controller-kustomization.yaml
+  - ../../infra/metallb/flux/pool-kustomization.yaml
   - infrastructure/tuppr-source.yaml
   - infrastructure/tuppr-kustomization.yaml
 

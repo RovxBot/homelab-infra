@@ -1,5 +1,9 @@
 # MetalLB controller-only activation / staged Jellyfin LAN HTTPS
 
+Current stage: native speakers active; pool-only enrollment follows the
+operator's address reservation confirmation. The history and qualification
+commands below distinguish controller, speaker, pool and VIP activation.
+
 PR #2820 staged all resources. The controller-only activation change enrolls
 only the controller HelmRelease and CRDs in the production Flux entrypoint.
 Speaker, memberlist, FRR, FRR-K8s, pool, advertisements and Jellyfin LAN Service
@@ -313,3 +317,49 @@ and memberlist disabled through reviewed GitOps and wait until no speaker Pods
 exist, then restore restricted PSA. Retain the native guard until the
 namespace has restricted enforcement and the controller is healthy; do not
 delete CRDs, namespace, or restart unrelated workloads.
+
+## Pool-only activation (no L2 advertisement or VIP)
+
+After merged PR #2825, MCP observed 8/8 speakers and all eight nodes Ready,
+the controller and HelmRelease Ready, a full seven-peer memberlist join,
+59/59 Flux Kustomizations and 11/11 HelmReleases Ready, no LoadBalancer
+Services, and Tuppr and all 16 CronJobs suspended. Startup logs included
+temporary partial joins while speakers were still starting; no claim is made
+that bounded logs prove every peer's complete long-term membership.
+The operator confirmed that 10.70.60.20–29 are unused. VLAN60 DHCP was
+previously verified disabled. This is operator-provided reservation evidence,
+not an independently executed on-VLAN ARP test.
+
+Enroll only the exact pool owner, with `autoAssign: false` and the
+existing media namespace/label selector. The previously staged
+`L2Advertisement` is moved to an unreferenced manifest; the Jellyfin LAN
+owner remains staged and unreferenced. No address can be advertised by this
+configuration, and no service requests an address. No DNS, firewall,
+existing service, maintenance, NAS, Cilium or HelmRelease changes are made.
+
+The isolated runtime gate applies this exact pool using the running pinned
+controller/webhook and verifies ten available IPv4 addresses, zero assigned,
+no L2/BGP advertisements or peers, and no LoadBalancer Services. It does
+not validate physical VLAN60 or allocate an IP.
+
+After merge:
+
+```sh
+kubectl -n flux-system get kustomization metallb-vlan60-pool metallb-controller
+kubectl -n metallb-system get ipaddresspool vlan60-jellyfin -o json | jq '{spec,status}'
+kubectl -n metallb-system get l2advertisements,bgpadvertisements,bgppeers
+kubectl get svc -A -o json | jq '[.items[] | select(.spec.type=="LoadBalancer") | .metadata.name]'
+kubectl -n metallb-system get daemonset metallb-speaker
+```
+
+Require Ready pool owner at the merged revision, ten available IPv4 and
+zero assigned, no advertisements/peers and no LoadBalancer Services.
+Before the VIP PR, verify the correct VLAN60 interfaces and node exclusion
+labels, repeat conflict checks on VLAN60 if available, confirm the final
+Wi-Fi/LAN/Media source allowlist and narrowly scoped TCP 443 UniFi rule,
+and verify Jellyfin ingress, certificate, owner labels and both proxy
+replicas. Enroll the advertisement and Jellyfin Service only after these
+gates; do not add DNS until the VIP has passed actual HTTPS and negative
+network tests. For pool-only rollback with no allocations, revert the
+pool-only enrollment via GitOps; do not delete the MetalLB namespace,
+controller or CRDs.

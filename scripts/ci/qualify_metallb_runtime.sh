@@ -193,3 +193,19 @@ test -z "$resources"
 loadbalancers=$(k get services -A -o json | python3 -c 'import json, sys; print("\n".join(s["metadata"]["name"] for s in json.load(sys.stdin)["items"] if s["spec"]["type"] == "LoadBalancer"))')
 test -z "$loadbalancers"
 echo "Controller and two native speakers, memberlist secret, webhook, admission guard and RBAC passed without pool/VIP."
+# Qualify the actual GitOps pool against the running pinned controller and
+# webhook in this disposable cluster only. No advertisement or Service.
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+k create namespace media
+k apply -k "$repo/infra/metallb/pool"
+k -n metallb-system wait --for=jsonpath='{.status.availableIPv4}'=10 ipaddresspool/vlan60-jellyfin --timeout=90s
+k -n metallb-system get ipaddresspool/vlan60-jellyfin -o json | python3 -c '
+import json, sys
+pool = json.load(sys.stdin)
+status = pool["status"]
+assert status["assignedIPv4"] == 0 and status["availableIPv4"] == 10, status
+assert pool["spec"]["autoAssign"] is False, pool["spec"]
+'
+test -z "$(k -n metallb-system get l2advertisements,bgpadvertisements,bgppeers -o name)"
+test -z "$(k get services -A -o json | python3 -c 'import json, sys; print("\n".join(s["metadata"]["name"] for s in json.load(sys.stdin)["items"] if s["spec"]["type"] == "LoadBalancer"))')"
+echo "Reserved pool accepted: ten available, zero assigned, no advertisements or VIP Services."
