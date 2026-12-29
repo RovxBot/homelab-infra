@@ -195,8 +195,12 @@ writes and pruning of that object. Keep the separate review for namespace
 cascades, Helm hooks, Helm pruning and other controllers. The approved root
 already declares Tuppr suspended, including when its Kustomization is absent
 from the saved inventory. The existing Tuppr HelmRelease must be present.
-Keep both suspended. The script checks the failed Kubernetes plan, both
-completed Talos records and terminal upgrade Jobs.
+Keep both suspended; preparation confirms their live suspension before restoring the root,
+and subsequent stages reject suspension drift. The script accepts the failed Kubernetes
+plan or its explicitly parked Pending state with current-generation Suspended conditions
+and the exact completed historical failure from v1.34.1 to v1.35.12. Both completed Talos
+records, all eight Ready nodes at the target versions and terminal upgrade Jobs remain
+mandatory. Do not edit the upgrade status or remove its suspension annotation.
 
 If a run stops, inspect the last stage, artifact and named objects read-only.
 Keep the remaining holds in place. Resolve the discrepancy and rerun

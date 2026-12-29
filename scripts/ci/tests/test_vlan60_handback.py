@@ -1,6 +1,7 @@
 """Exercise the handback state machine with a Flux ownership model."""
 from copy import deepcopy
 from datetime import datetime
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -116,6 +117,99 @@ class ControllerModel:
                 self.mark_ready(key)
 
 
+class PlatformTests(unittest.TestCase):
+    def setUp(self):
+        self.plan_key = "KubernetesUpgrade/default/stage3-kubernetes-135"
+        self.plan = object_for(self.plan_key, kubernetes={"version": "v1.35.12"})
+        self.plan["metadata"]["annotations"] = {"tuppr.home-operations.com/suspend": "true"}
+        self.plan["status"] = {
+            "phase": "Pending", "observedGeneration": 1, "targetVersion": "v1.35.12",
+            "conditions": [
+                {"type": "Ready", "status": "True", "reason": "Suspended", "observedGeneration": 1},
+                {"type": "Progressing", "status": "False", "reason": "Suspended", "observedGeneration": 1},
+            ],
+            "history": [{"phase": "Failed", "fromVersion": "v1.34.1",
+                         "toVersion": "v1.35.12", "completedAt": "2026-12-28T08:44:51Z"}],
+        }
+        self.talos = [object_for(f"TalosUpgrade/default/{name}")
+                      for name in ("stage2-canary", "stage2-remaining")]
+        for obj in self.talos:
+            obj["status"] = {"phase": "Completed"}
+        self.nodes = [{"status": {"nodeInfo": {"kubeletVersion": "v1.35.12",
+                                               "osImage": "Talos (v1.13.14)"},
+                                  "conditions": [{"type": "Ready", "status": "True"}]}}
+                      for _ in range(8)]
+        self.jobs = []
+        self.handback = object.__new__(flux.Handback)
+        self.handback.state = None
+
+    def kube(self, *args):
+        if args == ("--server=https://10.70.60.5:6443", "get", "--raw=/readyz"):
+            return "ok"
+        if args == ("get", "nodes", "-o", "json"):
+            items = self.nodes
+        elif args == ("get", "talosupgrades,kubernetesupgrades", "-o", "json"):
+            items = [self.plan, *self.talos]
+        elif args == ("-n", "system-upgrade", "get", "jobs", "-o", "json"):
+            items = self.jobs
+        else:
+            raise AssertionError(f"unexpected kubectl request: {args}")
+        return json.dumps({"items": items})
+
+    def verify_platform(self):
+        with patch.object(flux, "kube", side_effect=self.kube):
+            return self.handback.platform()
+
+    def test_suspended_pending_historical_failure_is_accepted(self):
+        self.assertEqual(self.verify_platform()[self.plan_key], self.plan_key)
+
+    def test_original_suspended_failed_phase_still_accepted(self):
+        self.plan["status"] = {"phase": "Failed"}
+        self.assertEqual(self.verify_platform()[self.plan_key], self.plan_key)
+
+    def test_pending_requires_exact_suspended_failure_evidence(self):
+        changes = {
+            "unparked": lambda p: p["metadata"]["annotations"].clear(),
+            "running": lambda p: p["status"].update(phase="Running"),
+            "wrong target": lambda p: p["status"].update(targetVersion="v1.36.0"),
+            "wrong spec": lambda p: p["spec"]["kubernetes"].update(version="v1.36.0"),
+            "missing history": lambda p: p["status"]["history"].clear(),
+            "wrong historical target": lambda p: p["status"]["history"][-1].update(toVersion="v1.35.1"),
+            "wrong historical source": lambda p: p["status"]["history"][-1].update(fromVersion="v1.35.1"),
+            "newer nonfailed history": lambda p: p["status"]["history"].append({"phase": "Running"}),
+            "uncompleted history": lambda p: p["status"]["history"][-1].pop("completedAt"),
+            "not suspended": lambda p: p["status"]["conditions"][0].update(reason="Completed"),
+            "progressing": lambda p: p["status"]["conditions"][1].update(status="True"),
+            "stale condition": lambda p: p["status"]["conditions"][0].update(observedGeneration=0),
+            "stale status": lambda p: p["status"].update(observedGeneration=0),
+            "duplicate condition": lambda p: p["status"]["conditions"].append(p["status"]["conditions"][0]),
+        }
+        original = deepcopy(self.plan)
+        for label, change in changes.items():
+            with self.subTest(label=label):
+                self.plan = deepcopy(original)
+                change(self.plan)
+                with self.assertRaisesRegex(flux.Stop, "Unexpected upgrade state"):
+                    self.verify_platform()
+
+    def test_pending_does_not_bypass_other_platform_checks(self):
+        self.jobs = [{"status": {"active": 1}}]
+        with self.assertRaisesRegex(flux.Stop, "Nonterminal upgrade Job"):
+            self.verify_platform()
+        self.jobs = []
+        self.talos[0]["status"]["phase"] = "Pending"
+        with self.assertRaisesRegex(flux.Stop, "Unexpected upgrade state"):
+            self.verify_platform()
+        self.talos[0]["status"]["phase"] = "Completed"
+        self.nodes[0]["status"]["nodeInfo"]["kubeletVersion"] = "v1.34.1"
+        with self.assertRaisesRegex(flux.Stop, "Unexpected node readiness or versions"):
+            self.verify_platform()
+        self.nodes[0]["status"]["nodeInfo"]["kubeletVersion"] = "v1.35.12"
+        self.handback.state = {"upgrades": {self.plan_key: "replaced"}}
+        with self.assertRaisesRegex(flux.Stop, "An upgrade record was replaced"):
+            self.verify_platform()
+
+
 class HandbackTests(unittest.TestCase):
     def harness(self, tuppr_in_inventory=False):
         model = ControllerModel(tuppr_in_inventory)
@@ -151,6 +245,13 @@ class HandbackTests(unittest.TestCase):
         for key in flux.TUPPR:
             self.assertTrue(flux.suspended(model.live[key]))
             self.assertNotIn(key, model.saved)
+
+    def test_tuppr_helmrelease_suspension_drift_stops_verification(self):
+        model, handback = self.harness()
+        handback().restore()
+        model.live[flux.TUPPR_HR]["spec"]["suspend"] = False
+        with self.assertRaisesRegex(flux.Stop, "Tuppr must remain suspended"):
+            handback().verify()
 
     def test_parent_reassertion_and_dependency_order(self):
         model, handback = self.harness()
