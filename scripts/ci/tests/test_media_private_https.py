@@ -157,9 +157,13 @@ class MediaPrivateHTTPS(unittest.TestCase):
             spec = policy["spec"]
             self.assertEqual(spec["endpointSelector"]["matchLabels"],
                 {"app": backend, "io.cilium.k8s.policy.serviceaccount": "default"})
-            self.assertEqual(spec["ingress"], [{"fromEndpoints": [{"matchLabels": {
+            peers = [{"matchLabels": {
                 "io.kubernetes.pod.namespace": "media", "app": "media-private-https",
-                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}],
+                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}]
+            if host == "jellyfin":
+                peers.append({"matchLabels": {"io.kubernetes.pod.namespace": "media",
+                    "app": "jellyfin-lan-https", "io.cilium.k8s.policy.serviceaccount": "jellyfin-lan-https"}})
+            self.assertEqual(spec["ingress"], [{"fromEndpoints": peers,
                 "toPorts": [{"ports": [{"port": str(port), "protocol": "TCP"}]}]}])
             targets = {
                 str(listener) for _, (_, _, listener, callers) in APPS.items() if backend in callers}
@@ -193,7 +197,10 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertEqual(pool["spec"]["serviceAllocation"], {
             "namespaces": ["media"], "serviceSelectors": [
                 {"matchLabels": {"homelab.cooked.beer/lan-vip": "jellyfin"}}]})
-        self.assertEqual(adv["spec"], {"ipAddressPools": ["vlan60-jellyfin"]})
+        self.assertEqual(adv["spec"], {"ipAddressPools": ["vlan60-jellyfin"],
+            "interfaces": ["enp0s25.60", "enp0s31f6.60"],
+            "nodeSelectors": [{"matchExpressions": [{"key": "kubernetes.io/hostname",
+                "operator": "In", "values": ["metal4", "metal5", "metal6", "metal7", "metal8"]}]}]})
         sa, pdb, deploy, svc = docs(BUNDLE / "lan/workload.yaml")
         self.assertEqual(svc["metadata"]["annotations"], {
             "metallb.io/address-pool": "vlan60-jellyfin",
@@ -208,16 +215,19 @@ class JellyfinLANStaging(unittest.TestCase):
             "targetPort": "jellyfin-tls", "protocol": "TCP"}])
         self.assertEqual(spec["selector"], {"app": "jellyfin-lan-https"})
         self.assertEqual(spec["loadBalancerSourceRanges"],
-            ["10.70.10.0/26", "10.70.30.0/27", "10.70.50.0/27"])
+            ["10.70.10.0/26", "10.70.30.0/27", "10.70.50.0/27", "10.70.90.0/28"])
 
     def test_isolated_proxy_and_source_policy(self):
         _, pdb, deploy, svc = docs(BUNDLE / "lan/workload.yaml")
+        adv, = docs(ROOT / "infra/metallb/pool/advertisement.yaml")
         self.assertEqual(deploy["spec"]["replicas"], 2)
         pod = deploy["spec"]["template"]["spec"]
         self.assertEqual(pod["serviceAccountName"], "jellyfin-lan-https")
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertFalse(pod.get("hostNetwork", False))
         self.assertTrue(pod["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"])
+        self.assertEqual(pod["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+            ["nodeSelectorTerms"], adv["spec"]["nodeSelectors"])
         self.assertEqual(pdb["spec"]["minAvailable"], 1)
         container, = pod["containers"]
         self.assertEqual(container["ports"], [{"name": "jellyfin-tls", "containerPort": 8447, "protocol": "TCP"}])
@@ -242,6 +252,9 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertIn("if ($lan_allowed = 0) { return 403; }", nginx)
         for cidr in svc["spec"]["loadBalancerSourceRanges"]:
             self.assertIn(cidr + " 1;", nginx)
+        geo = nginx.split("geo $lan_allowed {", 1)[1].split("}", 1)[0]
+        self.assertEqual({line.strip().split()[0] for line in geo.splitlines() if line.strip()},
+                         {"default", "127.0.0.1/32", *svc["spec"]["loadBalancerSourceRanges"]})
         self.assertIn("ssl_reject_handshake on;", nginx)
         self.assertIn("jellyfin.media.svc.cluster.local:8096", nginx)
         for host in set(APPS) - {"jellyfin"}:
@@ -342,7 +355,7 @@ class JellyfinLANStaging(unittest.TestCase):
         controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
         self.assertIn({"name": "kyverno-policies"}, controller["spec"]["dependsOn"])
 
-    def test_native_metallb_speaker_and_idle_pool_only_enrollment(self):
+    def test_native_metallb_speaker_pool_and_dedicated_lan_enrollment(self):
         _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
         values = release["spec"]["values"]
         self.assertEqual(release["spec"]["chart"]["spec"]["version"], "0.16.1")
@@ -366,9 +379,9 @@ class JellyfinLANStaging(unittest.TestCase):
         root, = docs(ROOT / "clusters/home/kustomization.yaml")
         self.assertEqual([p for p in root["resources"] if "metallb" in p],
                          ["infrastructure/metallb-controller-kustomization.yaml",
-                          "../../infra/metallb/flux/pool-kustomization.yaml"])
+                          "../../infra/metallb/flux/pool-kustomization.yaml", "../../infra/metallb/flux"])
         pool_root, = docs(ROOT / "infra/metallb/pool/kustomization.yaml")
-        self.assertEqual(pool_root["resources"], ["pool.yaml"])
+        self.assertEqual(pool_root["resources"], ["pool.yaml", "advertisement.yaml"])
         self.assertNotIn("infra/media-internal/lan", home)
 
     def test_metallb_admission_fixtures_are_structurally_consistent(self):

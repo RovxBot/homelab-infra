@@ -1,4 +1,4 @@
-# Staged only: enroll after physical interface and firewall qualification.
+# Only eligible workers and the observed tagged VLAN60 interfaces.
 apiVersion: metallb.io/v1beta1
 kind: L2Advertisement
 metadata:
@@ -6,3 +6,9 @@ metadata:
   namespace: metallb-system
 spec:
   ipAddressPools: [vlan60-jellyfin]
+  interfaces: [enp0s25.60, enp0s31f6.60]
+  nodeSelectors:
+    - matchExpressions:
+        - key: kubernetes.io/hostname
+          operator: In
+          values: [metal4, metal5, metal6, metal7, metal8]

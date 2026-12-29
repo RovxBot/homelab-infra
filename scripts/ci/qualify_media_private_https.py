@@ -12,11 +12,6 @@ import uuid
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-BUNDLE = ROOT / "infra/media-internal/proxy"
-deployment = next(d for d in yaml.safe_load_all((BUNDLE / "workload.yaml").read_text()) if d["kind"] == "Deployment")
-image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
-ports = {p["name"].removesuffix("-tls"): p["containerPort"]
-         for p in deployment["spec"]["template"]["spec"]["containers"][0]["ports"]}
 
 def run(*args, check=True):
     return subprocess.run(args, check=check, text=True, stdout=subprocess.PIPE,
@@ -46,7 +41,11 @@ def leaf(directory, host, authority, key):
     private.chmod(0o644)
     cert.chmod(0o644)
 
-def main():
+def main(bundle):
+    deployment = next(d for d in yaml.safe_load_all((bundle / "workload.yaml").read_text()) if d["kind"] == "Deployment")
+    container_spec = deployment["spec"]["template"]["spec"]["containers"][0]
+    image = container_spec["image"]
+    ports = {p["name"].removesuffix("-tls"): p["containerPort"] for p in container_spec["ports"]}
     container = "media-tls-test-" + uuid.uuid4().hex[:10]
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
@@ -64,7 +63,7 @@ def main():
                "--read-only", "--user", "101:101", "--cap-drop", "ALL",
                "--security-opt", "no-new-privileges",
                "--tmpfs", "/tmp:rw,nosuid,nodev,noexec,mode=1777,size=64m",
-               "--mount", f"type=bind,src={BUNDLE},dst=/etc/media-proxy,readonly",
+               "--mount", f"type=bind,src={bundle},dst=/etc/media-proxy,readonly",
                "--mount", f"type=bind,src={tls},dst=/etc/media-tls,readonly",
                "--env", "CURL_CA_BUNDLE=/etc/media-tls/fixture-ca.crt",
                "--entrypoint", "/usr/sbin/nginx", image, "-c", "/etc/media-proxy/nginx.conf", "-g", "daemon off;"]
@@ -84,7 +83,8 @@ def main():
                            "--write-out", "%{http_code}", "--resolve", f"{fqdn}:{port}:127.0.0.1",
                            *extra, f"https://{fqdn}:{port}/__media_tls_ready", check=check)
             for host, port in ports.items():
-                other = next(n for n in ports if n != host)
+                # Dedicated LAN fixture has only one port and must reject all other hosts.
+                other = next((n for n in ports if n != host), "radarr")
                 assert request(host, port).stdout == "204", host
                 assert request(host, port, "--header", f"Host: {other}.internal.cooked.beer").stdout == "421", host
                 assert request(other, port, check=False).returncode != 0, host
@@ -93,9 +93,11 @@ def main():
             leaf(tls, host, ca2, key2)
             assert request(host, ports[host], "--cacert", "/etc/media-tls/rotation-ca.crt").stdout == "204"
             assert request(host, ports[host], check=False).returncode != 0
-            print("Exact-image TLS: six valid listeners, six cross-Host denials, six cross-SNI denials, live rotation passed.")
+            print(f"Exact-image TLS ({bundle.name}): {len(ports)} valid listeners, "
+                  f"{len(ports)} cross-Host denials, {len(ports)} cross-SNI denials, live rotation passed.")
         finally:
             run("docker", "rm", "-f", container, check=False)
 
 if __name__ == "__main__":
-    main()
+    main(ROOT / "infra/media-internal/proxy")
+    main(ROOT / "infra/media-internal/lan")

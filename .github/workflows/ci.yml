@@ -204,6 +204,12 @@ jobs:
           kyverno apply infra/kyverno-policies/policies/namespace.yaml \
             --resource .work/metallb-controller/namespace.yaml \
             --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+          kustomize build infra/media-internal/lan > .work/metallb-controller/lan.yaml
+          python3 -c 'import sys,yaml; print(yaml.safe_dump_all(d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "Deployment"))' < .work/metallb-controller/lan.yaml > .work/metallb-controller/lan-deployment.yaml
+          kubeconform -strict -kubernetes-version 1.34.0 .work/metallb-controller/lan-deployment.yaml
+          kyverno apply infra/kyverno-policies/policies/workloads.yaml \
+            --resource .work/metallb-controller/lan-deployment.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
 
       - name: Qualify MetalLB guarded native speakers in isolated Kubernetes
         shell: bash
