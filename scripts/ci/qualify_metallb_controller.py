@@ -55,8 +55,118 @@ def check_configuration():
     staged = load(ROOT / "infra/metallb/flux/kustomizations.yaml")
     require([d["metadata"]["name"] for d in staged] == ["metallb-vlan60-pool", "jellyfin-lan-https"], "staged gate")
     root, = load(CONTROLLER / "kustomization.yaml")
-    require(root["resources"] == ["namespace.yaml", "release.yaml"], "controller resources only")
+    require(root["resources"] == ["namespace.yaml", "rbac.yaml", "release.yaml"], "controller resources only")
+    check_supplemental_rbac(load(CONTROLLER / "rbac.yaml"))
     return source, release, namespace
+
+
+NS = "metallb-system"
+SA = "metallb-controller"
+LOCAL_ROLE = "metallb-controller-self-pod"
+RBAC = "rbac.authorization.k8s.io"
+
+
+def check_supplemental_rbac(resources):
+    require(len(resources) == 2, "exactly one supplemental Role and RoleBinding")
+    role, binding = resources
+    for obj, kind in ((role, "Role"), (binding, "RoleBinding")):
+        require(obj["apiVersion"] == RBAC + "/v1" and obj["kind"] == kind,
+                "namespace-scoped RBAC only")
+        require(obj["metadata"] == {"name": LOCAL_ROLE, "namespace": NS,
+                                    "labels": {OWNER: "platform"}}, "RBAC identity")
+    require(role["rules"] == [{"apiGroups": [""], "resources": ["pods"],
+                               "verbs": ["get"]}], "only GET in own namespace")
+    require(binding["roleRef"] == {"apiGroup": RBAC, "kind": "Role",
+                                   "name": LOCAL_ROLE}, "exact Role reference")
+    require(binding["subjects"] == [{"kind": "ServiceAccount", "name": SA,
+                                     "namespace": NS}], "only controller SA")
+
+
+def bound_rules(resources):
+    """Resolve explicit chart bindings for this service account, retaining scope."""
+    roles = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d["rules"]
+             for d in resources if d["kind"] in ("Role", "ClusterRole")}
+    result = []
+    for d in resources:
+        if d["kind"] not in ("RoleBinding", "ClusterRoleBinding"):
+            continue
+        ns = d["metadata"].get("namespace")
+        if not any(s["kind"] == "ServiceAccount" and s["name"] == SA
+                   and s.get("namespace", ns) == NS for s in d["subjects"]):
+            continue
+        ref = d["roleRef"]
+        scope = ns if d["kind"] == "RoleBinding" else None
+        key = (ref["kind"], ns if ref["kind"] == "Role" else None, ref["name"])
+        require(key in roles, f"unresolved controller RBAC: {key}")
+        result.extend((scope, rule) for rule in roles[key])
+    return result
+
+
+def allows(rules, namespace, group, resource, verb, name=None):
+    return any(
+        (scope is None or scope == namespace)
+        and (group in rule["apiGroups"] or "*" in rule["apiGroups"])
+        and (resource in rule["resources"] or "*" in rule["resources"])
+        and (verb in rule["verbs"] or "*" in rule["verbs"])
+        and ("resourceNames" not in rule or name in rule["resourceNames"])
+        for scope, rule in rules
+    )
+
+
+def check_startup_rbac(chart, supplemental):
+    """Qualify controller-only startup, reconciliation and webhook RBAC.
+
+    Based on v0.16.1 controller/main.go, internal/k8s/k8s.go, webhook.go,
+    pool_controller.go, pool_status_controller.go and configuration_state_controller.go.
+    The webhook uses the uncached APIReader; BGP/L2 config reads need get/list,
+    not speaker watch or memberlist permissions.
+    """
+    check_supplemental_rbac(supplemental)
+    baseline = bound_rules(chart)
+    require(not allows(baseline, NS, "", "pods", "get"),
+            "upstream now grants pod GET; review and retire supplemental RBAC")
+    effective = bound_rules(chart + supplemental)
+    # Namespace None means the permission is required cluster-wide. Named
+    # certificate operations must match the chart's restricted resourceNames.
+    checks = [
+        (NS, "", "pods", ("get",), None),
+        (None, "", "services", ("get", "list", "watch"), None),
+        (None, "", "services/status", ("update",), None),
+        (None, "", "namespaces", ("get", "list", "watch"), None),
+        (None, "", "nodes", ("list",), None),
+        (None, "", "events", ("create", "patch"), None),
+        (NS, "", "secrets", ("get", "list", "watch", "create", "update", "patch"), None),
+        (NS, "metallb.io", "ipaddresspools", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "ipaddresspools/status", ("update",), None),
+        (NS, "metallb.io", "communities", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "bfdprofiles", ("get", "list", "watch"), None),
+        (NS, "metallb.io", "bgppeers", ("get", "list"), None),
+        (NS, "metallb.io", "bgpadvertisements", ("get", "list"), None),
+        (NS, "metallb.io", "l2advertisements", ("get", "list"), None),
+        (None, "metallb.io", "configurationstates", ("get", "list", "watch", "create", "patch"), None),
+        (None, "metallb.io", "configurationstates/status", ("get", "patch", "update"), None),
+        (None, "admissionregistration.k8s.io", "validatingwebhookconfigurations", ("list", "watch"), None),
+        (None, "admissionregistration.k8s.io", "validatingwebhookconfigurations",
+         ("get", "update", "patch"), "metallb-webhook-configuration"),
+        (None, "apiextensions.k8s.io", "customresourcedefinitions", ("list", "watch"), None),
+        (None, "apiextensions.k8s.io", "customresourcedefinitions",
+         ("get", "update", "patch"), "bgppeers.metallb.io"),
+        (None, "authentication.k8s.io", "tokenreviews", ("create",), None),
+        (None, "authorization.k8s.io", "subjectaccessreviews", ("create",), None),
+    ]
+    for namespace, group, resource, verbs, name in checks:
+        for verb in verbs:
+            require(allows(effective, namespace, group, resource, verb, name),
+                    f"missing controller permission: {namespace} {group}/{resource} {verb} {name}")
+    for namespace in (None, "default", NS):
+        for verb in ("get", "list", "watch", "create", "update", "patch", "delete"):
+            if namespace == NS and verb == "get":
+                continue
+            require(not allows(effective, namespace, "", "pods", verb),
+                    f"unexpected pod permission: {namespace} {verb}")
+    # No memberlist deployment read is required without the memberlist env.
+    require(not allows(effective, NS, "apps", "deployments", "get", SA),
+            "unexpected memberlist deployment permission")
 
 
 def check_rendered(resources):
@@ -113,11 +223,15 @@ def main():
              "--repo", source["spec"]["url"], "--version", spec["chart"]["spec"]["version"],
              "--namespace", namespace["metadata"]["name"], "--include-crds",
              "--values", str(values)], check=True, text=True, capture_output=True).stdout
-    deployment = check_rendered([d for d in yaml.safe_load_all(rendered) if d])
+    chart = [d for d in yaml.safe_load_all(rendered) if d]
+    deployment = check_rendered(chart)
+    supplemental = load(CONTROLLER / "rbac.yaml")
+    check_startup_rbac(chart, supplemental)
+    (args.output_dir / "rbac.yaml").write_text(yaml.safe_dump_all(supplemental))
     (args.output_dir / "rendered.yaml").write_text(rendered)
     (args.output_dir / "controller.yaml").write_text(yaml.safe_dump(deployment))
     (args.output_dir / "namespace.yaml").write_text(yaml.safe_dump(namespace))
-    print("MetalLB controller-only rendering and restricted security contract passed")
+    print("MetalLB controller-only rendering, startup RBAC and restricted security contract passed")
 
 
 if __name__ == "__main__":
