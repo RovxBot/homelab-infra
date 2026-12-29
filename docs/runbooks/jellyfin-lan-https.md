@@ -232,3 +232,84 @@ kubectl -n metallb-system annotate helmrelease metallb \
 Then repeat the controller-only verification above, including Tuppr and
 CronJob suspensions. Do not resume other Flux owners, prune the namespace or
 CRDs, or enroll speaker/pool/LAN components during recovery.
+
+## Native Layer 2 speaker activation (no VIP)
+
+After the controller and HelmRelease are Ready, activate only the native
+speaker DaemonSet and encrypted memberlist (0.16.1, unchanged image digests).
+The same Flux owner is used; pool and Jellyfin LAN service are still staged,
+FRR/FRR-K8s are disabled and no existing service is changed. The chart now
+grants controller Pod discovery and the named Deployment read for memberlist
+creation. Retain the exact supplemental GET Role for controller-only rollback;
+it is redundant while speakers run and should be retired separately only
+after the rollback window.
+
+The native speaker needs host networking and NET_RAW for Ethernet ARP/NDP.
+It runs as UID 0, without privileged mode or escalation, drops ALL except
+NET_RAW, uses a read-only filesystem and RuntimeDefault seccomp, and is
+digest-pinned. The controller stays non-root with no added capabilities.
+Native PSA cannot selectively permit host networking and NET_RAW; only
+metallb-system enforcement becomes privileged, with restricted audit/warn.
+The fail-closed native metallb-pods policy and binding are installed by
+the existing revision-gated kyverno-policies dependency before the MetalLB
+owner reconciles. They constrain both Pod identities, controller writers,
+approved image/command/env, volumes, capabilities, host access and ephemeral
+containers. The only Kyverno exceptions are host networking and runtime
+hardening for the exact pinned speaker DaemonSet. Keep the policy and
+binding prune-protected, including during rollback.
+
+CI renders the exact chart and checks the controller, speaker and bound RBAC,
+the scoped CEL exception, namespace and schemas. An isolated two-node kind
+cluster must demonstrate both speaker Pods Ready, successful encrypted
+memberlist join, controller/webhook health, explicit negative admission tests
+for direct Pods and altered speaker privilege/capabilities/host files/command,
+and no pools, advertisements or LoadBalancer services. This does not prove
+physical VLAN60 ARP or UniFi connectivity.
+
+**Pre-merge production check:** confirm all eight Linux nodes are Ready on
+VLAN60, no conflicting node listeners (TCP 7946, UDP 7946, TCP 9120 and
+TCP 17472) and no existing LoadBalancer service. Check the port column
+rather than matching arbitrary substrings in remote ephemeral ports:
+
+```sh
+kubectl get nodes -o wide
+kubectl get svc -A -o json | jq '[.items[] | select(.spec.type=="LoadBalancer") | .metadata.name]'
+for IP in 10.70.60.{10,12,13,14,15,16,17,18}; do
+  echo "=== $IP ==="
+  talosctl -n "$IP" netstat | awk '
+    $5 ~ /:(7946|9120|17472)$/ && ($2 == "udp" || $NF == "LISTEN") {print}'
+done
+kubectl get nodes -L node.kubernetes.io/exclude-from-external-load-balancers
+```
+
+If the Talos output column layout differs, inspect the full netstat output
+and confirm local listeners manually. No new inter-VLAN allow is needed
+for memberlist; traffic stays between Kubernetes nodes in VLAN60, not
+between Kubernetes and client networks. Do not add a broad firewall rule.
+
+**Post-merge:**
+
+```sh
+kubectl get validatingadmissionpolicy/metallb-pods validatingadmissionpolicybinding/metallb-pods
+kubectl -n flux-system get kustomization kyverno-policies metallb-controller
+kubectl -n metallb-system get helmrelease metallb
+kubectl -n metallb-system rollout status daemonset/metallb-speaker --timeout=5m
+kubectl -n metallb-system get daemonset metallb-speaker -o wide
+kubectl -n metallb-system get pods -o wide
+kubectl -n metallb-system get secret metallb-memberlist -o name
+kubectl -n metallb-system logs -l app.kubernetes.io/component=speaker --tail=200 --prefix | grep -Ei 'memberlist|memberDiscovery|NodeJoin|forbidden'
+kubectl -n metallb-system get configurationstates,ipaddresspools,l2advertisements,bgpadvertisements,bgppeers
+kubectl get svc -A -o json | jq '[.items[] | select(.spec.type=="LoadBalancer") | .metadata.name]'
+```
+
+Require 8/8 speakers Ready (verify node eligibility if different), successful
+memberlist discovery, no authorization or bind failures, and zero allocated
+VIPs. Verify existing public and private media connectivity, NAS and
+maintenance suspensions. Keep pools and Jellyfin LAN proxy staged. Before
+the next PR, repeat address conflict checks **on VLAN60 itself**, not from
+VLAN90; prove DHCP exclusion and correct native Layer 2 interface and
+source-restricted UniFi policy. If rollback is necessary, first set speaker
+and memberlist disabled through reviewed GitOps and wait until no speaker Pods
+exist, then restore restricted PSA. Retain the native guard until the
+namespace has restricted enforcement and the controller is healthy; do not
+delete CRDs, namespace, or restart unrelated workloads.
