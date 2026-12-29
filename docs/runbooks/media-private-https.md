@@ -96,3 +96,29 @@ UniFi path: both receivers now respond from Music Assistant after the owner
 updated the receiver group. Streaming TCP 8097 and duplicate player identity
 cleanup require separate runtime qualification. No additional VLAN openings
 are part of this bundle.
+
+## Seerr first-consumer canary
+
+Only after the initial certificate/proxy PR has reconciled and all six
+certificates and two proxy replicas are Ready, compare the live resolver
+configuration of the existing Seerr Pod. Its baseline must be the cluster DNS
+10.96.0.10, the search list media.svc.cluster.local svc.cluster.local
+cluster.local, and ndots:5. If the baseline differs, stop and update this PR.
+Use `kubectl -n media exec deployment/jellyseerr -- cat /etc/resolv.conf`.
+Verify current application Service FQDNs and a normal public lookup.
+The canary grants only Seerr's exact identity to the existing restricted
+resolver and changes only its DNS policy. The existing apps-arr owner waits
+on internal-dns; no dependency on media-private-https is added (that would
+create a cycle). The proxy must already be healthy before merge.
+
+After rollout, verify the new Seerr Pod resolves its existing services, public
+metadata hosts, the three exact internal names (Jellyfin/Radarr/Sonarr), and
+unknown private names remain NXDOMAIN. Verify the three HTTPS endpoints with
+normal certificate validation before changing existing authenticated API URLs.
+Capture each original integration URL and test the new connection in the
+application settings before saving. Do not change the public Jellyfin URL or
+other public links. The pre-change API URLs remain available for rollback.
+The staged candidate policies add exact proxy-to-backend and authorized
+client-to-proxy/DNS flows, but are not included in production. The remaining
+Radarr/Sonarr/Prowlarr consumer opt-ins and actual media policy activation
+follow the successful Seerr canary in separate reviewed changes.

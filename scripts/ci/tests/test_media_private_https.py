@@ -116,6 +116,52 @@ class MediaPrivateHTTPS(unittest.TestCase):
             self.assertIn(f"rewrite stop name exact {name(host)}. {host}-internal.media.svc.cluster.local.", rewrites)
         self.assertNotIn("rewrite stop name suffix", rewrites)
 
+    def test_seer_dns_canary_only_and_staged_policies(self):
+        root, = docs(ROOT / "infra/internal-dns/foundation/networkpolicy.yaml")
+        peers = root["spec"]["ingress"][0]["fromEndpoints"]
+        media = [x["matchLabels"] for x in peers if x["matchLabels"].get("io.kubernetes.pod.namespace") == "media"]
+        self.assertEqual(media, [{"io.kubernetes.pod.namespace": "media", "app": "jellyseerr",
+                                 "io.cilium.k8s.policy.serviceaccount": "default"}])
+        for host, (app, _, _, _) in APPS.items():
+            dep, = docs(ROOT / "apps" / app / "deployment.yaml")
+            pod = dep["spec"]["template"]["spec"]
+            if app == "jellyseerr":
+                self.assertEqual(pod["dnsPolicy"], "None")
+                self.assertEqual(pod["dnsConfig"], {"nameservers": ["10.96.0.53"],
+                    "searches": ["media.svc.cluster.local", "svc.cluster.local", "cluster.local"],
+                    "options": [{"name": "ndots", "value": "5"}]})
+            else:
+                self.assertNotEqual(pod.get("dnsPolicy"), "None")
+        arr, = docs(ROOT / "clusters/home/apps/arr-kustomization.yaml")
+        self.assertIn({"name": "internal-dns"}, arr["spec"]["dependsOn"])
+        candidate = ROOT / "clusters/home/apps/media/policies"
+        resources = docs(candidate / "private-https-connectivity.yaml")
+        self.assertEqual(len(resources), 6)
+        root, = docs(candidate / "kustomization.yaml")
+        self.assertIn("private-https-connectivity.yaml", root["resources"])
+        for host, (backend, port, _, _) in APPS.items():
+            policy, = [p for p in resources if p["metadata"]["name"] == backend + "-private-https-candidate"]
+            self.assertEqual(policy["metadata"]["namespace"], "media")
+            spec = policy["spec"]
+            self.assertEqual(spec["endpointSelector"]["matchLabels"],
+                {"app": backend, "io.cilium.k8s.policy.serviceaccount": "default"})
+            self.assertEqual(spec["ingress"], [{"fromEndpoints": [{"matchLabels": {
+                "io.kubernetes.pod.namespace": "media", "app": "media-private-https",
+                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}],
+                "toPorts": [{"ports": [{"port": str(port), "protocol": "TCP"}]}]}])
+            targets = {
+                str(listener) for _, (_, _, listener, callers) in APPS.items() if backend in callers}
+            if targets:
+                egress, dns = spec["egress"]
+                self.assertEqual({x["port"] for x in egress["toPorts"][0]["ports"]}, targets)
+                self.assertEqual(egress["toEndpoints"], spec["ingress"][0]["fromEndpoints"])
+                self.assertEqual(dns["toPorts"][0]["ports"], [{"port": "53", "protocol": "UDP"},
+                    {"port": "53", "protocol": "TCP"}])
+                self.assertEqual(dns["toEndpoints"], [{"matchLabels": {"io.kubernetes.pod.namespace": "internal-dns",
+                    "app.kubernetes.io/name": "internal-dns", "io.cilium.k8s.policy.serviceaccount": "internal-dns"}}])
+            else:
+                self.assertNotIn("egress", spec)
+
     def test_flux_gates(self):
         certs, proxy = docs(BUNDLE / "flux/kustomizations.yaml")
         self.assertTrue(certs["spec"]["wait"])
