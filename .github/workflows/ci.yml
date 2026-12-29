@@ -146,6 +146,12 @@ jobs:
       - name: Install manifest validator dependencies
         run: python3 -m pip install PyYAML==6.0.3
 
+      - name: Verify media private HTTPS contracts
+        run: python3 -m unittest discover -s scripts/ci/tests -p test_media_private_https.py -v
+
+      - name: Qualify media TLS listener isolation and certificate rotation
+        run: python3 scripts/ci/qualify_media_private_https.py
+
       - name: Test Kyverno policy assurance
         run: python3 -m unittest discover -s scripts/ci/tests -p test_kyverno_policy_assurance.py -v
 
