@@ -31,13 +31,16 @@ def check_configuration():
     require(namespace["metadata"]["name"] == "metallb-system", "wrong namespace")
     require(labels[OWNER] == "platform", "namespace owner")
     for level in ("enforce", "audit", "warn"):
-        require(labels[f"pod-security.kubernetes.io/{level}"] == "restricted", "restricted PSA")
+        require(labels[f"pod-security.kubernetes.io/{level}"] ==
+                ("privileged" if level == "enforce" else "restricted"), "PSA boundary")
         require(labels[f"pod-security.kubernetes.io/{level}-version"] == "latest", "PSA version")
     require(values["loadBalancerClass"] == "metallb.io/metallb", "class scope")
     require(values["crds"] == {"enabled": True, "validationFailurePolicy": "Fail"}, "CRD gate")
     require(values["controller"]["enabled"] is True, "controller disabled")
-    require(values["speaker"]["enabled"] is False, "speaker must remain disabled")
-    require(values["speaker"]["memberlist"]["enabled"] is False, "memberlist disabled")
+    require(values["speaker"]["enabled"] is True, "native speaker enabled")
+    require(values["speaker"]["memberlist"] == {"enabled": True, "mlBindPort": 7946}, "memberlist scope")
+    require(values["speaker"]["ignoreExcludeLB"] is False, "node exclusion labels respected")
+    require(values["speaker"]["tolerateMaster"] is True, "all Linux VLAN60 nodes")
     require(values["speaker"]["frr"]["enabled"] is False, "FRR disabled")
     require(values["frrk8s"] == {"enabled": False, "external": False}, "FRR-K8s disabled")
     require("quay.io/metallb/controller:" + values["controller"]["image"]["tag"] == CONTROLLER_IMAGE, "controller pin")
@@ -46,7 +49,7 @@ def check_configuration():
     require(source["spec"]["url"] == "https://metallb.github.io/metallb", "chart source")
     root, = load(ROOT / "clusters/home/kustomization.yaml")
     active = [p for p in root["resources"] if "metallb" in p or "media-internal/lan" in p]
-    require(active == ["infrastructure/metallb-controller-kustomization.yaml"], "only controller may be enrolled")
+    require(active == ["infrastructure/metallb-controller-kustomization.yaml"], "only controller/speaker may be enrolled")
     flux, = load(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
     require(flux["spec"]["path"] == "./infra/metallb/controller", "controller path")
     require(flux["spec"]["wait"] is True, "wait for HelmRelease")
@@ -57,6 +60,7 @@ def check_configuration():
     root, = load(CONTROLLER / "kustomization.yaml")
     require(root["resources"] == ["namespace.yaml", "rbac.yaml", "release.yaml"], "controller resources only")
     check_supplemental_rbac(load(CONTROLLER / "rbac.yaml"))
+    check_guard_configuration()
     return source, release, namespace
 
 
@@ -82,7 +86,38 @@ def check_supplemental_rbac(resources):
                                      "namespace": NS}], "only controller SA")
 
 
-def bound_rules(resources):
+def check_guard_configuration():
+    policy_root = ROOT / "infra/kyverno-policies"
+    policy, binding = load(policy_root / "policies/metallb-pods.yaml")
+    require(policy["kind"] == "ValidatingAdmissionPolicy" and policy["spec"]["failurePolicy"] == "Fail",
+            "native fail-closed pod guard")
+    require(policy["spec"]["matchConditions"] == [{"name": "metallb-only",
+                "expression": "request.namespace == 'metallb-system'"}], "guard scope")
+    require(policy["spec"]["matchConstraints"]["resourceRules"] == [{
+        "apiGroups": [""], "apiVersions": ["v1"], "operations": ["CREATE", "UPDATE"],
+        "resources": ["pods", "pods/ephemeralcontainers", "pods/resize"]}], "guard coverage")
+    require(binding["kind"] == "ValidatingAdmissionPolicyBinding" and binding["spec"] == {
+        "policyName": "metallb-pods", "validationActions": ["Deny"]}, "guard binding")
+    require(all(d["metadata"]["annotations"]["kustomize.toolkit.fluxcd.io/prune"] == "disabled"
+                for d in (policy, binding)), "preserve guard on rollback")
+    root, = load(policy_root / "kustomization.yaml")
+    require("policies/metallb-pods.yaml" in root["resources"], "guard dependency enrollment")
+    exceptions = load(policy_root / "exceptions/exceptions.yaml")
+    exc, = [d for d in exceptions if d["metadata"]["name"] == "metallb-native-speaker"]
+    require({ref["name"] for ref in exc["spec"]["policyRefs"]} == {
+        "platform-pod-standards-disallow-host-network",
+        "platform-pod-standards-require-runtime-hardening"}, "only necessary workload exceptions")
+    condition, = exc["spec"]["matchConditions"]
+    require(condition["name"] == "exact-native-speaker" and " ".join(condition["expression"].split()) == (
+        "object.kind == 'DaemonSet' && request.namespace == 'metallb-system' && "
+        "object.metadata.name == 'metallb-speaker' && object.spec.template.spec.serviceAccountName == "
+        "'metallb-speaker' && object.spec.template.spec.containers.size() == 1 && "
+        "object.spec.template.spec.containers[0].image == " + "'" + SPEAKER_IMAGE + "'"),
+        "exact speaker exception")
+    return policy, binding
+
+
+def bound_rules(resources, service_account=SA):
     """Resolve explicit chart bindings for this service account, retaining scope."""
     roles = {(d["kind"], d["metadata"].get("namespace"), d["metadata"]["name"]): d["rules"]
              for d in resources if d["kind"] in ("Role", "ClusterRole")}
@@ -91,7 +126,7 @@ def bound_rules(resources):
         if d["kind"] not in ("RoleBinding", "ClusterRoleBinding"):
             continue
         ns = d["metadata"].get("namespace")
-        if not any(s["kind"] == "ServiceAccount" and s["name"] == SA
+        if not any(s["kind"] == "ServiceAccount" and s["name"] == service_account
                    and s.get("namespace", ns) == NS for s in d["subjects"]):
             continue
         ref = d["roleRef"]
@@ -114,17 +149,17 @@ def allows(rules, namespace, group, resource, verb, name=None):
 
 
 def check_startup_rbac(chart, supplemental):
-    """Qualify controller-only startup, reconciliation and webhook RBAC.
+    """Qualify controller startup, memberlist, reconciliation and webhook RBAC.
 
     Based on v0.16.1 controller/main.go, internal/k8s/k8s.go, webhook.go,
     pool_controller.go, pool_status_controller.go and configuration_state_controller.go.
-    The webhook uses the uncached APIReader; BGP/L2 config reads need get/list,
-    not speaker watch or memberlist permissions.
+    The chart now binds the shared local pod-lister and memberlist permissions.
+    Keep the existing exact supplemental role for safe controller-only rollback.
     """
     check_supplemental_rbac(supplemental)
     baseline = bound_rules(chart)
-    require(not allows(baseline, NS, "", "pods", "get"),
-            "upstream now grants pod GET; review and retire supplemental RBAC")
+    require(allows(baseline, NS, "", "pods", "get"), "shared pod-lister missing")
+    require(allows(baseline, NS, "", "pods", "list"), "memberlist pod discovery missing")
     effective = bound_rules(chart + supplemental)
     # Namespace None means the permission is required cluster-wide. Named
     # certificate operations must match the chart's restricted resourceNames.
@@ -160,18 +195,35 @@ def check_startup_rbac(chart, supplemental):
                     f"missing controller permission: {namespace} {group}/{resource} {verb} {name}")
     for namespace in (None, "default", NS):
         for verb in ("get", "list", "watch", "create", "update", "patch", "delete"):
-            if namespace == NS and verb == "get":
+            if namespace == NS and verb in ("get", "list"):
                 continue
             require(not allows(effective, namespace, "", "pods", verb),
                     f"unexpected pod permission: {namespace} {verb}")
-    # No memberlist deployment read is required without the memberlist env.
-    require(not allows(effective, NS, "apps", "deployments", "get", SA),
-            "unexpected memberlist deployment permission")
+    require(allows(effective, NS, "apps", "deployments", "get", SA), "memberlist owner")
+    require(not allows(effective, NS, "apps", "deployments", "get", "other"), "deployment scope")
+    speaker = bound_rules(chart, "metallb-speaker")
+    for namespace, group, resource in [
+        *[(None, "", r) for r in ("services", "endpoints", "nodes", "namespaces")],
+        (None, "discovery.k8s.io", "endpointslices"),
+        *[(NS, "metallb.io", r) for r in ("ipaddresspools", "l2advertisements", "bgpadvertisements",
+                                        "bgppeers", "communities", "bfdprofiles")],
+        (NS, "", "secrets"), (NS, "", "configmaps"),
+    ]:
+        for verb in ("get", "list", "watch"):
+            require(allows(speaker, namespace, group, resource, verb),
+                    f"missing speaker permission: {namespace} {group}/{resource} {verb}")
+    for verb in ("get", "list"):
+        require(allows(speaker, NS, "", "pods", verb), "speaker membership lookup")
+        require(not allows(speaker, "default", "", "pods", verb), "cross-namespace pod access")
+    require(not allows(speaker, "default", "", "secrets", "get"), "cross-namespace secrets")
+    require(not allows(speaker, NS, "", "secrets", "create"), "speaker must not write secrets")
+    require(not allows(speaker, None, "frrk8s.metallb.io", "frrconfigurations", "create"), "no FRR")
+
 
 
 def check_rendered(resources):
     forbidden = {"IPAddressPool", "L2Advertisement", "BGPAdvertisement", "BGPPeer",
-                 "BFDProfile", "DaemonSet", "StatefulSet", "Job", "CronJob", "Pod"}
+                 "BFDProfile", "StatefulSet", "Job", "CronJob", "Pod"}
     require(not any(d["kind"] in forbidden for d in resources), "unexpected advertising or workload resource")
     require(not any(d["kind"] == "Service" and d["spec"].get("type", "ClusterIP") != "ClusterIP"
                     for d in resources), "exposed service")
@@ -196,7 +248,9 @@ def check_rendered(resources):
     require(container["name"] == "controller" and container["image"] == CONTROLLER_IMAGE, "controller image")
     require("--lb-class=metallb.io/metallb" in container["args"], "class argument")
     require("--webhook-mode=enabled" in container["args"], "webhook disabled")
-    require(not any(e["name"] in {"METALLB_ML_SECRET_NAME", "METALLB_BGP_TYPE"} for e in container.get("env", [])), "memberlist/BGP configuration")
+    env = {e["name"]: e.get("value") for e in container.get("env", [])}
+    require(env == {"METALLB_POD_NAME": None, "METALLB_ML_SECRET_NAME": "metallb-memberlist",
+                    "METALLB_DEPLOYMENT": "metallb-controller"}, "controller memberlist config")
     require(all("hostPort" not in p for p in container.get("ports", [])), "host port")
     context = container["securityContext"]
     require(context["allowPrivilegeEscalation"] is False and not context.get("privileged", False), "privilege")
@@ -205,7 +259,48 @@ def check_rendered(resources):
     require("readinessProbe" in container and "livenessProbe" in container, "probes")
     for key in ("requests", "limits"):
         require(all(container["resources"][key].get(r) for r in ("cpu", "memory")), "resource budgets")
+    speaker, = [d for d in resources if d["kind"] == "DaemonSet"]
+    check_speaker(speaker)
     return deployment
+
+
+def check_speaker(speaker):
+    require(speaker["metadata"]["name"] == "metallb-speaker" and
+            speaker["metadata"]["namespace"] == NS, "exact speaker identity")
+    template = speaker["spec"]["template"]
+    require(speaker["metadata"]["labels"][OWNER] == template["metadata"]["labels"][OWNER] == "platform",
+            "speaker owner")
+    pod = template["spec"]
+    require(pod["serviceAccountName"] == "metallb-speaker", "speaker SA")
+    require(pod["hostNetwork"] is True and
+            not any(pod.get(k, False) for k in ("hostPID", "hostIPC", "shareProcessNamespace")),
+            "speaker host network only")
+    require(not pod.get("initContainers") and not pod.get("ephemeralContainers"), "no sidecars or init")
+    require(pod["securityContext"] == {"runAsNonRoot": False, "runAsUser": 0, "runAsGroup": 0,
+                                       "seccompProfile": {"type": "RuntimeDefault"}}, "speaker UID/seccomp")
+    require(pod["nodeSelector"] == {"kubernetes.io/os": "linux"}, "Linux placement")
+    require(not any("hostPath" in v for v in pod.get("volumes", [])), "no host files")
+    require({v["name"] for v in pod["volumes"]} == {"memberlist", "metallb-excludel2", "memberlist-config"},
+            "speaker volume inventory")
+    container, = pod["containers"]
+    require(container["name"] == "speaker" and container["image"] == SPEAKER_IMAGE, "speaker pin")
+    require(container["args"] == ["--port=9120", "--log-level=info", "--lb-class=metallb.io/metallb"],
+            "native backend only")
+    require(container["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+                                            "capabilities": {"drop": ["ALL"], "add": ["NET_RAW"]}},
+            "only NET_RAW, no privilege escalation")
+    require({(p["containerPort"], p.get("protocol", "TCP")) for p in container["ports"]} ==
+            {(9120, "TCP"), (7946, "TCP"), (7946, "UDP")}, "speaker port scope")
+    require(all("hostPort" not in p for p in container["ports"]), "no explicit hostPort")
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    require(env == {"METALLB_NODE_NAME": None, "METALLB_HOST": None, "METALLB_ML_BIND_ADDR": None,
+                    "METALLB_ML_LABELS": "app.kubernetes.io/name=metallb,app.kubernetes.io/component=speaker",
+                    "METALLB_ML_BIND_PORT": "7946", "METALLB_ML_SECRET_KEY_PATH": "/etc/ml_secret_key",
+                    "METALLB_POD_NAME": None}, "native memberlist config")
+    require("readinessProbe" in container and "livenessProbe" in container, "speaker probes")
+    for key in ("requests", "limits"):
+        require(all(container["resources"][key].get(r) for r in ("cpu", "memory")), "speaker resource budgets")
+    return speaker
 
 
 def main():
@@ -230,8 +325,11 @@ def main():
     (args.output_dir / "rbac.yaml").write_text(yaml.safe_dump_all(supplemental))
     (args.output_dir / "rendered.yaml").write_text(rendered)
     (args.output_dir / "controller.yaml").write_text(yaml.safe_dump(deployment))
+    speaker, = [d for d in chart if d["kind"] == "DaemonSet"]
+    (args.output_dir / "speaker.yaml").write_text(yaml.safe_dump(speaker))
+    (args.output_dir / "guard.yaml").write_text(yaml.safe_dump_all(check_guard_configuration()))
     (args.output_dir / "namespace.yaml").write_text(yaml.safe_dump(namespace))
-    print("MetalLB controller-only rendering, startup RBAC and restricted security contract passed")
+    print("MetalLB controller and native speaker rendering, startup RBAC and guarded security contract passed")
 
 
 if __name__ == "__main__":

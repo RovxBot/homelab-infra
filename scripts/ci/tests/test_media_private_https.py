@@ -252,7 +252,7 @@ class JellyfinLANStaging(unittest.TestCase):
         checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
         checks["check_configuration"]()
         for resource in (
-            {"kind": "DaemonSet"},
+            {"kind": "StatefulSet"},
             {"kind": "IPAddressPool"},
             {"kind": "L2Advertisement"},
             {"kind": "BGPPeer"},
@@ -294,11 +294,12 @@ class JellyfinLANStaging(unittest.TestCase):
         import runpy
         checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
         rbac = docs(ROOT / "infra/metallb/controller/rbac.yaml")
-        # CI runs this same check against the actual Helm render. Reject
-        # both a missing chart binding and a redundant upstream fix.
-        with self.assertRaisesRegex(ValueError, "missing controller permission"):
+        # CI runs this same check against the actual Helm render. Both the
+        # supplemental Role and the chart's shared discovery grants are needed
+        # for the staged rollback and active memberlist respectively.
+        with self.assertRaisesRegex(ValueError, "shared pod-lister missing"):
             checks["check_startup_rbac"]([], rbac)
-        with self.assertRaisesRegex(ValueError, "upstream now grants pod GET"):
+        with self.assertRaisesRegex(ValueError, "memberlist pod discovery missing"):
             checks["check_startup_rbac"](rbac, rbac)
         named = [(None, {"apiGroups": ["apiextensions.k8s.io"],
                          "resources": ["customresourcedefinitions"],
@@ -308,15 +309,32 @@ class JellyfinLANStaging(unittest.TestCase):
         self.assertFalse(checks["allows"](named, None, "apiextensions.k8s.io",
                          "customresourcedefinitions", "patch", "unrelated.example.com"))
 
-    def test_native_metallb_controller_only_enrollment(self):
+    def test_metallb_guard_is_narrow_and_dependency_precedes_psa(self):
+        import runpy
+        checks = runpy.run_path(str(ROOT / "scripts/ci/qualify_metallb_controller.py"))
+        policy, binding = checks["check_guard_configuration"]()
+        self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(policy["spec"]["matchConditions"][0]["expression"],
+                         "request.namespace == 'metallb-system'")
+        self.assertIn("NET_RAW", str(policy["spec"]["validations"]))
+        self.assertIn("daemon-set-controller", str(policy["spec"]["validations"]))
+        namespace, = docs(ROOT / "infra/metallb/controller/namespace.yaml")
+        labels = namespace["metadata"]["labels"]
+        self.assertEqual(labels["pod-security.kubernetes.io/enforce"], "privileged")
+        for level in ("audit", "warn"):
+            self.assertEqual(labels[f"pod-security.kubernetes.io/{level}"], "restricted")
+        controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")
+        self.assertIn({"name": "kyverno-policies"}, controller["spec"]["dependsOn"])
+
+    def test_native_metallb_speaker_only_enrollment(self):
         _, release = docs(ROOT / "infra/metallb/controller/release.yaml")
         values = release["spec"]["values"]
         self.assertEqual(release["spec"]["chart"]["spec"]["version"], "0.16.1")
         self.assertEqual(values["loadBalancerClass"], "metallb.io/metallb")
         self.assertFalse(values["frrk8s"]["enabled"])
         self.assertFalse(values["speaker"]["frr"]["enabled"])
-        self.assertFalse(values["speaker"]["enabled"])
-        self.assertFalse(values["speaker"]["memberlist"]["enabled"])
+        self.assertTrue(values["speaker"]["enabled"])
+        self.assertTrue(values["speaker"]["memberlist"]["enabled"])
         self.assertFalse(values["frrk8s"]["external"])
         self.assertTrue(values["crds"]["enabled"])
         controller, = docs(ROOT / "clusters/home/infrastructure/metallb-controller-kustomization.yaml")

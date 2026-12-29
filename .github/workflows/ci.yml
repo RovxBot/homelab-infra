@@ -187,21 +187,25 @@ jobs:
           sudo cp .work/cel/bin/kyverno /usr/local/bin/kyverno
           kyverno version
 
-      - name: Qualify MetalLB controller chart and CEL admission
+      - name: Qualify MetalLB native chart and CEL admission
         shell: bash
         run: |
           set -euo pipefail
           helm version --short
           python3 scripts/ci/qualify_metallb_controller.py --output-dir .work/metallb-controller
-          kubeconform -strict -kubernetes-version 1.34.0 .work/metallb-controller/controller.yaml .work/metallb-controller/namespace.yaml .work/metallb-controller/rbac.yaml
+          kubeconform -strict -kubernetes-version 1.34.0 .work/metallb-controller/controller.yaml .work/metallb-controller/namespace.yaml .work/metallb-controller/rbac.yaml .work/metallb-controller/speaker.yaml .work/metallb-controller/guard.yaml
           kyverno apply infra/kyverno-policies/policies/workloads.yaml \
             --resource .work/metallb-controller/controller.yaml \
+            --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
+          kyverno apply infra/kyverno-policies/policies/workloads.yaml \
+            --resource .work/metallb-controller/speaker.yaml \
+            --exceptions infra/kyverno-policies/exceptions/exceptions.yaml \
             --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
           kyverno apply infra/kyverno-policies/policies/namespace.yaml \
             --resource .work/metallb-controller/namespace.yaml \
             --warn-no-pass --warn-exit-code 1 --policy-report --output-format json
 
-      - name: Qualify MetalLB controller startup in isolated Kubernetes
+      - name: Qualify MetalLB guarded native speakers in isolated Kubernetes
         shell: bash
         run: |
           set -euo pipefail
@@ -209,7 +213,7 @@ jobs:
           # If the PR parent is unavailable, fail safe by running the test.
           if [[ "${{ github.event_name }}" == pull_request ]] && git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
-            if ! grep -Eq '^(infra/metallb/|clusters/home/infrastructure/metallb-controller-kustomization[.]yaml$|scripts/ci/qualify_metallb_|[.]github/workflows/ci[.]yml$)' <<< "$changed"; then
+            if ! grep -Eq '^(infra/metallb/|infra/kyverno-policies/|clusters/home/infrastructure/metallb-controller-kustomization[.]yaml$|scripts/ci/qualify_metallb_|[.]github/workflows/ci[.]yml$)' <<< "$changed"; then
               echo "No MetalLB runtime inputs changed"
               exit 0
             fi

@@ -4,8 +4,9 @@ metadata:
   name: metallb-system
   labels:
     homelab.cooked.beer/owner: platform
-    # Controller only: speaker security boundary requires separate review.
-    pod-security.kubernetes.io/enforce: restricted
+    # Native PSA cannot allow hostNetwork/NET_RAW selectively.
+    # The upstream kyverno-policies dependency installs the native Pod guard.
+    pod-security.kubernetes.io/enforce: privileged
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/audit-version: latest
