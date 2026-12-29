@@ -44,7 +44,7 @@
         icon: mdi-music-note
         target: _blank
     - Jellyfin (LAN):
-        href: http://192.168.1.190:32096
+        href: http://10.70.60.17:32096
         siteMonitor: http://jellyfin.media.svc.cluster.local:8096
         description: Local media playback
         icon: jellyfin
@@ -118,7 +118,7 @@
 
 - Storage:
     - Longhorn (LAN):
-        href: http://192.168.1.190:30080
+        href: http://10.70.60.10:30080
         siteMonitor: http://longhorn-frontend.longhorn-system.svc.cluster.local:80
         description: Persistent storage control plane
         icon: longhorn

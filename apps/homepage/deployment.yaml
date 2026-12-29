@@ -68,7 +68,7 @@ spec:
             - name: TZ
               value: Australia/Melbourne
             - name: HOMEPAGE_ALLOWED_HOSTS
-              value: "$(MY_POD_IP):3000,homepage.cooked.beer,192.168.1.190:30300,homepage.homepage.svc.cluster.local,homepage.homepage.svc.cluster.local:3000"
+              value: "$(MY_POD_IP):3000,homepage.cooked.beer,10.70.60.10:30300,homepage.homepage.svc.cluster.local,homepage.homepage.svc.cluster.local:3000"
           volumeMounts:
             - name: app-config
               mountPath: /app/config/settings.yaml

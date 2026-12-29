@@ -1,0 +1,80 @@
+# STAGED ONLY. Not referenced by any Kustomization.
+apiVersion: tuppr.home-operations.com/v1alpha1
+kind: KubernetesUpgrade
+metadata:
+  name: stage3-kubernetes-135
+  annotations:
+    tuppr.home-operations.com/suspend: "true"
+spec:
+  kubernetes:
+    version: v1.35.12
+    # Service IP verified before activation; avoids DNS or broader node access.
+    endpoint: https://10.96.0.1:443
+  talosctl:
+    image:
+      repository: ghcr.io/siderolabs/talosctl
+      tag: v1.13.14
+      pullPolicy: IfNotPresent
+  healthChecks:
+    - apiVersion: v1
+      kind: Node
+      name: metal0
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal0 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal2
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal2 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal3
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal3 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal4
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal4 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal5
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal5 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal6
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal6 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal7
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal7 Ready
+    - apiVersion: v1
+      kind: Node
+      name: metal8
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: metal8 Ready
+    - apiVersion: apps/v1
+      kind: DaemonSet
+      namespace: kube-system
+      name: cilium
+      expr: status.desiredNumberScheduled == 8 && status.numberReady == 8 && status.updatedNumberScheduled == 8
+      description: Cilium 8 of 8
+    - apiVersion: apps/v1
+      kind: DaemonSet
+      namespace: longhorn-system
+      name: longhorn-manager
+      expr: status.desiredNumberScheduled == 8 && status.numberReady == 8 && status.updatedNumberScheduled == 8
+      description: Longhorn managers 8 of 8
+    - apiVersion: longhorn.io/v1beta2
+      kind: Node
+      namespace: longhorn-system
+      expr: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+      description: All Longhorn nodes Ready
+    - apiVersion: longhorn.io/v1beta2
+      kind: Volume
+      namespace: longhorn-system
+      expr: status.state == 'detached' && status.robustness != 'faulted'
+      description: All Longhorn volumes detached (maintenance only)

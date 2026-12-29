@@ -86,6 +86,31 @@ class PolicyPublisherTests(unittest.TestCase):
         item, = P.exception_items(lambda _: {"items": objects}, NOW.date())
         self.assertEqual(item["details"]["inventory"], "Unexpected exception")
 
+    def test_metallb_speaker_exception_review_and_missing_identity(self):
+        objects = self.exceptions()
+        for item in objects:
+            item["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"] = "2027-01-01"
+        speaker = next(item for item in objects
+                       if item["metadata"]["name"] == "metallb-native-speaker")
+        read = lambda _: {"items": objects}
+        self.assertEqual(P.exception_items(read, NOW.date()), [])
+        annotations = speaker["metadata"]["annotations"]
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-12-08"
+        due, = P.exception_items(read, NOW.date())
+        self.assertEqual(due["details"]["status"], "Review due")
+        self.assertNotIn("inventory", due["details"])
+        body = P.render_policy(due)[1]
+        for value in ("metallb-pods", "NET_RAW", "encrypted memberlist"):
+            self.assertIn(value, body)
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-11-23"
+        expired, = P.exception_items(read, NOW.date())
+        self.assertEqual(expired["details"]["status"], "Expired")
+        self.assertEqual(expired["key"], due["key"])
+        objects.remove(speaker)
+        missing, = P.exception_items(read, NOW.date())
+        self.assertEqual(missing["details"]["status"], "Expected exception missing")
+        self.assertEqual(missing["key"], due["key"])
+
     def test_actionable_policy_guidance_and_unknown_fallback(self):
         for (policy,rule),(path,guidance) in P.RULE_GUIDANCE.items():
             self.assertTrue((ROOT/path).is_file())

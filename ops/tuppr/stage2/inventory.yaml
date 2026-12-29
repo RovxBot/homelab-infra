@@ -1,0 +1,13 @@
+# Reference data; not a Kubernetes resource. Verify against runtime before activation.
+target: v1.13.14
+profiles:
+  standard:
+    nodes: [metal0, metal2, metal3, metal5, metal6, metal7, metal8]
+    schematic: 613e1592b2da41ae5e265e8789429f22e121aab91cb4deb6bc3c0b6262961245
+    amd64InstallerDigest: sha256:3379cb5aadbf5d38a909cafe5aed49201af93b5ff0c8a71a13c5f3d7b5131275
+    extensions: [iscsi-tools, util-linux-tools]
+  gpu:
+    nodes: [metal4]
+    schematic: 2e37fadad52e3ec9627224af3e5a071e5156e094bee1399154c3a5d863cc3a30
+    amd64InstallerDigest: sha256:11722f3b50ee1cd0e6db2789cccb4e068bc44dc403609ba6eddcee802fcb0a51
+    extensions: [iscsi-tools, util-linux-tools, nonfree-kmod-nvidia-lts, nvidia-container-toolkit-lts, amdgpu]
