@@ -2,6 +2,55 @@
 
 Intended Wiki page is [Cluster Maintenance](https://github.com/RovxBot/homelab-infra/wiki/Cluster-Maintenance). Tracking is [remediation PR #2811](https://github.com/RovxBot/homelab-infra/pull/2811), following [OCI edge #2787](https://github.com/RovxBot/homelab-infra/pull/2787), [Home Assistant #2788](https://github.com/RovxBot/homelab-infra/pull/2788) and [Kubernetes maintenance #2793](https://github.com/RovxBot/homelab-infra/pull/2793). Status is implementation pending merge and production acceptance.
 
+## Acceptance record — 30 December 2026 (ACDT)
+
+Tracking: #2829, parent #2828. This dated record supersedes historical
+pending-acceptance statements below; the handback procedure is retained
+for recovery, not an instruction to replay it.
+
+- Eight nodes Ready at Talos 1.13.14 / Kubernetes 1.35.12; three etcd voters
+  healthy with matching Raft applied indices. Talos health checks executed
+  successfully (node and DNS checks independently qualified).
+- Eight Cilium agents Ready; each reported all eight peers reachable,
+  with host and endpoint ICMP/HTTP checks successful.
+- Both Flux sources Ready at the observed Git main revision
+  `5a20aa2d89c89298854830669478d6a001cc6159`; 61/61 Kustomizations
+  Ready, 60 applied that revision. Tuppr intentionally suspended at its
+  prior revision. All 11 HelmReleases Ready; Tuppr HelmRelease remains
+  suspended. All 16 CronJobs remain suspended.
+- 53 PVCs Bound; 39 attached Longhorn volumes healthy, eight detached.
+  Backup freshness and restore qualification remain #2432; no blanket
+  backup acceptance. Schedule handback remains #2830.
+- Operator passed 13 functional checks covering HA internal/public UI,
+  AirTouch, Apollo, Fronius, Music Assistant Chromecast and Shield playback,
+  Koito scrobbling, private/public Jellyfin, download/import, Immich,
+  external WotLK login/persistence and authenticated Gitea access.
+- All 13 media Services have ready endpoints, including two replicas
+  per private HTTPS service. All 13 cert-manager Certificates and requests
+  Ready; both DNS deployments 2/2 available. Full per-client TLS and LAN
+  qualification remains #2812; future renewal not yet observed.
+- OCI administrative WireGuard and public game forwarding passed; Caddy
+  and NAT targets use migrated addresses. OS/security debt and legacy
+  routes tracked in #2836, coordinated with #2834. Cloud-side exposure and
+  reboot persistence not independently qualified.
+- Music Assistant registry contains two Shield registrations under one
+  integration; actual playback passed. Preserve entity IDs; identify
+  active provider and dashboard references before any cleanup.
+- Monitoring: nine active Zabbix problems at inspection, including
+  security findings and missing assurance evidence. Existing Gatus
+  incidents #2528 (registration), #2619 (failed reporting jobs), #2630
+  (security publisher) and #2835 (Gitea backup HTTP 503) remain open.
+  Their source-owned recovery criteria are not satisfied by this audit.
+  Coordinate #2137, #2830, #2139, #2345 and #2432 respectively;
+  no forced alert closure or schedule replay.
+
+Operational evidence supports owner review of #2829 with explicit
+exceptions. Exact NAS mount inventory, exhaustive inter-app TLS tests,
+HA proxy negative tests and stale Shield identity are not independently
+qualified; preserve existing behavior and track remaining qualification
+through the relevant networking/application work. No live changes were
+made during this audit.
+
 ## Current platform
 
 The operator reported the cutover complete on 28 December 2026. Cluster
