@@ -2,7 +2,7 @@
 
 - Intended Wiki page: [Zabbix Security Operations](https://github.com/RovxBot/homelab-infra/wiki/Zabbix-Security-Operations)
 - Tracking: [Kyverno monitoring #2139](https://github.com/RovxBot/homelab-infra/issues/2139), [approved architecture #2340](https://github.com/RovxBot/homelab-infra/issues/2340), [Zabbix MCP #2472](https://github.com/RovxBot/homelab-infra/issues/2472)
-- Status: per-replica telemetry is deployed. The policy assurance profile is staged for independent review and production acceptance.
+- Status: per-replica telemetry is deployed. Scheduled assurance delivery was qualified on 14 December. The [#2830](https://github.com/RovxBot/homelab-infra/issues/2830) schedule handback is pending post-merge validation.
 
 ## Signals and ownership
 
@@ -87,7 +87,7 @@ Production readback for the admission profile recorded 45 supported items, three
 
 ## Policy inventory and exception assurance
 
-The existing `kyverno-policy-assurance` CronJob remains the authority for all seven counts. The staged overlay runs the same script once on the existing hourly UTC schedule. The collector preserves the aggregate log and the script's exit status. The one-shot sender receives an aggregate through a Pod-local memory volume. Sender failure is visible in its own log, while the Job outcome continues to convey the collector's result. Independent operational evidence and the existing publishers remain available for investigation.
+The existing `kyverno-policy-assurance` CronJob remains the authority for all seven counts. The production overlay runs the collector hourly at minute 25 UTC. The collector preserves the aggregate log and the script's exit status. The one-shot sender receives an aggregate through a Pod-local memory volume. Sender failure is visible in its own log, while the Job outcome continues to convey the collector's result. Use the collector log and Zabbix receipt together for investigation.
 
 KSM remains the source for schedule and last-success timestamps. Native custom resource state metrics would require additional list/watch access to the Kyverno policy and exception CRs, plus CRD list/watch access if absent. It could project fields such as readiness, but reviewed inventory matching and exception owner, reason, issue reference and expiry validation would still need a separate calculation. Exporting those fields as labels would expose them to metrics readers. Authenticated Zabbix sender reuses the completed result, with the existing API list scope and a single bounded trapper item. [KSM v2.21.0 custom resource state metrics](https://github.com/kubernetes/kube-state-metrics/blob/v2.21.0/docs/metrics/extend/customresourcestate-metrics.md), [Zabbix 8.0 trapper](https://www.zabbix.com/documentation/8.0/en/manual/config/items/itemtypes/trapper)
 
@@ -107,9 +107,62 @@ The receiver accepts a timestamp no more than five minutes old and only during t
 
 Use the **Kyverno assurance evidence is unavailable** problem and the UTC observation timestamp alongside the seven counts in Latest data. During startup and the native no-data grace period, require a first fresh observation before treating any count as current. A quiet Problems view by itself establishes no policy state. When the evidence problem is open, consult the independent job and authorized policy evidence for current findings. Exception expiry and remediation reviews remain subject to the existing approval path.
 
-### Import and credential provisioning
+### Hourly schedule handback
 
-PR #2540 prepared the template, CronJob overlay and connectivity policies outside Flux. The separate activation change references that overlay and the dedicated encrypted Secret, and enables existing `sops-age` decryption on `kyverno-policies`. The activation PR must not merge until the owner supplies the encrypted manifest, CI passes, receiver authentication is checked, and the production connectivity/source preflight is accepted. The receiving host remains disabled until the agreed activation gate. Merge is not evidence of successful ingestion; qualify the next ordinary hourly run. Perform the following only after independent review and approval for activation.
+On 30 December Homelab MCP showed Kyverno chart 3.10.0 Ready, with the admission
+controller at 2/2 and the other three controllers at 1/1. Flux
+`infrastructure` and `kyverno-policies` were Ready at `ca1ef92f`. The live
+assurance CronJob was suspended with the pre-#2492 image. Zabbix reported
+current admission coverage, an overdue assurance schedule and stale evidence.
+The last assurance receipt was on 28 December at 05:25 UTC with four expired
+exceptions and zero other findings.
+
+After merge, use an authorized read-only shell to check the Flux revision, both
+affected CronJobs and the exact per-resource reconciliation label or annotation.
+
+```sh
+flux get kustomizations -n flux-system
+kubectl -n kyverno get cronjob kyverno-policy-assurance kyverno-github-issue-sync --ignore-not-found -o json |
+  jq '.items[] | {name: .metadata.name,
+    reconcileLabel: .metadata.labels["kustomize.toolkit.fluxcd.io/reconcile"],
+    reconcileAnnotation: .metadata.annotations["kustomize.toolkit.fluxcd.io/reconcile"],
+    suspend: .spec.suspend, schedule: .spec.schedule, zone: .spec.timeZone,
+    startDeadline: .spec.startingDeadlineSeconds, lastSuccess: .status.lastSuccessfulTime,
+    images: [.spec.jobTemplate.spec.template.spec.containers[].image]}'
+```
+
+Expect assurance enabled at `25 * * * *`, `Etc/UTC`, with a 120-second
+starting deadline and the #2492 collector digest. Expect the retired GitHub
+sync to be pruned. Homelab MCP does not expose resource reconciliation
+annotations. If either resource still carries a `disabled` hold, use the
+existing #2830 handback procedure for that named resource after owner approval.
+Verify the next ordinary slot, with no manual Job or replay. Compare the
+collector counts privately with one fresh Zabbix `security.kyverno.assurance.snapshot`
+receipt, check both container outcomes, and verify the schedule and evidence
+problems recover on their native conditions.
+
+```sh
+kubectl -n kyverno get jobs --sort-by=.metadata.creationTimestamp
+# Use the newest ordinary assurance Job's name in place of JOB.
+kubectl -n kyverno logs job/JOB -c assurance
+kubectl -n kyverno logs job/JOB -c sender
+kubectl get --raw /api/v1/namespaces/homepage/services/http:pod-report:http/proxy/security-reporting-health.json |
+  jq '{observedAt, kyvernoControllers, kyvernoAssurance}'
+kubectl get --raw /api/v1/namespaces/monitoring/services/http:gatus:http/proxy/api/v1/endpoints/statuses |
+  jq '.[] | select(.group == "cluster" and
+    (.name == "kyverno-controller-health" or .name == "kyverno-policy-assurance")) |
+    {name, latest: (.results // [] | max_by(.timestamp))}'
+```
+
+Gatus checks controller availability and the latest ordinary assurance Job
+through Pod Report. Zabbix keeps the independent schedule and receipt freshness
+signals. Verify a fresh healthy sample for each Gatus endpoint. The retired
+Gatus alert in #2630 keeps its historical disposition. Cluster health #2619
+still requires sustained recovery on its own endpoint.
+
+### Original import and credential provisioning
+
+PR #2540 prepared the template, CronJob overlay and connectivity policies. PR #2549 activated the overlay and the dedicated encrypted Secret with existing `sops-age` decryption on `kyverno-policies`. The original provisioning procedure below is retained for rebuilds under the existing approval process. Verify the first ordinary hourly receipt after provisioning.
 
 1. Generate and preview the dedicated native export. Use the existing template group and enable create/update for templates, items and triggers. Leave **Delete missing** off. Confirm that the preview is limited to **Homelab Security - Kyverno Policy Assurance** and that no host or credential is imported.
 2. Create the private host `homelab-kyverno-assurance` in an existing security operations host group with appropriate visibility. Monitor it directly by the Zabbix server and link only the new template. It needs no agent interface. In the host's **Encryption** tab, set **Connections from host** to **PSK** only. The sender needs no Zabbix user, API token, agent, proxy or new listener. Check notification routing for the `security-operations` scope and the advisory/finding signal tags before enabling notifications for this host. [Zabbix PSK setup](https://www.zabbix.com/documentation/8.0/en/manual/security/using_pre_shared_keys), [Zabbix sender](https://www.zabbix.com/documentation/8.0/en/manpages/zabbix_sender)

@@ -157,24 +157,5 @@ class PolicyPublisherTests(unittest.TestCase):
             return text.split("# BEGIN GENERATED POLICY IDENTITIES",1)[1].split("# END GENERATED POLICY IDENTITIES",1)[0]
         self.assertEqual(block(old),block((DIR/"policy.py").read_text()))
 
-    def test_read_only_rbac_and_no_public_credential(self):
-        docs = list(yaml.safe_load_all((DIR/"policy-workload.yaml").read_text()))
-        role=next(d for d in docs if d["kind"]=="ClusterRole")
-        self.assertEqual(role["rules"],[
-            {"apiGroups":["wgpolicyk8s.io"],"resources":["clusterpolicyreports","policyreports"],"verbs":["list"]},
-            {"apiGroups":["policies.kyverno.io"],"resources":["policyexceptions"],"verbs":["list"]}])
-        job=next(d for d in docs if d["kind"]=="CronJob")
-        pod=job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"],"security-policy-publisher")
-        self.assertEqual(pod["containers"][0]["env"],[{"name":"GITEA_TOKEN",
-            "valueFrom":{"secretKeyRef":{"name":"homelab-security-gitea","key":"token"}}}])
-        self.assertTrue(pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
-        self.assertEqual(job["spec"]["concurrencyPolicy"],"Forbid")
-        self.assertEqual(job["spec"]["jobTemplate"]["spec"]["backoffLimit"],0)
-        old=yaml.safe_load((ROOT/"infra/kyverno/automation/github-issue-sync-cronjob.yaml").read_text())
-        self.assertIs(old["spec"]["suspend"],True)
-        self.assertNotIn("api.github.com",(DIR/"policy.py").read_text())
-
-
 if __name__=="__main__":
     unittest.main()

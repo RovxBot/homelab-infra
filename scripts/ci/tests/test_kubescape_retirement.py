@@ -44,8 +44,8 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertFalse((ROOT / "infra/observability/security-incident-publisher/workload.yaml").exists())
         self.assertFalse((ROOT / "scripts/security_remediation_candidates.py").exists())
         self.assertFalse((ROOT / "scripts/tests/fixtures/retired-kubescape-targets.json").exists())
-        shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
-        self.assertNotIn("workload.yaml", shared["resources"])
+        retired = ROOT / "infra/observability/security-incident-publisher"
+        self.assertFalse(list(retired.glob("*.yaml")))
         self.assertFalse((ROOT / "infra/kubescape/retained-receiver-state.yaml").exists())
         active = read("infra/observability/kustomization.yaml")
         self.assertNotIn("security-incident-publisher", active["resources"])

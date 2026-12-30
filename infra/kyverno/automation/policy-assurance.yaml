@@ -162,6 +162,9 @@ metadata:
 spec:
   schedule: "25 * * * *"
   timeZone: Etc/UTC
+  suspend: false
+  # Permit a short controller delay without replaying older hourly slots.
+  startingDeadlineSeconds: 120
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1

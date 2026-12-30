@@ -23,6 +23,15 @@ def main(directory):
     policies = docs(directory / "policies.yaml")
     require(("ValidatingPolicy", "", "kubescape-runtime-boundary") not in set(map(ident, policies)),
             "Retired runtime boundary still rendered")
+    policy_resources = {ident(d): d for d in policies}
+    sync_resources = ("CronJob", "ConfigMap", "ServiceAccount", "ClusterRole", "ClusterRoleBinding")
+    require(not any(kind in sync_resources and name == "kyverno-github-issue-sync"
+                    for kind, _, name in policy_resources), "Retired Kyverno GitHub writer still managed")
+    assurance = policy_resources[("CronJob", "kyverno", "kyverno-policy-assurance")]["spec"]
+    require(assurance["schedule"] == "25 * * * *" and assurance["timeZone"] == "Etc/UTC"
+            and assurance.get("suspend") is False and assurance["concurrencyPolicy"] == "Forbid"
+            and 10 <= assurance.get("startingDeadlineSeconds", 0) < 3600,
+            "Assurance must run hourly with a bounded start delay")
     infra = docs(directory / "infra.yaml")
     by_id = {ident(d): d for d in infra}
     require(("CronJob", "monitoring", "security-incident-publisher") not in by_id, "Publisher still active")
