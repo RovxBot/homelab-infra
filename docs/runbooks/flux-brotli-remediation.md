@@ -120,74 +120,147 @@ records the end of Talos 1.13 community support.
 [Cilium requirements](https://docs.cilium.io/en/stable/network/kubernetes/requirements/),
 [Talos matrix](https://docs.siderolabs.com/talos/v1.13/getting-started/support-matrix).
 
-Cilium 1.19's tested matrix ends at Kubernetes 1.34. The 1.19.12 update is
-the required latest-source-patch bridge from 1.19.6. Retain
-[#2640](https://github.com/RovxBot/homelab-infra/pull/2640) as the only
-active upgrade PR. Refresh the distinct 1.20.6 draft
-[#2641](https://github.com/RovxBot/homelab-infra/pull/2641) after the owner
-accepts 1.19.12 in production. Keep new workload policy batches in
-[#2350](https://github.com/RovxBot/homelab-infra/issues/2350) gated on
-1.20.6 acceptance. [Upstream upgrade order](https://docs.cilium.io/en/stable/operations/upgrade/).
+The owner reported the [#2640](https://github.com/RovxBot/homelab-infra/pull/2640)
+prerequisite deployed and healthy on 30 December. The HelmRelease was Ready
+on `1.19.12+cd2e63a9666b`, with 8/8 updated Ready agents, 2/2 Ready operators
+and 8/8 Ready kube-proxy pods. Initial peer health and Flux dependency errors
+cleared without intervention, and `scripts/cilium-primary-health.sh` passed.
+[#2641](https://github.com/RovxBot/homelab-infra/pull/2641) stages the adjacent
+upgrade with `upgradeCompatibility: "1.19"`, the original primary-CNI minor.
+The 1.20.6 rollout and workload policy qualification remain pending.
 
-Approve each stage separately during its maintenance window. Flux
-automatically observes a main merge. Before each stage, run the upstream
-preflight with explicit approval for its temporary objects. Use the verified
-chart archive for that stage. Set `CILIUM_CHART` to its path and
-`CILIUM_VALUES` to the reviewed HelmRelease `spec.values` YAML. Render with
-the same chart and values before installing. Confirm the release and
-preflight objects are absent at entry and after cleanup.
+#### Before approving the merge
+
+Review the [tagged 1.20 upgrade notes](https://github.com/cilium/cilium/blob/v1.20.6/Documentation/operations/upgrade-current.inc)
+and [1.20.6 release notes](https://github.com/cilium/cilium/releases/tag/v1.20.6).
+The source uses a chart-generated CNI configuration, portmap and separate
+kube-proxy. The source review found no CiliumNodeConfig manifests, legacy
+proxylib rules, mutual authentication or `toServices` rules in the workload
+and infrastructure trees. The candidate render has Cilium Gateway API
+disabled. If the live inventory differs, check the CiliumNodeConfig v2 API,
+custom CNI compatibility with CNI 1.0.0, the Gateway API 1.6.1 requirement
+when Cilium manages Gateway API, and Service/EndpointSlice backing for any
+egress rule that combines `toServices` with `toPorts`. Check the generated
+conflist and portmap binary on all eight nodes after rollout.
 
 ```bash
-helm --kube-context "$KUBE_CONTEXT" -n kube-system install cilium-upgrade-preflight \
-  "$CILIUM_CHART" -f "$CILIUM_VALUES" --skip-crds \
-  --set preflight.enabled=true,agent=false,operator.enabled=false \
-  --wait --timeout 15m
+k -n kube-system get configmap cilium-config -o yaml
+k api-resources --api-group=cilium.io
+k api-resources --api-group=gateway.networking.k8s.io
+k get crd ciliumnodeconfigs.cilium.io -o jsonpath='{.spec.versions[*].name}{" stored="}{.status.storedVersions[*]}{"\n"}'
+k get ciliumnodeconfigs,ciliumnetworkpolicies -A -o yaml
+k get ciliumclusterwidenetworkpolicies -o yaml
+```
+
+The chart adds agent list/watch and operator reads for CiliumDatapathPlugin
+and CRD update permission scoped to its CRD. Datapath plugins render
+disabled. Review the other upstream RBAC changes for BGP, service accounts
+and removal of legacy Endpoints watches. The 1.20.6 release tightens access
+to `/var/run/cilium`. Check agent health commands and Collector telemetry
+during acceptance.
+
+Run the required upstream preflight in the owner-approved window. Render
+the verified 1.20.6 chart with the PR's values into a temporary manifest and
+check that it contains only the preflight service account, role, binding,
+DaemonSet and Deployment. Review the temporary role, which includes
+cluster-wide Secret reads. Set `CILIUM_CHART` to the verified chart archive,
+`CILIUM_VALUES` to the PR's `spec.values` YAML and `CILIUM_PREFLIGHT` to the
+temporary output path. Confirm the preflight objects are absent before
+creating them.
+
+```bash
+helm template cilium-upgrade-preflight "$CILIUM_CHART" -n kube-system \
+  --kube-version 1.35.12 -f "$CILIUM_VALUES" --skip-crds \
+  --set preflight.enabled=true,agent=false,operator.enabled=false > "$CILIUM_PREFLIGHT"
+```
+
+```bash
+k create -f "$CILIUM_PREFLIGHT"
 k -n kube-system rollout status ds/cilium-pre-flight-check --timeout=15m
 k -n kube-system rollout status deploy/cilium-pre-flight-check --timeout=15m
-helm --kube-context "$KUBE_CONTEXT" -n kube-system uninstall cilium-upgrade-preflight --wait --timeout 10m
+k -n kube-system get ds/cilium-pre-flight-check deploy/cilium-pre-flight-check
+k -n kube-system logs deploy/cilium-pre-flight-check -c cnp-validator
 ```
 
-If preflight fails, preserve its relevant events, remove that reviewed
-temporary release and stop. Require successful upstream signature
-verification before use. After each approved merge, let Flux reconcile.
-Check the result from the reviewed checkout with the approved Kubernetes and
-Talos contexts. Set the active kubeconfig and Talos context for
-`scripts/cilium-primary-health.sh` as well.
+Require 8/8 preflight pods and 1/1 validator Ready. On failure, retain logs
+and events and hold the merge. Clean up the approved temporary objects in
+either case with `k delete -f "$CILIUM_PREFLIGHT" --wait --timeout=5m` and
+verify absence with `k get -f "$CILIUM_PREFLIGHT" --ignore-not-found`.
+The production preflight, CI and owner approval gate the merge.
+
+#### Reconcile and verify with kubectl
+
+Use the context-pinned `k` function defined above. Flux reconciles main
+automatically after merge. To request reconciliation during the approved
+window, run the following blocks in order. Acknowledge each request and
+check the reported revision before continuing. See the [Flux reconciliation
+annotations](https://fluxcd.io/flux/components/source/gitrepositories/#triggering-a-reconcile).
 
 ```bash
-k -n flux-system get kustomization cilium
-k -n flux-system get ocirepository cilium -o jsonpath='{.status.artifact.revision}{"\n"}'
-k -n kube-system get helmrelease cilium -o json | jq '{generation: .metadata.generation, observed: .status.observedGeneration,
-  chart: .status.history[0].chartVersion, conditions: .status.conditions}'
-k -n kube-system rollout status ds/cilium --timeout=15m
-k -n kube-system rollout status deploy/cilium-operator --timeout=15m
-k -n kube-system get ds kube-proxy -o json | jq -e '[.spec.template.spec.containers[] | (.command + .args)[]]
-  | index("--proxy-mode=nftables") != null'
-scripts/cilium-primary-health.sh
+request=$(date +%s)
+k -n flux-system annotate gitrepository/flux-system --overwrite reconcile.fluxcd.io/requestedAt="$request"
+k -n flux-system wait gitrepository/flux-system --for="jsonpath={.status.lastHandledReconcileAt}=$request" --timeout=2m
+k -n flux-system get gitrepository/flux-system -o jsonpath='{.status.artifact.revision}{"\n"}'
 ```
 
-Require the signed OCI digest, expected chart revision, release Ready for
-the current generation, eight agents, two operators and eight nftables
-kube-proxy instances Ready. Repeat the accepted Gatus, ClusterIP, hostPort,
-Longhorn iSCSI/CSI reachability and admission smoke checks. From approved
-clients, repeat UDP and TCP internal DNS, the MetalLB VIP and private HTTPS
-TLS checks, public Cloudflare HTTPS, and independent WireGuard management
-and service paths. Use the existing
-[LAN HTTPS](jellyfin-lan-https.md#recorded-qualification) and
-[VLAN60](vlan60-restoration.md) procedures. Repeat representative scoped
-allowed and denied flows from #2350, including translated source identities.
-Allow L7 connections to reconnect and check StackRox Collector coverage and
-a fresh representative network event under #2344.
+Require the Git source to report the reviewed main merge SHA or a known
+descendant that retains the upgrade.
 
-Before promoting 1.20.6, review live policy and CNI inventory against its
-upgrade notes, including Gateway API, CiliumNodeConfig, portmap and any
-`toServices` rules. Review chart-generated RBAC and CRD changes, including
-agent read access and operator update access for CiliumDatapathPlugin.
-Keep default enforcement, the L7 proxy, Geneve, nftables kube-proxy,
-disabled replacement, legacy host routing, portmap and one unavailable agent.
-The #2641 candidate render preserves those values with
-`upgradeCompatibility: "1.19"`. Production preflight and service acceptance
-are pending for both steps.
+```bash
+request=$(date +%s)
+k -n flux-system annotate kustomization/cilium --overwrite reconcile.fluxcd.io/requestedAt="$request"
+k -n flux-system wait kustomization/cilium --for="jsonpath={.status.lastHandledReconcileAt}=$request" --timeout=20m
+k -n flux-system get kustomization/cilium
+k -n flux-system get kustomization/cilium -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
+k -n flux-system get ocirepository/cilium -o jsonpath='{.spec.ref.digest}{"\n"}'
+```
+
+Require the new digest in the OCIRepository spec. Flux automatically
+reconciles the changed OCI source and HelmRelease. Check current status
+and conditions, including source signature verification.
+
+```bash
+k -n flux-system get ocirepository/cilium -o wide
+k -n flux-system get ocirepository/cilium -o jsonpath='{.metadata.generation}{" observed="}{.status.observedGeneration}{" revision="}{.status.artifact.revision}{"\n"}{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{"\n"}{end}'
+k -n kube-system get helmrelease/cilium -o jsonpath='{.metadata.generation}{" observed="}{.status.observedGeneration}{" chart="}{.status.history[0].chartVersion}{" release="}{.status.history[0].status}{"\n"}{range .status.conditions[*]}{.type}{"="}{.status}{" "}{.reason}{"\n"}{end}'
+k -n kube-system rollout status ds/cilium --timeout=15m
+k -n kube-system rollout status deploy/cilium-operator --timeout=15m
+k -n kube-system get ds/cilium ds/kube-proxy deploy/cilium-operator -o wide
+k -n kube-system get ds/kube-proxy -o jsonpath='{.spec.template.spec.containers[*].command}{" "}{.spec.template.spec.containers[*].args}{"\n"}'
+k -n kube-system get pods -l k8s-app=cilium -o wide
+k -n kube-system get configmap/cilium-config -o yaml
+k get kustomizations.kustomize.toolkit.fluxcd.io,helmreleases.helm.toolkit.fluxcd.io -A
+```
+
+Require the OCI artifact revision to include
+`sha256:f80f4a768cbf51123d989f9efcb3185143b8e372d5913a4c8ac70c090b414708`
+with `Ready=True`, `SourceVerified=True` and a current observed generation. Require the HelmRelease to be Ready for the
+current generation with a deployed chart revision of `1.20.6+f80f4a768cbf`.
+Confirm 8/8 updated Ready agents, 2/2 updated Ready operators and 8/8 Ready
+kube-proxy with nftables. For each agent pod, run
+`k -n kube-system exec POD -c cilium-agent -- cilium-dbg status` and
+`k -n kube-system exec POD -c cilium-agent -- cilium-health status`.
+Read the generated conflist on each agent with
+`k -n kube-system exec POD -c cilium-agent -- cat /host/etc/cni/net.d/05-cilium.conflist`
+and confirm the CNI version and portmap entry. Use the existing
+`scripts/cilium-primary-health.sh` procedure for the on-node portmap binary
+check when Talos access is available.
+
+Repeat representative scoped allowed and denied flows from #2350, including
+translated source identities. Reuse the existing
+[LAN HTTPS](jellyfin-lan-https.md#recorded-qualification) and
+[VLAN60](vlan60-restoration.md) evidence to select targeted DNS, ClusterIP,
+hostPort, MetalLB, Cloudflare, WireGuard, storage and admission smoke tests.
+Check that L7 connections recover and that StackRox retains all-node
+Collector coverage and records a fresh representative network event under
+#2344. Keep new workload policy batches gated on 1.20.6 acceptance.
+
+If the rollout stalls, peer errors persist or an approved flow regresses,
+hold further changes and capture Flux events, agent and operator logs and
+the failing path. Flux retries the reviewed revision in place. An
+owner-approved revert to the 1.19.12 pin uses GitOps and requires checking
+CRD and stored-version compatibility first. A chart revert alone does not
+prove recovery. Recheck the same revision, rollout and traffic gates.
 
 ### Talos with Kubernetes still on 1.34.1
 
