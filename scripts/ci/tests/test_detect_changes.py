@@ -399,7 +399,10 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             'apps/grimguzzler-registration/deployment.yaml',
             'apps/wotlk/authserver-deployment.yaml',
             'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/kustomization.yaml',
             'apps/wotlk/restart-cronjob.yaml',
+            'apps/wotlk/restart-rbac.yaml',
+            'apps/wotlk/scripts/weekly_restart.py',
             'scripts/tests/test_wotlk_maintenance.py',
         }
         self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)

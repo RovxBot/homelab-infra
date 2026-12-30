@@ -23,6 +23,7 @@ spec:
         solo-collections.rovxbot.io/source-ref: "main"
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
       # Preserve the OCI edge's fixed game listener while keeping the Pod in
       # the Cilium network. SOAP deliberately remains ClusterIP-only below.
       nodeSelector:

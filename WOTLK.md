@@ -46,27 +46,36 @@ Important:
 
 **Implemented in Git · Scheduled runtime acceptance pending** · [Tracking issue](https://github.com/RovxBot/homelab-infra/issues/2830) · [Intended Wiki page](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
 
-The weekly schedule is 05:00 Wednesday in Australia/Adelaide. Apply the
-activation outside Wednesday 05:00–05:15 local time so it cannot catch up a
-missed run on reconciliation. The controller skips starts more than 15 minutes
-late and forbids overlapping restart Jobs. Wait for the first ordinary scheduled
-run.
+The CronJob starts Wednesday at 04:30 Australia/Adelaide. It announces the
+05:00 worldserver restart through the internal SOAP endpoint, then warns again
+at 15, 5 and 1 minute before the restart. A late start uses the time remaining
+until 05:00 and skips elapsed warnings. Reconcile activation outside Wednesday
+04:30–04:45 local time to avoid starting a catch-up Job. The controller skips
+starts more than 15 minutes late and forbids overlapping Jobs. The helper skips
+the rollout if a warning fails or the 05:00 restart window has passed.
 
-The helper patches a dedicated Pod-template annotation on the worldserver
-Deployment with the Job name. Flux preserves this annotation through the
-`flux-client-side-apply` field manager. Kubernetes replaces the Pod through the
-existing Deployment rollout and sends SIGTERM to the worldserver process, which
-runs its shutdown and save path within the Pod's existing 30-second grace
-period. The authserver and MySQL run independently. The restart identity only
-has access to get and patch the worldserver Deployment.
+The helper uses the existing SOAP Secret and can patch only the worldserver
+Deployment through the Kubernetes API. It sets a dedicated Pod-template
+annotation to the Job name so repeat requests from that Job are idempotent.
+Flux preserves this annotation through the `flux-client-side-apply` field
+manager. The rollout sends SIGTERM to worldserver and gives the process 120
+seconds to save characters, playerbots and world state before Kubernetes can
+forcibly terminate it. Authserver and MySQL run independently.
 
-For acceptance, use read-only diagnostics to record the CronJob's scheduled Job,
-the departing worldserver's shutdown and database-close logs, and one Ready
-replacement. Verify player login and character state, and compare MySQL and
-authserver Pod UIDs and restart counts to the baseline. Job completion records
-API acceptance of the restart request. If shutdown or game recovery fails,
-suspend future runs with a focused GitOps change setting `suspend: true`. An
-accepted rollout continues independently.
+Adding the grace period changes the worldserver Pod template. Plan the first
+Flux reconciliation for an approved maintenance window because it rolls
+worldserver once. The outgoing Pod on that initial reconciliation still has its
+original 30-second grace period. Wait for the first ordinary scheduled run to
+qualify the replacement Pod's 120-second setting.
+
+For acceptance, confirm the warnings in a connected client and compare them
+with the scheduled Job logs. Capture the departing worldserver's shutdown and
+database-close logs and confirm that it exits before the grace period expires.
+Verify a Ready replacement, player login, character and playerbot state, and
+world progress. Compare MySQL and authserver Pod UIDs and restart counts to the
+baseline. Job completion records API acceptance of the restart request. If
+shutdown or game recovery fails, suspend future runs with a focused GitOps
+change setting `suspend: true`. An accepted rollout continues independently.
 
 The old client extract, mmap extract, database bootstrap, realm upsert and
 auction cleanup CronJobs are retired. Game startup uses the existing assets

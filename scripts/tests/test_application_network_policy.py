@@ -590,7 +590,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             expected = [tcp_rule('from', port, *game)]
             if app == 'wotlk-worldserver':
                 expected.append(tcp_rule('from', 7878,
-                                         pod_peer({'app': 'grimguzzler-registration'}), GATUS))
+                                         pod_peer({'app': 'grimguzzler-registration'}),
+                                         pod_peer({self.label: 'weekly-restart'}), GATUS))
             self.assertEqual(policies[f'{app}-candidate']['ingress'], expected)
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
@@ -642,7 +643,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             'key': self.label, 'operator': 'In', 'values': [pod['metadata']['labels'][self.label]],
         }]})
         self.assertEqual(restart['ingress'], [])
-        restart_dns, = policies['wotlk-restart-candidate']['egress']
+        restart_dns, restart_soap = restart['egress']
+        self.assertEqual(restart_soap, tcp_rule('to', 7878, pod_peer({'app': 'wotlk-worldserver'})))
         self.assertEqual(set(restart_dns), {'to', 'ports'})
         self.assertEqual(restart_dns['to'], DNS['to'])
         self.assertCountEqual(restart_dns['ports'], DNS['ports'])

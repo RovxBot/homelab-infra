@@ -89,6 +89,9 @@ spec:
         - podSelector:
             matchLabels:
               app: grimguzzler-registration
+        - podSelector:
+            matchLabels:
+              homelab.cooked.beer/wotlk-job: weekly-restart
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
@@ -209,6 +212,13 @@ spec:
           protocol: TCP
         - port: 53
           protocol: UDP
+    - to:
+        - podSelector:
+            matchLabels:
+              app: wotlk-worldserver
+      ports:
+        - port: 7878
+          protocol: TCP
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

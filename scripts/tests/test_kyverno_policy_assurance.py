@@ -57,7 +57,7 @@ class PolicyAssuranceTests(unittest.TestCase):
     def test_weekly_restart_image_satisfies_digest_and_latest_policy(self):
         cron = yaml.safe_load((ROOT/"apps/wotlk/restart-cronjob.yaml").read_text())
         image = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
-        self.assertRegex(image, r"^registry\.k8s\.io/kubectl:v1\.\d+\.\d+@sha256:[a-f0-9]{64}$")
+        self.assertRegex(image, r"^python:3\.\d+\.\d+-slim-bookworm@sha256:[a-f0-9]{64}$")
         self.assertNotIn(":latest", image)
 
     def test_due_expired_invalid_and_unexpected_exceptions(self):

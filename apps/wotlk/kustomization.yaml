@@ -8,6 +8,9 @@ labels:
       homelab.cooked.beer/owner: sam
 
 configMapGenerator:
+  - name: wotlk-weekly-restart-script
+    files:
+      - scripts/weekly_restart.py
   - name: wotlk-worldserver-config
     files:
       - worldserver.conf=config/worldserver.conf

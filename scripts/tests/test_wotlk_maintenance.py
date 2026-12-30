@@ -1,13 +1,17 @@
 """Guard WotLK MySQL 8.4 game writer restoration (#2644) and existing maintenance holds (#2498)."""
 
+from datetime import datetime, timedelta
 from pathlib import Path
 import json
 import os
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
+
+from apps.wotlk.scripts import weekly_restart
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -158,7 +162,7 @@ class WotLKMaintenanceTests(unittest.TestCase):
         self.assertEqual(set(cronjobs), {"wotlk-weekly-restart"})
         spec = cronjobs["wotlk-weekly-restart"]
         self.assertIs(spec["suspend"], False)
-        self.assertEqual(spec["schedule"], "0 5 * * 3")
+        self.assertEqual(spec["schedule"], "30 4 * * 3")
         self.assertEqual(spec["timeZone"], "Australia/Adelaide")
         self.assertEqual(spec["concurrencyPolicy"], "Forbid")
         self.assertEqual(spec["startingDeadlineSeconds"], 900)
@@ -168,17 +172,13 @@ class WotLKMaintenanceTests(unittest.TestCase):
         self.assertEqual(pod["restartPolicy"], "Never")
         self.assertEqual(pod["serviceAccountName"], "wotlk-restart")
         helper, = pod["containers"]
-        self.assertEqual(helper["command"], ["/bin/kubectl"])
-        args = helper["args"]
-        self.assertEqual(args[3:5], ["patch", "deployment/wotlk-worldserver"])
-        self.assertIn("--field-manager=flux-client-side-apply", args)
-        patch, = [arg.removeprefix("--patch=") for arg in args if arg.startswith("--patch=")]
-        self.assertEqual(json.loads(patch), {"spec": {"template": {"metadata": {"annotations": {
-            "homelab.cooked.beer/weekly-restart-job": "$(RESTART_JOB)",
-        }}}}})
-        self.assertEqual(helper["env"], [{"name": "RESTART_JOB", "valueFrom": {"fieldRef": {
-            "fieldPath": "metadata.labels['batch.kubernetes.io/job-name']",
-        }}}])
+        self.assertEqual(helper["command"], ["python", "-B", "/scripts/weekly_restart.py"])
+        env = {entry["name"]: entry["valueFrom"] for entry in helper["env"]}
+        self.assertEqual(env, {
+            "RESTART_JOB": {"fieldRef": {"fieldPath": "metadata.labels['batch.kubernetes.io/job-name']"}},
+            "SOAP_USERNAME": {"secretKeyRef": {"name": "wotlk-soap-auth", "key": "SOAP_USERNAME"}},
+            "SOAP_PASSWORD": {"secretKeyRef": {"name": "wotlk-soap-auth", "key": "SOAP_PASSWORD"}},
+        })
         self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
         self.assertEqual(pod["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
         self.assertEqual(helper["securityContext"], {
@@ -192,7 +192,7 @@ class WotLKMaintenanceTests(unittest.TestCase):
             "apiGroups": ["apps"],
             "resources": ["deployments"],
             "resourceNames": ["wotlk-worldserver"],
-            "verbs": ["get", "patch"],
+            "verbs": ["patch"],
         }])
         self.assertEqual(binding["subjects"], [{
             "kind": "ServiceAccount", "name": "wotlk-restart", "namespace": "wotlk",
@@ -201,8 +201,80 @@ class WotLKMaintenanceTests(unittest.TestCase):
 
         world = resources(app, "Deployment")["wotlk-worldserver"]
         world_pod = world["template"]["spec"]
+        self.assertEqual(world_pod["terminationGracePeriodSeconds"], 120)
         worldserver, = [c for c in world_pod["containers"] if c["name"] == "worldserver"]
         self.assertIn("exec /azerothcore/env/dist/bin/worldserver", worldserver["command"][-1])
+
+    def test_countdown_restarts_at_five_in_both_adelaide_seasons(self):
+        for month, day, minute in ((1, 7, 30), (7, 1, 42)):
+            start = datetime(2026, month, day, 4, minute, tzinfo=weekly_restart.ADELAIDE)
+            current = start
+            notices = []
+
+            def advance(seconds):
+                nonlocal current
+                current += timedelta(seconds=seconds)
+
+            with (
+                self.subTest(start=start),
+                patch.object(weekly_restart, "now", side_effect=lambda: current),
+                patch.object(weekly_restart.time, "sleep", side_effect=advance),
+                patch.object(weekly_restart, "announce", side_effect=lambda msg: notices.append((current, msg))),
+                patch.object(weekly_restart, "restart_worldserver") as restart,
+            ):
+                weekly_restart.main()
+                restart.assert_called_once_with()
+                self.assertEqual(current, start.replace(hour=5, minute=0))
+                self.assertEqual([when.minute for when, _ in notices], [minute, 45, 55, 59])
+                self.assertIn("05:00", notices[0][1])
+
+    def test_invalid_window_or_missing_warning_blocks_restart(self):
+        for minute in (30, 45):
+            start = datetime(2026, 1, 7, 4, minute, tzinfo=weekly_restart.ADELAIDE)
+            with (
+                self.subTest(minute=minute),
+                patch.object(weekly_restart, "now", return_value=start),
+                patch.object(weekly_restart, "announce", side_effect=RuntimeError("SOAP failure")),
+                patch.object(weekly_restart, "restart_worldserver") as restart,
+            ):
+                expected = RuntimeError if minute == 30 else SystemExit
+                with self.assertRaises(expected):
+                    weekly_restart.main()
+                restart.assert_not_called()
+
+    def test_api_patch_is_scoped_and_idempotent_per_job(self):
+        with (patch.object(weekly_restart, "HTTPSConnection") as https,
+              patch.object(weekly_restart.ssl, "create_default_context"),
+              patch.object(Path, "read_text", return_value="test-token"),
+              patch.dict(os.environ, {"RESTART_JOB": "wotlk-weekly-restart-123"})):
+            conn = https.return_value
+            conn.getresponse.return_value.status = 200
+            weekly_restart.restart_worldserver()
+            weekly_restart.restart_worldserver()
+        first, second = conn.request.call_args_list
+        self.assertEqual(first, second)
+        method, path, payload, headers = first.args
+        self.assertEqual(method, "PATCH")
+        self.assertEqual(path, "/apis/apps/v1/namespaces/wotlk/deployments/wotlk-worldserver"
+                               "?fieldManager=flux-client-side-apply")
+        self.assertEqual(headers["Content-Type"], "application/merge-patch+json")
+        self.assertEqual(json.loads(payload), {"spec": {"template": {"metadata": {"annotations": {
+            "homelab.cooked.beer/weekly-restart-job": "wotlk-weekly-restart-123",
+        }}}}})
+
+    def test_soap_reply_must_acknowledge_warning(self):
+        ok = b'<Envelope xmlns:a="urn:AC"><Body><a:executeCommandResponse/></Body></Envelope>'
+        fault = b'<Envelope><Body><Fault/></Body></Envelope>'
+        with (patch.object(weekly_restart, "HTTPConnection") as http,
+              patch.dict(os.environ, {"SOAP_USERNAME": "example", "SOAP_PASSWORD": "example"})):
+            conn = http.return_value
+            reply = conn.getresponse.return_value
+            reply.status = 200
+            reply.read.side_effect = [ok, fault]
+            weekly_restart.announce("Scheduled restart in 1 minute.")
+            self.assertIn(b"announce [Server] Scheduled restart in 1 minute.", conn.request.call_args.args[2])
+            with self.assertRaisesRegex(RuntimeError, "did not acknowledge"):
+                weekly_restart.announce("Scheduled restart in 1 minute.")
 
     def test_longhorn_capture_resumed_without_remote_retention(self):
         path = Path("infra/longhorn")
