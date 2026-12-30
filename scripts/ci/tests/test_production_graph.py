@@ -135,8 +135,6 @@ class CombinedGraphTests(unittest.TestCase):
         pilot = resource('Deployment', 'kubernetes-mcp-pilot', 'diagnostics-pilot', 'apps/v1')
         pilot_policy = resource('CiliumNetworkPolicy', 'kubernetes-mcp-pilot-apiserver',
                                 'diagnostics-pilot', 'cilium.io/v2')
-        media_root = 'clusters/home/apps/media/policies'
-        media_policy = resource('NetworkPolicy', 'jellyfin', 'media', 'networking.k8s.io/v1')
         home_root = 'clusters/home/apps/home-automation/policies'
         home_policy = resource('CiliumNetworkPolicy', 'mosquitto-ingress-candidate', 'mqtt', 'cilium.io/v2')
         wotlk_root = 'clusters/home/apps/wotlk/policies'
@@ -168,7 +166,7 @@ class CombinedGraphTests(unittest.TestCase):
         backup_policy = resource('CiliumNetworkPolicy', 'longhorn-backup-egress-candidate',
                                  'longhorn-system', 'cilium.io/v2')
         rendered = {backup_root: [backup_policy], root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
-                    media_root: [media_policy], home_root: [home_policy],
+                    home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
                     zabbix_root: [zabbix_policy], gatus_root: [gatus_policy],
                     kyverno_root: [kyverno_policy], coredns_root: [coredns_policy],
@@ -227,8 +225,6 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [pilot_policy]),
                       owner('kubernetes-mcp-portal', [], path='./' + portal_root),
                       owner('infrastructure', [portal]),
-                      owner('media-policies', [], path='./' + media_root),
-                      owner('apps-media', [media_policy]),
                       owner('home-automation-policies', [], path='./' + home_root),
                       owner('infrastructure-mosquitto', [home_policy]),
                       owner('wotlk-policies', [], path='./' + wotlk_root),

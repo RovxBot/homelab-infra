@@ -1,0 +1,215 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyfin-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: jellyfin}
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+            - {port: '9001', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyseerr-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: jellyseerr}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: jellyfin}
+      toPorts:
+        - ports:
+            - {port: '8096', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: radarr}
+      toPorts:
+        - ports:
+            - {port: '7878', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: sonarr}
+      toPorts:
+        - ports:
+            - {port: '8989', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: media-private-https, io.cilium.k8s.policy.serviceaccount: media-private-https, io.kubernetes.pod.namespace: media}
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+            - {port: '8447', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: internal-dns, io.cilium.k8s.policy.serviceaccount: internal-dns, io.kubernetes.pod.namespace: internal-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prowlarr-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: prowlarr}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: radarr}
+      toPorts:
+        - ports:
+            - {port: '7878', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: sabnzbd}
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: sonarr}
+      toPorts:
+        - ports:
+            - {port: '8989', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: media-private-https, io.cilium.k8s.policy.serviceaccount: media-private-https, io.kubernetes.pod.namespace: media}
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: internal-dns, io.cilium.k8s.policy.serviceaccount: internal-dns, io.kubernetes.pod.namespace: internal-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: radarr-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: radarr}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: prowlarr}
+      toPorts:
+        - ports:
+            - {port: '9696', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: sabnzbd}
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: media-private-https, io.cilium.k8s.policy.serviceaccount: media-private-https, io.kubernetes.pod.namespace: media}
+      toPorts:
+        - ports:
+            - {port: '8445', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: internal-dns, io.cilium.k8s.policy.serviceaccount: internal-dns, io.kubernetes.pod.namespace: internal-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sabnzbd-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: sabnzbd}
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+            - {port: '563', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sonarr-egress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: sonarr}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: prowlarr}
+      toPorts:
+        - ports:
+            - {port: '9696', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: sabnzbd}
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: media-private-https, io.cilium.k8s.policy.serviceaccount: media-private-https, io.kubernetes.pod.namespace: media}
+      toPorts:
+        - ports:
+            - {port: '8445', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app.kubernetes.io/name: internal-dns, io.cilium.k8s.policy.serviceaccount: internal-dns, io.kubernetes.pod.namespace: internal-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
