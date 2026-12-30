@@ -433,3 +433,9 @@ deployed images.
   is unavailable, use the owner-approved bootstrap recovery procedure
   through direct API access. Reverting to the old controller restores CVE
   exposure. Keep remediation open.
+
+## Shared application images
+
+The 30 December 2026 application batch under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828) updates all seven NGINX Unprivileged consumers and the stable LinuxServer Sonarr image to builds with `brotli-libs 1.2.1-r0`. Trivy verified the package and the absence of CVE-2026-111497 on both candidate manifests. Inspect the running image IDs and check the existing media HTTPS, MCP TLS, Pod Report, Invoice Ninja, wger and Sonarr health endpoints after Flux reconciliation. Check the deployed digests in StackRox using the acceptance procedure above.
+
+Gatus v5.38.0 reduces other Go dependency findings. Its embedded Go Brotli module is v1.2.1, below the v1.2.7 fix for the separate Go denial-of-service advisory. Track a subsequent stable Gatus release that contains the fix. [Alpine advisory](https://security.alpinelinux.org/vuln/CVE-2026-111497) · [Go Brotli maintainer advisory](https://github.com/andybalholm/brotli/security/advisories/GHSA-c9gr-gmg4-2vqv)

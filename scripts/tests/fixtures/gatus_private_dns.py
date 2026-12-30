@@ -56,7 +56,7 @@ def build_config(mock_ip):
     root = Path(__file__).resolve().parents[3]
     values = yaml.safe_load((root / "infra/observability/gatus-helmrelease.yaml").read_text())["spec"]["values"]
     image = values["image"]
-    if image["tag"] != "v5.34.0" or image.get("repository", "twinproduction/gatus") != "twinproduction/gatus":
+    if image["tag"] != "v5.38.0" or image.get("repository", "twinproduction/gatus") != "twinproduction/gatus":
         raise ValueError("Review Gatus image changes before qualifying")
     if not re.fullmatch(r"[a-f0-9]{64}", image["sha"]):
         raise ValueError("Gatus image must be pinned by digest")
