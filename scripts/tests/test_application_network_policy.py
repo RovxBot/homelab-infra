@@ -105,7 +105,9 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                     self.assertEqual(service['ports'][0]['nodePort'], 30283)
                     spec = self.policies[namespace]['immich-server']
                     peers = [GATUS, pod_peer({'app': 'wireguard-client'}, 'wireguard'),
-                             {'ipBlock': {'cidr': '192.168.1.0/24'}}]
+                             {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                             *({'ipBlock': {'cidr': cidr}} for cidr in
+                               ('10.70.10.0/26', '10.70.30.0/27', '10.70.90.2/32'))]
                 else:
                     self.assertEqual(service.get('type', 'ClusterIP'), 'ClusterIP')
                     spec = self.policies[namespace]['invoiceninja-app']
@@ -349,6 +351,9 @@ class MediaNetworkPolicyTests(unittest.TestCase):
                 ingress, = self.policies[app]['ingress']
                 self.assertCountEqual(ingress['from'], [
                     {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                    *({'ipBlock': {'cidr': cidr}} for cidr in
+                      ('10.70.10.0/26', '10.70.30.0/27', '10.70.50.0/27', '10.70.90.2/32')
+                      if app == 'jellyfin'),
                     GATUS, HOMEPAGE, edge,
                     *(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app]),
                 ])
@@ -445,7 +450,7 @@ class MediaNetworkPolicyTests(unittest.TestCase):
     def test_candidate_targets_only_media(self):
         candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
         self.assertEqual(candidate['namespace'], 'media')
-        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
+        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml', 'private-https-connectivity.yaml'])
 
 
 class HomeAutomationNetworkPolicyTests(unittest.TestCase):
@@ -566,26 +571,6 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
     root = Path('clusters/home/apps/wotlk/policies')
     label = 'homelab.cooked.beer/wotlk-job'
 
-    def test_job_selectors_match_actual_templates_and_preserve_schedules(self):
-        for filename, value, suspended in (
-                ('db-bootstrap', 'db-bootstrap', True),
-                ('ahbot-cleanup', 'ahbot-cleanup', True),
-                ('realm-upsert', 'realm-upsert', True),
-                ('client-extract', 'client-extract', True),
-                ('client-extract-mmaps', 'client-extract-mmaps', True),
-                ('restart', 'weekly-restart', True)):
-            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
-            spec = job['spec']
-            self.assertIs(spec['suspend'], suspended)
-            pod = spec['jobTemplate']['spec']['template']
-            self.assertEqual(pod['metadata']['labels'][self.label], value)
-            if filename == 'restart':
-                self.assertEqual(pod['spec']['serviceAccountName'], 'wotlk-restart')
-                self.assertEqual(spec['schedule'], '30 23 * * 2')
-                self.assertEqual(spec['timeZone'], 'Australia/Adelaide')
-            else:
-                self.assertIs(pod['spec']['automountServiceAccountToken'], False)
-
     def test_game_ports_and_soap_remain_separate(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
@@ -605,22 +590,12 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             expected = [tcp_rule('from', port, *game)]
             if app == 'wotlk-worldserver':
                 expected.append(tcp_rule('from', 7878,
-                                         pod_peer({'app': 'grimguzzler-registration'}), GATUS))
+                                         pod_peer({'app': 'grimguzzler-registration'}),
+                                         pod_peer({self.label: 'weekly-restart'}), GATUS))
             self.assertEqual(policies[f'{app}-candidate']['ingress'], expected)
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
         self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
-
-    def test_realm_jobs_use_kubernetes_vlan_address(self):
-        for filename in ('realm-upsert', 'db-bootstrap'):
-            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
-            containers = job['spec']['jobTemplate']['spec']['template']['spec']['containers']
-            env = {entry['name']: entry.get('value')
-                   for container in containers for entry in container.get('env', [])}
-            self.assertEqual(env['REALM_LOCAL_ADDRESS'], '10.70.60.14')
-            self.assertEqual(env['REALM_LOCAL_SUBNET'], '255.255.255.224')
-            self.assertEqual(env['REALM_ADDRESS'], 'grim.cooked.beer')
-            self.assertEqual(env['REALM_WORLD_PORT'], '8443')
 
     def test_production_mysql_is_the_only_rendered_wotlk_policy(self):
         owner, = documents('clusters/home/apps/wotlk-kustomization.yaml')
@@ -654,30 +629,34 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             pod_peer({'app': 'wotlk-authserver'}),
             pod_peer({'app': 'wotlk-worldserver'}),
             pod_peer({'app': 'grimguzzler-registration'}),
-            {'podSelector': {'matchExpressions': [{
-                'key': self.label, 'operator': 'In',
-                'values': ['db-bootstrap', 'ahbot-cleanup', 'realm-upsert'],
-            }]}}, GATUS)])
+            GATUS)])
 
-    def test_registration_extraction_and_restart_candidates_are_scoped(self):
+    def test_registration_and_restart_candidates_are_scoped(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
         self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
                          [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
-        self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
-        restart_dns, = policies['wotlk-restart-candidate']['egress']
+        job, = documents('apps/wotlk/restart-cronjob.yaml')
+        pod = job['spec']['jobTemplate']['spec']['template']
+        restart = policies['wotlk-restart-candidate']
+        self.assertEqual(restart['podSelector'], {'matchExpressions': [{
+            'key': self.label, 'operator': 'In', 'values': [pod['metadata']['labels'][self.label]],
+        }]})
+        self.assertEqual(restart['ingress'], [])
+        restart_dns, restart_soap = restart['egress']
+        self.assertEqual(restart_soap, tcp_rule('to', 7878, pod_peer({'app': 'wotlk-worldserver'})))
         self.assertEqual(set(restart_dns), {'to', 'ports'})
         self.assertEqual(restart_dns['to'], DNS['to'])
         self.assertCountEqual(restart_dns['ports'], DNS['ports'])
         self.assertEqual(policies['wotlk-restart-apiserver-candidate'], {
             'endpointSelector': {'matchLabels': {
                 self.label: 'weekly-restart',
-                'io.cilium.k8s.policy.serviceaccount': 'wotlk-restart',
+                'io.cilium.k8s.policy.serviceaccount': pod['spec']['serviceAccountName'],
             }},
             'egress': [{'toEntities': ['kube-apiserver'],
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         })
-        self.assertEqual(len(policies), 8)
+        self.assertEqual(len(policies), 5)
 
 class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
     @classmethod
@@ -761,7 +740,8 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         for key in ('startupProbe', 'readinessProbe'):
             self.assertEqual(nginx[key]['httpGet'], {'path': '/assets/998981.jpg', 'port': 'http'})
         inventory, = documents('apps/homepage/kustomization.yaml')
-        self.assertIn('assets-pvc.yaml', inventory['resources'])
+        self.assertNotIn('assets-pvc.yaml', inventory['resources'])
+        self.assertFalse((ROOT / 'apps/homepage/assets-pvc.yaml').exists())
 
     def test_nodeports_and_vaultwarden_egress_gate(self):
         for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),

@@ -15,7 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 HELPERS = {
     "infra/kyverno/automation/github-issue-sync-cronjob.yaml": "sync",
-    "infra/longhorn/weekly-backup-retention.yaml": "retention",
+    "infra/longhorn/weekly-system-backup.yaml": "capture",
     "infra/observability/gatus-github-issue-sync-cronjob.yaml": "sync",
     "ops/longhorn/reviewed-backup-retention-job.yaml": "retention",
 }

@@ -11,21 +11,22 @@ Shared Cloudflare ingress and Gatus monitoring are deployed and verified.
 
 ## Access and daily checks
 
-Development uses `https://git.cooked.beer/github-dr/wowdecomp`. The selective
-sync CronJob is suspended, the mirror console has zero replicas, Gitea's mirror
-function is disabled and the source guard's `sync_enabled` is false. Do not
+Development uses `https://git.cooked.beer/github-dr/wowdecomp`. As of 30 December 2026 the owner approved retirement of the selective sync
+CronJob, mirror console and unused mirror PVC. Gitea's mirror function is
+disabled and the source guard's `sync_enabled` is false. Do not
 resume imports into the working repository. Its existing GitHub PR records are
 historical issues; new work uses native Gitea PRs.
 
 `/healthz` and `/mirrorz` now verify local repository availability, writable vs
 frozen roles and required reference commits. They do not require new GitHub
 metadata or compare current development branches to the archived source tips.
-`/backupz` still verifies independent backup freshness. Cold backups preserve
-the stopped mirror console and export repository roles for restore verification.
-Historical guard repositories, bundles and the mirror console PVC are retained.
+`/backupz` still verifies independent backup freshness. Cold backups exclude the retired mirror console and export repository roles
+for restore verification. Historical guard repositories and bundles are retained.
+The existing encrypted `gitea-mirror` Secret is still used by the protection
+service; do not delete it until those shared credentials are migrated.
 
-Public hostname: `https://git.cooked.beer`. LAN HTTP: `http://192.168.1.190:30301`;
-private SSH: `ssh://git@192.168.1.190:30222`. Every healthy node serves the
+Public hostname: `https://git.cooked.beer`. LAN HTTP: `http://10.70.60.10:30301`;
+private SSH: `ssh://git@10.70.60.10:30222`. Every healthy node serves the
 NodePorts; HTTP recovery administration should use a localhost port-forward.
 The verified proxied CNAME targets tunnel
 `19dd24d6-5e63-4ba3-a23c-fbebc7312e3f.cfargotunnel.com`.
@@ -42,8 +43,7 @@ kubectl -n gitea logs deployment/gitea-protection --tail=30
 
 Internal checks are `/api/healthz` (Gitea plus database), `/healthz` (accepted
 upstream freshness/errors), `/mirrorz` (destination Git/metadata freshness),
-`/backupz` (recorded failure, age and available protection space), mirror console
-`/api/health`, and runner `:9101/readyz`. Metrics are available from Gitea/runner;
+`/backupz` (recorded failure, age and available protection space), and runner `:9101/readyz`. Metrics are available from Gitea/runner;
 the existing platform has no Prometheus stack. Gatus checks these endpoints
 after the shared observability change is merged. Gatus's current GitHub-issue
 notification channel depends on GitHub: inspect its local dashboard/logs during
@@ -66,13 +66,12 @@ and a ten-second forced termination limit. The backup Pod holds the RWO
 volumes until it exits, so checking remotely after restoring replica counts
 could still block application recovery on another node. All remote work
 finishes before replica restoration and Pod exit; the overall Job deadline
-is one hour. API requests during cleanup have a ten-second timeout. The retired
-mirror remains stopped, and any failure records `backup-failure.epoch`.
+is one hour. API requests during cleanup have a ten-second timeout. Any failure records `backup-failure.epoch`.
 
 If Gitea is stopped after a failed backup, first check that no backup Job or
 Pod is active, PostgreSQL is available, and the retained volumes and their
 replicas have no failures. Then restore `gitea` and `gitea-protection` to their
-configured one replica; leave `gitea-mirror` at zero. Verify `/api/healthz`,
+configured one replica; the former mirror is no longer a backup dependency. Verify `/api/healthz`,
 `/healthz`, `/mirrorz`, runner readiness and Longhorn volume health. SIGKILL or
 loss of the backup node can bypass shell cleanup and still requires this
 recovery procedure. Do not erase failure markers to silence an alert: a

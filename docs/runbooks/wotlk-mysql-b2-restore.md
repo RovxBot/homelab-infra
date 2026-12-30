@@ -1,5 +1,12 @@
 # WotLK MySQL recovery from Backblaze B2
 
+**Historical procedure — retired 30 December 2026.** The operator approved
+retirement of the MySQL 8.0 staging, prior production rollback and upgrade
+artifact after MySQL 8.4 production acceptance. Do not apply these 8.0
+fixtures, recreate the former Flux owner or back up obsolete volumes.
+The active claim is `wotlk-mysql-production84-20261223`. Its existing
+backup and production manifests are not part of this retirement.
+
 **Draft** for [#2644](https://github.com/RovxBot/homelab-infra/issues/2644) · Recovery history [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
 
 ## 23 December 2026 — Static MySQL 8.0 performance restore
@@ -428,7 +435,7 @@ Independent recovery acceptance on 12 December 2026 at 20:41 ACDT verified 527 t
 
 [Phase 2 PR #2510](https://github.com/RovxBot/homelab-infra/pull/2510) reconciled production MySQL onto `wotlk-mysql-data` with subPath `mysql` at `/var/lib/mysql`. Verification confirmed the replacement server identity, all 527 tables, authentication and grants, three healthy read-write replacement replicas, and enforcement of the production database network policy. The original volume is detached and retained. Both PVs remain Bound with Retain. The original production MySQL graceful shutdown log remains outstanding. [Phase 2 acceptance evidence](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7652145058)
 
-[Phase 3](https://github.com/RovxBot/homelab-infra/pull/2512) restored the applications after the owner acknowledged the shutdown evidence gap. [Runtime checks](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7662382737) and [owner acceptance](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7662453943) are recorded. Writes have resumed. Retain the original volume. Switching back would require reconciliation. Keep the six WotLK and two Longhorn schedules suspended pending separate review.
+[Phase 3](https://github.com/RovxBot/homelab-infra/pull/2512) restored the applications after the owner acknowledged the shutdown evidence gap. [Runtime checks](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7662382737) and [owner acceptance](https://github.com/RovxBot/homelab-infra/issues/2498#issuecomment-7662453943) are recorded. Writes have resumed. Retain the original volume. Switching back would require reconciliation. That phase left the six WotLK and two Longhorn schedules suspended. The current WotLK schedule and acceptance steps are tracked in [Scheduled worldserver restart](https://github.com/RovxBot/homelab-infra/blob/main/WOTLK.md#scheduled-worldserver-restart).
 
 ## Disposable MySQL B2 qualification
 

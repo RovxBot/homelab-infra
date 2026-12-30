@@ -6,7 +6,6 @@ resources:
   - gatus-helmrelease.yaml
   - gatus-github-issue-sync-rbac.yaml
   - gatus-github-issue-sync-cronjob.yaml
-  - security-incident-publisher
 configMapGenerator:
   - name: gatus-github-issue-sync
     namespace: monitoring

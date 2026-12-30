@@ -41,7 +41,7 @@ spec:
             value: "1"
       containers:
         - name: mcp
-          image: docker.gitea.com/gitea-mcp-server:1.14.0@sha256:56c682920265fd5edec3c8ea46bf8a6e30afe13084159f5a2c5a8f0f46874dc5
+          image: docker.io/gitea/gitea-mcp-server:1.14.0@sha256:e39ebaf9b0bacbf50e0a18dbe5f4189a623640bdea24079c8fdcfbaeced50033
           command: [/app/gitea-mcp]
           args: [-t, http, -b, 127.0.0.1, -p, "8080", -oauth, -oauth-public-url, "https://$(MCP_HOST)"]
           envFrom:
@@ -69,7 +69,7 @@ spec:
             requests: {cpu: 25m, memory: 64Mi}
             limits: {cpu: 500m, memory: 256Mi}
         - name: tls
-          image: nginxinc/nginx-unprivileged:1.31-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e
+          image: nginx/nginx-unprivileged:1.31-alpine@sha256:91ef99031c8597c197829080207d8c44cf057ec0f9bbd3b1bfe5824281b4900c
           command: [/bin/sh, -ec]
           args:
             - |

@@ -125,15 +125,47 @@ one fully played track, verify its artist/title and timestamp appear exactly
 once in Koito, then test a skipped track and compare the result. Koito may
 cache statistics; verify recent listens rather than interpreting totals alone.
 
-Add the official Music Assistant integration in Home Assistant under Settings →
-Devices & services → Add integration. Prefer the stable internal service URL
-`http://music-assistant.music-assistant.svc.cluster.local:8095` if the HA
-config flow accepts it (otherwise use the discoverable node LAN address).
-Sign in with the approved MA account. Verify a new MA media_player entity
-appears and supports browsing, play/pause/skip from HA. Keep the original
-`media_player.shield` Cast entity for TV control; add the **actual** MA-created
-entity to the GitOps dashboard only after discovery, not a guessed entity ID.
-The current Last.fm sensor is not part of the new listen pipeline.
+### Reconfigure the existing Home Assistant integration after VLAN60
+
+The API and WebSocket client use the existing ClusterIP Service at
+`http://music-assistant.music-assistant.svc.cluster.local:8095`. Its selector
+follows the current Music Assistant pod, including when the host-networked
+pod moves to a different node. Home Assistant uses `ClusterFirstWithHostNet`.
+The API Service exposes 8095 only. Music Assistant advertises its own
+LAN-reachable stream address on 8097 to Cast players and still needs multicast.
+Keep the Music Assistant network and provider settings as configured. If Cast
+breaks after rescheduling, verify the advertised stream address from the
+player network before changing any server setting.
+
+1. Confirm the Service EndpointSlice points to the Ready Music Assistant pod
+   and Gatus `internal/music-assistant` can reach port 8095. Check separately
+   from Home Assistant's network namespace using the existing container:
+
+   ```sh
+   kubectl -n home-assistant exec deploy/home-assistant -c home-assistant -- \
+     python3 -c 'import socket; s=socket.create_connection(("music-assistant.music-assistant.svc.cluster.local",8095),5); s.close()'
+   ```
+
+2. In Home Assistant 2026.12.3, open **Settings → Devices & services →
+   Integrations → Music Assistant**. Use the existing integration entry's
+   three-dot menu and select **Reconfigure**. Enter
+   `http://music-assistant.music-assistant.svc.cluster.local:8095` as the
+   server URL and submit. Use the direct Home Assistant LAN UI if the tunnel
+   is still returning 400. The flow verifies the server ID and updates and
+   reloads the same entry, preserving its credentials and entity IDs.
+   [Tagged Home Assistant reconfigure flow](https://github.com/home-assistant/core/blob/2026.12.3/homeassistant/components/music_assistant/config_flow.py)
+3. If the flow reports a different server or cannot connect, stop with the
+   existing entry intact and check the Service, DNS and EndpointSlice. A
+   successful Gatus TCP check alone does not prove the Home Assistant client
+   can connect. Only reauthenticate through the UI if prompted. Confirm the
+   legacy WebSocket errors have cleared, the Music dashboard plays a TIDAL
+   track on SHIELD over the advertised 8097 stream, and the completed track
+   appears once in Koito.
+
+For a new installation, use **Add integration → Music Assistant**, specify
+the same Service URL manually, and sign in through the integration. The
+existing dashboard uses entity registry entries from the already configured
+server.
 
 ## Music dashboard (GitOps)
 

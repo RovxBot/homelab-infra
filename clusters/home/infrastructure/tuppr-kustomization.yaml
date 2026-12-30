@@ -1,0 +1,21 @@
+# Safely registered in the root but suspended. During the outage this one
+# definition can be installed independently after approval, without root resume.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tuppr
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 15m
+  path: ./infra/tuppr
+  suspend: true
+  prune: false
+  deletionPolicy: Orphan
+  dependsOn:
+    - name: cilium
+  sourceRef:
+    kind: GitRepository
+    name: tuppr
+    namespace: flux-system
+  wait: true

@@ -24,7 +24,7 @@ The former WotLK setup used public `443/TCP` as a raw TCP forward. Public `443` 
 
 Relevant current cluster settings:
 
-- Realm public port: [apps/wotlk/realm-upsert-cronjob.yaml](../../../../apps/wotlk/realm-upsert-cronjob.yaml)
+- Realm public port: the production `realmlist` database setting advertises `grim.cooked.beer:8443`.
 - Immich NodePort: [apps/immich/server.yaml](../../../../apps/immich/server.yaml)
 
 ## Files

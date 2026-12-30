@@ -17,7 +17,8 @@ IGNORED_SCOPE_KINDS = {"Pod", "ReplicaSet", "Job"}
 IGNORED_POLICIES = {"platform-flux-guardrails"}
 EXCLUDE_NAMESPACE_RE = re.compile(r"^(flux-system|kube-.*|kyverno|sops)$")
 EXCEPTIONS = {"chart-managed-workloads", "gpu-operator-workloads", "home-assistant",
-              "mutable-image-tags", "privileged-namespaces", "music-assistant"}
+              "mutable-image-tags", "privileged-namespaces", "music-assistant",
+              "metallb-native-speaker"}
 
 WARNING_DAYS = 14
 IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,252}")
@@ -254,6 +255,7 @@ EXCEPTION_GUIDANCE = {
     "gpu-operator-workloads": "Review the GPU Operator and device-discovery hardware-access requirements. Preserve necessary host access; narrow unrelated exceptions only after device and workload tests.",
     "home-assistant": "Review the host networking and runtime-hardening requirements for LAN discovery. Test discovery and device connectivity before removing an exception.",
     "music-assistant": "Review whether Google Cast still needs LAN multicast and host networking. Verify the dedicated Pod guard and test playback before narrowing or removing the exception.",
+    "metallb-native-speaker": "Review the pinned native Layer 2 speaker's host networking, UID 0 and NET_RAW requirements. Verify the metallb-pods admission guard, encrypted memberlist and Layer 2 connectivity before narrowing or removing the exception.",
     "mutable-image-tags": "Check whether affected workloads can use immutable digest pins and reviewed image updates instead of mutable tags.",
     "privileged-namespaces": "Review the storage, networking and game-workload host access requirements individually. Do not remove necessary privileges without compatibility tests.",
 }

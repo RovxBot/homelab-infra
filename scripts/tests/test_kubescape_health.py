@@ -141,7 +141,7 @@ except Exception:
             kubectl = root / 'kubectl'
             kubectl.write_text("""#!/bin/sh
 case "$*" in
-  *"get jobs -n monitoring"*status.completionTime*) printf '%s\\n' "$POLICY" ;;
+  *"get jobs -n monitoring"*status.completionTime*) [ "$RETIRED" = 0 ] || { touch "$UNEXPECTED"; exit 1; }; printf '%s\\n' "$POLICY" ;;
   *"get jobs -n monitoring"*) [ "$RETIRED" = 0 ] || { touch "$UNEXPECTED"; exit 1; }; printf '%s\\n' "$NATIVE" ;;
   *"get pods -n monitoring"*) [ "$RETIRED" = 0 ] || { touch "$UNEXPECTED"; exit 1; }; printf '%s\\n' "$PUBLISHER_PODS" ;;
   *"get jobs -n kyverno"*) printf '%s\\n' "$POLICY" ;;
@@ -223,9 +223,9 @@ print(int(value.timestamp()) if args[-1] == '+%s' else value.strftime('%Y-%m-%dT
         result = self.reporting('', policy+'\n'+assurance, controllers, retired=True)
         self.assertEqual(result['status'], 'healthy')
         self.assertEqual(result['scope'], 'kyverno')
-        for field in ('nativePublisher', 'cvePublisher', 'receiverCapacity'):
+        for field in ('nativePublisher', 'cvePublisher', 'receiverCapacity', 'kyvernoPublisher'):
             self.assertEqual(result[field], 'retired')
-        for field in ('kyvernoPublisher', 'kyvernoControllers', 'kyvernoAssurance'):
+        for field in ('kyvernoControllers', 'kyvernoAssurance'):
             self.assertEqual(result[field], 'healthy')
         self.assertEqual(self.reporting('', '', controllers, retired=True)['status'], 'unhealthy')
         self.assertEqual(self.reporting('', policy, '', retired=True)['status'], 'unhealthy')

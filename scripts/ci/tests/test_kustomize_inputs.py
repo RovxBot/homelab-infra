@@ -173,6 +173,59 @@ class ProductionDiscoveryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inputs.production_entries(ROOT, graph)
 
+    def tuppr_graph(self):
+        graph = self.graph()
+        graph["clusters/home"].extend([
+            ks("cilium", "infra/cilium"),
+            ks("tuppr", "infra/tuppr", dependsOn=[{"name": "cilium"}],
+               sourceRef={"kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}),
+            {"apiVersion": "source.toolkit.fluxcd.io/v1", "kind": "GitRepository",
+             "metadata": {"name": "tuppr", "namespace": "flux-system"},
+             "spec": {"interval": "10m",
+                      "url": "https://github.com/RovxBot/homelab-infra.git",
+                      "ref": {"branch": "main"}}},
+        ])
+        graph["infra/cilium"] = [MARKER]
+        graph["infra/tuppr"] = [MARKER]
+        return graph
+
+    def test_independent_tuppr_source_preserves_dependency_and_ownership(self):
+        graph = self.tuppr_graph()
+        entries = inputs.production_entries(ROOT, graph)
+        self.assertIn(("tuppr", [MARKER]), [(ks["metadata"]["name"], docs) for ks, docs in entries])
+
+    def test_tuppr_source_fails_closed_for_unreviewed_changes(self):
+        for change in (
+            {"url": "https://example.invalid/other.git"},
+            {"ref": {"branch": "unreviewed"}},
+            {"secretRef": {"name": "flux-system"}},
+            {"secretRef": {"name": "other"}},
+            {"ignore": "infra/tuppr"},
+            {"include": [{"repository": {"name": "other"}}]},
+        ):
+            graph = self.tuppr_graph()
+            graph["clusters/home"][-1]["spec"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Unqualified Tuppr"):
+                inputs.production_entries(ROOT, graph)
+        for change in (
+            {"path": "./child"},
+            {"dependsOn": []},
+            {"sourceRef": {"kind": "GitRepository", "name": "flux-system"}},
+        ):
+            graph = self.tuppr_graph()
+            graph["clusters/home"][-2]["spec"].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Unqualified Tuppr"):
+                inputs.production_entries(ROOT, graph)
+        graph = self.tuppr_graph()
+        graph["clusters/home"].pop()
+        with self.assertRaisesRegex(ValueError, "Unqualified Tuppr"):
+            inputs.production_entries(ROOT, graph)
+        graph = self.tuppr_graph()
+        graph["clusters/home"][1]["spec"]["sourceRef"] = {
+            "kind": "GitRepository", "name": "tuppr", "namespace": "flux-system"}
+        with self.assertRaisesRegex(ValueError, "Unqualified Flux source"):
+            inputs.production_entries(ROOT, graph)
+
     def test_missing_dependencies_and_unknown_flux_api_fail(self):
         graph = self.graph(); graph['clusters/home'][1]['spec']['dependsOn'] = [{'name': 'absent'}]
         with self.assertRaisesRegex(ValueError, 'Missing Flux dependency'):

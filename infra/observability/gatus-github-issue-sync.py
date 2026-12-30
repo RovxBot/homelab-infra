@@ -138,7 +138,7 @@ def endpoint_snapshot():
 # turn retirement into automatic recovery or keep polling removed scanners.
 RETIRED_TITLES = frozenset('alert(gatus): cluster/' + name for name in (
     'security-receiver-transport', 'kubescape-assessments', 'security-reporting',
-    'security-cve-reporting', 'security-receiver-capacity'))
+    'security-cve-reporting', 'security-receiver-capacity', 'security-policy-reporting'))
 
 
 def healthy_alert_titles(snapshot=None):
@@ -227,12 +227,12 @@ TARGETS = {
                     "An available protection Deployment alone does not prove a successful backup.",
         "recovery": "Gitea protection /backupz returns HTTP 200 for two fresh successful Gatus samples.",
     },
-    "alert(gatus): cluster/security-policy-reporting": {
+    "alert(gatus): cluster/kyverno-controller-health": {
         "workloads": (), "flux": (),
-        "security_fields": ("kyvernoPublisher", "kyvernoControllers"),
-        "guidance": "Inspect the independent policy publisher Job and Kyverno controller availability locally. "
+        "security_fields": ("kyvernoControllers",),
+        "guidance": "Inspect Kyverno controller availability locally. "
                     "Do not weaken admission or treat retired scanner findings as recovered.",
-        "recovery": "security-reporting-health.json reports kyvernoPublisher and kyvernoControllers healthy "
+        "recovery": "security-reporting-health.json reports kyvernoControllers healthy "
                     "for two fresh successful Gatus samples.",
     },
     "alert(gatus): cluster/kyverno-policy-assurance": {
