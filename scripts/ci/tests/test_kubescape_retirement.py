@@ -40,26 +40,26 @@ class KubescapeRetirementTest(unittest.TestCase):
         self.assertEqual(policy["spec"]["validationActions"], ["Deny"])
         self.assertNotIn("bounded-kubescape-node-agent", (ROOT / "scripts/ci/kyverno/build.py").read_text())
 
-    def test_historical_claims_are_not_recreated_and_policy_reporters_retained(self):
+    def test_historical_claims_and_policy_reporters_are_not_rendered(self):
         self.assertFalse((ROOT / "infra/observability/security-incident-publisher/workload.yaml").exists())
         self.assertFalse((ROOT / "scripts/security_remediation_candidates.py").exists())
         self.assertFalse((ROOT / "scripts/tests/fixtures/retired-kubescape-targets.json").exists())
         shared = read("infra/observability/security-incident-publisher/kustomization.yaml")
         self.assertNotIn("workload.yaml", shared["resources"])
         self.assertFalse((ROOT / "infra/kubescape/retained-receiver-state.yaml").exists())
-        self.assertIn("policy-workload.yaml", shared["resources"])
-        self.assertIn("admission-workload.yaml", shared["resources"])
+        active = read("infra/observability/kustomization.yaml")
+        self.assertNotIn("security-incident-publisher", active["resources"])
 
     def test_monitoring_retirement(self):
         release = read("infra/observability/gatus-helmrelease.yaml")
         endpoints = release["spec"]["values"]["config"]["endpoints"]
         by_name = {ep["name"]: ep for ep in endpoints if ep.get("group") == "cluster"}
         for name in ("security-receiver-transport", "kubescape-assessments", "security-reporting",
-                     "security-cve-reporting", "security-receiver-capacity"):
+                     "security-cve-reporting", "security-receiver-capacity", "security-policy-reporting"):
             self.assertNotIn(name, by_name)
         self.assertIn("kyverno-policy-assurance", by_name)
-        self.assertEqual(by_name["security-policy-reporting"]["conditions"], [
-            "[STATUS] == 200", "[BODY].kyvernoPublisher == healthy", "[BODY].kyvernoControllers == healthy"])
+        self.assertEqual(by_name["kyverno-controller-health"]["conditions"], [
+            "[STATUS] == 200", "[BODY].kyvernoControllers == healthy"])
 
     def test_retired_workflows_are_absent_and_required_gate_retains_guards(self):
         for filename in ("grype-database-refresh.yml",

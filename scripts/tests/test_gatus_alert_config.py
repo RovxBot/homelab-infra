@@ -61,7 +61,7 @@ class GatusAlertConfigTests(unittest.TestCase):
         endpoints = {f"alert(gatus): {item['group']}/{item['name']}": item
                      for item in release['spec']['values']['config']['endpoints']}
         self.assertEqual(set(targets), {'alert(gatus): internal/gitea', 'alert(gatus): internal/homepage',
-                                       'alert(gatus): internal/koito', 'alert(gatus): cluster/security-policy-reporting',
+                                       'alert(gatus): internal/koito', 'alert(gatus): cluster/kyverno-controller-health',
                                        'alert(gatus): internal/gitea-backup',
                                        'alert(gatus): cluster/kyverno-policy-assurance'})
         sources = [('apps/homepage/deployment.yaml', 'homepage'), ('apps/koito/deployment.yaml', 'koito'),
@@ -97,9 +97,9 @@ class GatusAlertConfigTests(unittest.TestCase):
         self.assertIn('gitea-http.gitea.svc', endpoints['alert(gatus): internal/gitea']['url'])
         self.assertIn('homepage.homepage.svc', endpoints['alert(gatus): internal/homepage']['url'])
         self.assertIn('koito-web.koito.svc', endpoints['alert(gatus): internal/koito']['url'])
-        self.assertIn('pod-report.homepage.svc', endpoints['alert(gatus): cluster/security-policy-reporting']['url'])
+        self.assertIn('pod-report.homepage.svc', endpoints['alert(gatus): cluster/kyverno-controller-health']['url'])
         for title, fields in (('alert(gatus): cluster/kyverno-policy-assurance', ('kyvernoAssurance',)),
-                              ('alert(gatus): cluster/security-policy-reporting', ('kyvernoPublisher', 'kyvernoControllers'))):
+                              ('alert(gatus): cluster/kyverno-controller-health', ('kyvernoControllers',))):
             self.assertEqual(targets[title]['security_fields'], fields)
             self.assertEqual(targets[title]['workloads'], ())
             self.assertEqual(targets[title]['flux'], ())
@@ -176,11 +176,10 @@ class GatusAlertConfigTests(unittest.TestCase):
 
     def test_security_policy_reporting_endpoint(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'security-policy-reporting']
-        self.assertEqual(endpoint, {'name':'security-policy-reporting','group':'cluster',
+        endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'kyverno-controller-health']
+        self.assertEqual(endpoint, {'name':'kyverno-controller-health','group':'cluster',
             'url':'http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json',
-            'interval':'1m','conditions':['[STATUS] == 200','[BODY].kyvernoPublisher == healthy',
-                                          '[BODY].kyvernoControllers == healthy'],
+            'interval':'1m','conditions':['[STATUS] == 200','[BODY].kyvernoControllers == healthy'],
             'alerts':[{'type':'github'}]})
 
     def test_kyverno_assurance_has_independent_health_condition(self):
@@ -197,7 +196,7 @@ class GatusAlertConfigTests(unittest.TestCase):
         retired = self.sync_helper()['RETIRED_TITLES']
         self.assertEqual(retired, {'alert(gatus): cluster/' + name for name in (
             'security-receiver-transport', 'kubescape-assessments', 'security-reporting',
-            'security-cve-reporting', 'security-receiver-capacity')})
+            'security-cve-reporting', 'security-receiver-capacity', 'security-policy-reporting')})
         self.assertFalse(retired & endpoints)
 
     def test_cronjob_policy_matches_native_recovery_and_available_history(self):
