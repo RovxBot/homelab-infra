@@ -1,0 +1,162 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: unifi-network-mcp
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: unifi-network-mcp
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unifi-network-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: unifi-network-mcp
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unifi-network-mcp
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: unifi-network-mcp
+  template:
+    metadata:
+      labels:
+        app: unifi-network-mcp
+    spec:
+      serviceAccountName: unifi-network-mcp
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: ghcr.io/sirkirby/unifi-network-mcp:0.64.2@sha256:cc77e88752ba3ddda9bcda7a3eed21bf31fb335c723c8f317bf7b681cac61bb7
+          env:
+            - name: UNIFI_NETWORK_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-host
+            - name: UNIFI_NETWORK_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-username
+            - name: UNIFI_NETWORK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-password
+            - name: UNIFI_NETWORK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-api-key
+                  optional: true
+            - name: UNIFI_NETWORK_SSL_FINGERPRINT
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-tls-fingerprint
+            - name: UNIFI_NETWORK_MCP_HTTP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: portal-bearer-token
+            - {name: HOME, value: /tmp}
+            - {name: UNIFI_MCP_STDIO_ENABLED, value: "false"}
+            - {name: UNIFI_MCP_HTTP_ENABLED, value: "true"}
+            - {name: UNIFI_MCP_HTTP_FORCE, value: "true"}
+            - {name: UNIFI_MCP_HOST, value: "127.0.0.1"}
+            - {name: UNIFI_MCP_PORT, value: "3000"}
+            - {name: UNIFI_NETWORK_TOOL_PERMISSION_MODE, value: confirm}
+            - {name: UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN, value: "true"}
+            - {name: UNIFI_POLICY_NETWORK_DESTRUCTIVE, value: "true"}
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import http.client
+                  connection = http.client.HTTPConnection("127.0.0.1", 3000, timeout=2)
+                  connection.request("GET", "/mcp")
+                  raise SystemExit(connection.getresponse().status != 401)
+            timeoutSeconds: 3
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          volumeMounts:
+            - {name: mcp-tmp, mountPath: /tmp}
+        - name: tls
+          image: nginx/nginx-unprivileged:1.31-alpine@sha256:91ef99031c8597c197829080207d8c44cf057ec0f9bbd3b1bfe5824281b4900c
+          command: [/usr/sbin/nginx]
+          args: [-c, /etc/unifi-mcp/nginx.conf, -g, 'daemon off;']
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            exec:
+              command: [/usr/bin/nc, -z, -w, "2", "127.0.0.1", "8443"]
+            timeoutSeconds: 3
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 24Mi}
+            limits: {cpu: 150m, memory: 64Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/unifi-mcp, readOnly: true}
+            - {name: origin-tls, mountPath: /etc/unifi-mcp-tls, readOnly: true}
+            - {name: tls-tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: unifi-network-mcp
+        - name: origin-tls
+          secret:
+            secretName: unifi-network-mcp-origin-tls
+            defaultMode: 0440
+        - name: mcp-tmp
+          emptyDir: {sizeLimit: 16Mi}
+        - name: tls-tmp
+          emptyDir: {sizeLimit: 8Mi}
