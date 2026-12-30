@@ -2,7 +2,7 @@
 
 - Wiki destination: proposed **Workload network policy rollout**
 - Tracking: [#2350](https://github.com/RovxBot/homelab-infra/issues/2350) and [#2828](https://github.com/RovxBot/homelab-infra/issues/2828)
-- Status: implemented in Git for review. Dataplane qualification is pending.
+- Status: backend batch deployed and functionally accepted. Frontend batch implemented for review. See the traffic checks below.
 
 Cilium 1.20.6 was accepted with `policyEnforcementMode: default` and
 `l7Proxy: true`. Enable isolation per workload and direction. Use the previous
@@ -34,16 +34,76 @@ mounts photos separately. Both namespaces had zero live Jobs. The previous
 audit covers backend application dependencies, Gatus and Zabbix monitoring,
 and Immich frontend source translation.
 
-The first batch scopes only backend ingress. Frontend traffic, egress,
-internal DNS, private HTTPS, MetalLB, Cloudflare, WireGuard and storage keep
-their existing paths. Jellyfin and the media stack retain their staged policies
-pending the [Private HTTPS checks](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/media-private-https.md)
-and [Jellyfin VIP checks](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/jellyfin-lan-https.md#dedicated-jellyfin-https-vip-activation).
-Qualify the Immich frontend separately before enrolling its NodePort
-exception. The previous audit observed `remote-node` after cross-node LAN
-forwarding and the `wireguard-client` pod identity on the public OCI path.
+The owner accepted backend functionality after #2856 and reported Ready Flux
+and five valid policies on `ea0d89df`. [Owner acceptance](https://github.com/RovxBot/homelab-infra/issues/2350#issuecomment-8218311206)
 
-## Targeted acceptance
+## Media and Immich frontend ingress
+
+The `media-frontend-ingress` and `immich-policies` Flux Kustomizations own
+seven listener-specific Cilium policies. Each denies identifiable Kubernetes
+Pods outside the documented caller set for that frontend. Gatus and Homepage
+retain their checks. Cloudflared retains access to its five media origins
+and WireGuard retains access to Jellyfin and Immich. Exact private HTTPS
+proxy service accounts and existing direct media API callers retain access.
+The separate proxy and resolver policies continue to govern private TLS and
+DNS. See the [media integration inventory](https://github.com/RovxBot/homelab-infra/pull/2413)
+and [private HTTPS runbook](media-private-https.md).
+
+The frontend policies use `enableDefaultDeny.ingress: false` with explicit
+pod-identity denies. NodePort SNAT can erase the original source. The existing
+LAN/VLAN perimeter governs sources that reach the backend as `world`,
+`host` or `remote-node`, including traffic from a Pod if its identity is lost
+in a translated path. Direct local-node and remote host-network paths retain
+their existing reachability. Services, NodePorts, VIP, TLS, DNS, applications,
+and egress are outside the active policy diff. [Cilium policy semantics](https://docs.cilium.io/en/stable/security/policy/layer3/)
+
+Read-only pre-change checks on 30 December 2026 found a Ready backend for each
+of the seven frontends. All seven NodePorts returned the expected success or
+application redirect from the Admin workstation through backend-local and
+cross-node entry nodes. Jellyfin and Immich returned HTTP 200 through OCI.
+Representative Cloudflare routes redirected to authentication. The Jellyfin VIP
+returned HTTP 204 with verified TLS, HTTP 421 for an unrelated Host, and timed
+out on direct TCP 8096. These VIP results describe the existing edge.
+
+Destination Cilium traces for Admin NodePort requests to Jellyfin and Immich
+carried `world` on backend-local and cross-node entry. Their source addresses
+were translated. The destination agents' IP caches mapped the backend-local
+translated IPs to `host` (1) and the cross-node translated IP to `remote-node`
+(6). Cilium 1.20.6 does not promote an incoming `world` identity to `host` based
+on that cache lookup. The Immich OCI trace retained the `wireguard-client`
+labelled pod identity. The Jellyfin OCI HTTP probe passed and its source identity
+remains a canary check. Homepage reached the Immich frontend and timed out to
+Immich PostgreSQL and Invoice Ninja MySQL. Treat those backend timeouts as
+reachability samples pending matching Cilium deny verdicts. [Cilium 1.20.6 datapath](https://github.com/cilium/cilium/blob/v1.20.6/bpf/bpf_lxc.c#L2435-L2456)
+
+Egress candidates remain staged. Before enrolling them, verify saved integration
+URLs and permitted external destinations with the owner. Prioritize the actual
+Seerr request, Prowlarr indexer sync, SABnzbd download/import and Immich sign-in
+and model-fetch paths. Keep #2350 open until the targeted frontend boundary is
+accepted and the owner dispositions the remaining egress work.
+
+### Frontend acceptance and rollback
+
+Use an approved enforcing canary for the proposed frontend policies. Confirm an
+approved caller and an unrelated Pod against the same open listener via both
+Service and Pod IP. Cover a Pod from the same namespace with the wrong app
+label, an app label in the wrong namespace, and one of the private proxy service
+accounts versus the same label with the wrong account. Require an ingress policy
+drop for the identifiable Pod negatives. Check NodePort separately and record
+whether the source survives translation. When the address or identity changes,
+evaluate the UniFi boundary from an approved and a denied segment as described
+in [#2833](https://github.com/RovxBot/homelab-infra/issues/2833).
+
+After an approved merge, check both policy owners and all seven policy statuses.
+Repeat trusted NodePort requests on backend-local and cross-node entry, public
+OCI and Cloudflare HTTPS, fresh Gatus/Homepage checks and one authenticated
+private HTTPS integration. Confirm Jellyfin VIP playback and the [source
+preservation and denied VLAN checks](jellyfin-lan-https.md#dedicated-jellyfin-https-vip-activation).
+Record the exact Git revision, verdict and source type. On failure revert the
+affected policy owner through Git and confirm Flux prunes its policies and
+restores the failed positive control.
+
+## Backend targeted acceptance
 
 Run the policy contract tests and review the policy-only render.
 
@@ -79,14 +139,6 @@ record readiness and restart counts.
 | Local kubelet to each listener | Allow as `host`. Confirm probe readiness and no liveness restarts. |
 | Unrelated pod in either app namespace, and a pod in another namespace with the app label | Deny. Confirm a policy drop to the same known-open backend and port used by the positive control. |
 | Unrelated remote host-network source directly to each backend | Deny when classified as `remote-node`. Record the actual classification rather than inferring it from node placement. |
-
-For frontend regression coverage, confirm trusted LAN Immich UI and
-NodePort access across same-node and cross-node entry points, and public
-Immich via OCI/WireGuard. Compare destination-side identities with the earlier
-audit and capture any change. Confirm Invoice Ninja through Cloudflare and Gatus.
-For the pending Jellyfin follow-up, use the dedicated VIP runbook to verify
-trusted TLS playback, public access, a denied VLAN and denied VIP ports, and
-source preservation with the LoadBalancer Service's `Local` traffic policy.
 
 Stop the rollout on an unexpected identity, policy verdict or application
 failure. Revert this batch through Git and confirm Flux prunes its five policies,

@@ -10,6 +10,8 @@ resources:
   - infrastructure/cilium-kustomization.yaml
   - apps/apps-kustomization.yaml
   - apps/arr-kustomization.yaml
+  - apps/media-frontend-ingress-kustomization.yaml
+  - apps/immich-policies-kustomization.yaml
   - apps/homepage-kustomization.yaml
   - apps/grimguzzler-registration-kustomization.yaml
   - apps/invoiceninja-kustomization.yaml

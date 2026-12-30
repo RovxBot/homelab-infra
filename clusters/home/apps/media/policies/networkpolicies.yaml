@@ -1,67 +1,11 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: jellyfin
-spec:
-  podSelector:
-    matchLabels: {app: jellyfin}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - ipBlock:
-            cidr: 10.70.10.0/26
-        - ipBlock:
-            cidr: 10.70.30.0/27
-        - ipBlock:
-            cidr: 10.70.50.0/27
-        - ipBlock:
-            cidr: 10.70.90.2/32
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: wireguard}
-          podSelector:
-            matchLabels: {app: wireguard-client}
-        - podSelector:
-            matchLabels: {app: jellyseerr}
-      ports:
-        - {port: 8096, protocol: TCP}
-  egress: []
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: jellyseerr
 spec:
   podSelector:
     matchLabels: {app: jellyseerr}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: cloudflared}
-          podSelector:
-            matchLabels: {app: cloudflared}
-      ports:
-        - {port: 5055, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
@@ -86,29 +30,7 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app: prowlarr}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: cloudflared}
-          podSelector:
-            matchLabels: {app: cloudflared}
-        - podSelector:
-            matchLabels: {app: radarr}
-        - podSelector:
-            matchLabels: {app: sonarr}
-      ports:
-        - {port: 9696, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
@@ -133,29 +55,7 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app: radarr}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: cloudflared}
-          podSelector:
-            matchLabels: {app: cloudflared}
-        - podSelector:
-            matchLabels: {app: jellyseerr}
-        - podSelector:
-            matchLabels: {app: prowlarr}
-      ports:
-        - {port: 7878, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
@@ -171,67 +71,11 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: sabnzbd
-spec:
-  podSelector:
-    matchLabels: {app: sabnzbd}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: cloudflared}
-          podSelector:
-            matchLabels: {app: cloudflared}
-        - podSelector:
-            matchLabels: {app: prowlarr}
-        - podSelector:
-            matchLabels: {app: radarr}
-        - podSelector:
-            matchLabels: {app: sonarr}
-      ports:
-        - {port: 8080, protocol: TCP}
-  egress: []
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: sonarr
 spec:
   podSelector:
     matchLabels: {app: sonarr}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: monitoring}
-          podSelector:
-            matchLabels: {app.kubernetes.io/instance: gatus, app.kubernetes.io/name: gatus}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: homepage}
-          podSelector:
-            matchLabels: {app: homepage}
-        - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: cloudflared}
-          podSelector:
-            matchLabels: {app: cloudflared}
-        - podSelector:
-            matchLabels: {app: jellyseerr}
-        - podSelector:
-            matchLabels: {app: prowlarr}
-      ports:
-        - {port: 8989, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:

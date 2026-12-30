@@ -8,33 +8,7 @@ spec:
   podSelector:
     matchLabels:
       app: immich-server
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/instance: gatus
-              app.kubernetes.io/name: gatus
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: wireguard
-          podSelector:
-            matchLabels:
-              app: wireguard-client
-        # ADR 0001 preserves trusted LAN access on NodePort 30283.
-        - ipBlock:
-            cidr: 192.168.1.0/24
-        - ipBlock:
-            cidr: 10.70.10.0/26
-        - ipBlock:
-            cidr: 10.70.30.0/27
-        - ipBlock:
-            cidr: 10.70.90.2/32
-      ports:
-        - {port: 2283, protocol: TCP}
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:

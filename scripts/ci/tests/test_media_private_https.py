@@ -148,35 +148,26 @@ class MediaPrivateHTTPS(unittest.TestCase):
         self.assertEqual(APPS["sabnzbd"][3], {"radarr", "sonarr", "prowlarr"})
         candidate = ROOT / "clusters/home/apps/media/policies"
         resources = docs(candidate / "private-https-connectivity.yaml")
-        self.assertEqual(len(resources), 6)
+        self.assertEqual(len(resources), len(consumers))
         root, = docs(candidate / "kustomization.yaml")
         self.assertIn("private-https-connectivity.yaml", root["resources"])
-        for host, (backend, port, _, _) in APPS.items():
+        for backend in consumers:
             policy, = [p for p in resources if p["metadata"]["name"] == backend + "-private-https-candidate"]
             self.assertEqual(policy["metadata"]["namespace"], "media")
             spec = policy["spec"]
+            self.assertEqual(set(spec), {"endpointSelector", "egress"})
             self.assertEqual(spec["endpointSelector"]["matchLabels"],
                 {"app": backend, "io.cilium.k8s.policy.serviceaccount": "default"})
-            peers = [{"matchLabels": {
+            targets = {str(listener) for _, (_, _, listener, callers) in APPS.items() if backend in callers}
+            egress, dns = spec["egress"]
+            self.assertEqual({x["port"] for x in egress["toPorts"][0]["ports"]}, targets)
+            self.assertEqual(egress["toEndpoints"], [{"matchLabels": {
                 "io.kubernetes.pod.namespace": "media", "app": "media-private-https",
-                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}]
-            if host == "jellyfin":
-                peers.append({"matchLabels": {"io.kubernetes.pod.namespace": "media",
-                    "app": "jellyfin-lan-https", "io.cilium.k8s.policy.serviceaccount": "jellyfin-lan-https"}})
-            self.assertEqual(spec["ingress"], [{"fromEndpoints": peers,
-                "toPorts": [{"ports": [{"port": str(port), "protocol": "TCP"}]}]}])
-            targets = {
-                str(listener) for _, (_, _, listener, callers) in APPS.items() if backend in callers}
-            if targets:
-                egress, dns = spec["egress"]
-                self.assertEqual({x["port"] for x in egress["toPorts"][0]["ports"]}, targets)
-                self.assertEqual(egress["toEndpoints"], spec["ingress"][0]["fromEndpoints"])
-                self.assertEqual(dns["toPorts"][0]["ports"], [{"port": "53", "protocol": "UDP"},
-                    {"port": "53", "protocol": "TCP"}])
-                self.assertEqual(dns["toEndpoints"], [{"matchLabels": {"io.kubernetes.pod.namespace": "internal-dns",
-                    "app.kubernetes.io/name": "internal-dns", "io.cilium.k8s.policy.serviceaccount": "internal-dns"}}])
-            else:
-                self.assertNotIn("egress", spec)
+                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}])
+            self.assertEqual(dns["toPorts"][0]["ports"], [{"port": "53", "protocol": "UDP"},
+                {"port": "53", "protocol": "TCP"}])
+            self.assertEqual(dns["toEndpoints"], [{"matchLabels": {"io.kubernetes.pod.namespace": "internal-dns",
+                "app.kubernetes.io/name": "internal-dns", "io.cilium.k8s.policy.serviceaccount": "internal-dns"}}])
 
     def test_flux_gates(self):
         certs, proxy = docs(BUNDLE / "flux/kustomizations.yaml")
