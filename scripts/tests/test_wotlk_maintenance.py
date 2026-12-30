@@ -1,6 +1,7 @@
 """Guard WotLK MySQL 8.4 game writer restoration (#2644) and existing maintenance holds (#2498)."""
 
 from pathlib import Path
+import json
 import os
 import subprocess
 import tempfile
@@ -151,18 +152,57 @@ class WotLKMaintenanceTests(unittest.TestCase):
         for path in ("apps/wotlk", "apps/wotlk/mysql-staging", "apps/grimguzzler-registration"):
             self.assertFalse(resources(Path(path), "Job"), path)
 
-    def test_all_six_wotlk_schedules_stay_suspended(self):
-        cronjobs = resources(Path("apps/wotlk"), "CronJob")
-        self.assertEqual({name: spec["suspend"] for name, spec in cronjobs.items()}, {
-            "wotlk-weekly-restart": True,
-            "wotlk-ahbot-cleanup": True,
-            "wotlk-client-extract": True,
-            "wotlk-client-extract-mmaps": True,
-            "wotlk-db-bootstrap": True,
-            "wotlk-realm-upsert": True,
+    def test_only_weekly_worldserver_restart_is_scheduled(self):
+        app = Path("apps/wotlk")
+        cronjobs = resources(app, "CronJob")
+        self.assertEqual(set(cronjobs), {"wotlk-weekly-restart"})
+        spec = cronjobs["wotlk-weekly-restart"]
+        self.assertIs(spec["suspend"], False)
+        self.assertEqual(spec["schedule"], "0 5 * * 3")
+        self.assertEqual(spec["timeZone"], "Australia/Adelaide")
+        self.assertEqual(spec["concurrencyPolicy"], "Forbid")
+        self.assertEqual(spec["startingDeadlineSeconds"], 900)
+        job = spec["jobTemplate"]["spec"]
+        self.assertEqual(job["backoffLimit"], 0)
+        pod = job["template"]["spec"]
+        self.assertEqual(pod["restartPolicy"], "Never")
+        self.assertEqual(pod["serviceAccountName"], "wotlk-restart")
+        helper, = pod["containers"]
+        self.assertEqual(helper["command"], ["/bin/kubectl"])
+        args = helper["args"]
+        self.assertEqual(args[3:5], ["patch", "deployment/wotlk-worldserver"])
+        self.assertIn("--field-manager=flux-client-side-apply", args)
+        patch, = [arg.removeprefix("--patch=") for arg in args if arg.startswith("--patch=")]
+        self.assertEqual(json.loads(patch), {"spec": {"template": {"metadata": {"annotations": {
+            "homelab.cooked.beer/weekly-restart-job": "$(RESTART_JOB)",
+        }}}}})
+        self.assertEqual(helper["env"], [{"name": "RESTART_JOB", "valueFrom": {"fieldRef": {
+            "fieldPath": "metadata.labels['batch.kubernetes.io/job-name']",
+        }}}])
+        self.assertIs(pod["securityContext"]["runAsNonRoot"], True)
+        self.assertEqual(pod["securityContext"]["seccompProfile"], {"type": "RuntimeDefault"})
+        self.assertEqual(helper["securityContext"], {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
         })
-        self.assertEqual(cronjobs["wotlk-weekly-restart"]["schedule"], "30 23 * * 2")
-        self.assertEqual(cronjobs["wotlk-weekly-restart"]["timeZone"], "Australia/Adelaide")
+
+        _, role, binding = documents(app / "restart-rbac.yaml")
+        self.assertEqual(role["rules"], [{
+            "apiGroups": ["apps"],
+            "resources": ["deployments"],
+            "resourceNames": ["wotlk-worldserver"],
+            "verbs": ["get", "patch"],
+        }])
+        self.assertEqual(binding["subjects"], [{
+            "kind": "ServiceAccount", "name": "wotlk-restart", "namespace": "wotlk",
+        }])
+        self.assertEqual(binding["roleRef"]["name"], role["metadata"]["name"])
+
+        world = resources(app, "Deployment")["wotlk-worldserver"]
+        world_pod = world["template"]["spec"]
+        worldserver, = [c for c in world_pod["containers"] if c["name"] == "worldserver"]
+        self.assertIn("exec /azerothcore/env/dist/bin/worldserver", worldserver["command"][-1])
 
     def test_longhorn_capture_resumed_without_remote_retention(self):
         path = Path("infra/longhorn")

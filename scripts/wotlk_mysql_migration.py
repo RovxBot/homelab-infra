@@ -29,8 +29,7 @@ SCHEMAS = ["acore_auth", "acore_characters", "acore_playerbots", "acore_world"]
 SYSTEM = {"mysql", "sys", "information_schema", "performance_schema"}
 IN_APP = " IN (" + ",".join(map(repr, SCHEMAS)) + ")"
 WRITERS = {"grimguzzler-registration", "wotlk-authserver", "wotlk-worldserver"}
-SCHEDULES = {"wotlk-weekly-restart", "wotlk-client-extract", "wotlk-client-extract-mmaps",
-             "wotlk-realm-upsert", "wotlk-ahbot-cleanup", "wotlk-db-bootstrap"}
+SCHEDULES = {"wotlk-weekly-restart"}
 BACKUPS = {"longhorn-weekly-system-backup", "longhorn-latest-backup-retention"}
 DUMP = ["mysqldump", "--no-defaults", "--protocol=socket", "-uroot", "--quick",
         "--lock-all-tables", "--set-gtid-purged=OFF", "--hex-blob", "--routines",

@@ -571,26 +571,6 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
     root = Path('clusters/home/apps/wotlk/policies')
     label = 'homelab.cooked.beer/wotlk-job'
 
-    def test_job_selectors_match_actual_templates_and_preserve_schedules(self):
-        for filename, value, suspended in (
-                ('db-bootstrap', 'db-bootstrap', True),
-                ('ahbot-cleanup', 'ahbot-cleanup', True),
-                ('realm-upsert', 'realm-upsert', True),
-                ('client-extract', 'client-extract', True),
-                ('client-extract-mmaps', 'client-extract-mmaps', True),
-                ('restart', 'weekly-restart', True)):
-            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
-            spec = job['spec']
-            self.assertIs(spec['suspend'], suspended)
-            pod = spec['jobTemplate']['spec']['template']
-            self.assertEqual(pod['metadata']['labels'][self.label], value)
-            if filename == 'restart':
-                self.assertEqual(pod['spec']['serviceAccountName'], 'wotlk-restart')
-                self.assertEqual(spec['schedule'], '30 23 * * 2')
-                self.assertEqual(spec['timeZone'], 'Australia/Adelaide')
-            else:
-                self.assertIs(pod['spec']['automountServiceAccountToken'], False)
-
     def test_game_ports_and_soap_remain_separate(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
@@ -615,17 +595,6 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
         self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
-
-    def test_realm_jobs_use_kubernetes_vlan_address(self):
-        for filename in ('realm-upsert', 'db-bootstrap'):
-            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
-            containers = job['spec']['jobTemplate']['spec']['template']['spec']['containers']
-            env = {entry['name']: entry.get('value')
-                   for container in containers for entry in container.get('env', [])}
-            self.assertEqual(env['REALM_LOCAL_ADDRESS'], '10.70.60.14')
-            self.assertEqual(env['REALM_LOCAL_SUBNET'], '255.255.255.224')
-            self.assertEqual(env['REALM_ADDRESS'], 'grim.cooked.beer')
-            self.assertEqual(env['REALM_WORLD_PORT'], '8443')
 
     def test_production_mysql_is_the_only_rendered_wotlk_policy(self):
         owner, = documents('clusters/home/apps/wotlk-kustomization.yaml')
@@ -659,17 +628,20 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             pod_peer({'app': 'wotlk-authserver'}),
             pod_peer({'app': 'wotlk-worldserver'}),
             pod_peer({'app': 'grimguzzler-registration'}),
-            {'podSelector': {'matchExpressions': [{
-                'key': self.label, 'operator': 'In',
-                'values': ['db-bootstrap', 'ahbot-cleanup', 'realm-upsert'],
-            }]}}, GATUS)])
+            GATUS)])
 
-    def test_registration_extraction_and_restart_candidates_are_scoped(self):
+    def test_registration_and_restart_candidates_are_scoped(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
         self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
                          [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
-        self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
+        job, = documents('apps/wotlk/restart-cronjob.yaml')
+        pod = job['spec']['jobTemplate']['spec']['template']
+        restart = policies['wotlk-restart-candidate']
+        self.assertEqual(restart['podSelector'], {'matchExpressions': [{
+            'key': self.label, 'operator': 'In', 'values': [pod['metadata']['labels'][self.label]],
+        }]})
+        self.assertEqual(restart['ingress'], [])
         restart_dns, = policies['wotlk-restart-candidate']['egress']
         self.assertEqual(set(restart_dns), {'to', 'ports'})
         self.assertEqual(restart_dns['to'], DNS['to'])
@@ -677,12 +649,12 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         self.assertEqual(policies['wotlk-restart-apiserver-candidate'], {
             'endpointSelector': {'matchLabels': {
                 self.label: 'weekly-restart',
-                'io.cilium.k8s.policy.serviceaccount': 'wotlk-restart',
+                'io.cilium.k8s.policy.serviceaccount': pod['spec']['serviceAccountName'],
             }},
             'egress': [{'toEntities': ['kube-apiserver'],
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         })
-        self.assertEqual(len(policies), 8)
+        self.assertEqual(len(policies), 5)
 
 class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
     @classmethod

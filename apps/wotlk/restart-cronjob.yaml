@@ -4,30 +4,42 @@ metadata:
   name: wotlk-weekly-restart
   namespace: wotlk
 spec:
-  # Restart at 00:00 every Wednesday (Australia/Adelaide).
-  # This job starts at 23:30 Tuesday so it can announce for 30 minutes.
-  schedule: "30 23 * * 2"
+  schedule: "0 5 * * 3"
   timeZone: Australia/Adelaide
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 1
   jobTemplate:
     spec:
       ttlSecondsAfterFinished: 604800
       backoffLimit: 0
-      activeDeadlineSeconds: 2400
+      activeDeadlineSeconds: 120
       template:
         metadata:
           labels:
             homelab.cooked.beer/wotlk-job: weekly-restart
         spec:
           serviceAccountName: wotlk-restart
+          enableServiceLinks: false
           restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: kubectl
-              image: bitnami/kubectl@sha256:0f8dfc72d1fd8731347148ad1cb821c5053af1defea41d1500b37e5af9d61316
+              image: registry.k8s.io/kubectl:v1.35.12@sha256:6c5c828dd5bfeb75788e968820ce2048b625729e1f806ef8c6c24f711f562734
               imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
               resources:
                 requests:
                   cpu: 25m
@@ -36,114 +48,26 @@ spec:
                   cpu: 250m
                   memory: 256Mi
               env:
-                - name: NAMESPACE
-                  value: wotlk
-                - name: SOAP_POD_LABEL
-                  value: app=grimguzzler-registration
-                - name: SOAP_CONTAINER
-                  value: grimguzzler-registration
-                - name: WORLD_DEPLOY
-                  value: wotlk-worldserver
-                - name: AUTH_DEPLOY
-                  value: wotlk-authserver
-                - name: ANNOUNCE_PREFIX
-                  value: "[Server]"
-              command:
-                - bash
-                - -lc
-                - |
-                  set -euo pipefail
-
-                  ns="${NAMESPACE}"
-                  label="${SOAP_POD_LABEL}"
-                  container="${SOAP_CONTAINER}"
-
-                  get_soap_pod() {
-                    kubectl -n "${ns}" get pod -l "${label}" -o jsonpath='{.items[0].metadata.name}'
-                  }
-
-                  soap_exec() {
-                    local command="$1"
-                    local pod
-                    pod="$(get_soap_pod)"
-                    if [ -z "${pod}" ]; then
-                      echo "No SOAP-capable pod found (label=${label})" >&2
-                      return 1
-                    fi
-
-                    # Execute SOAP from the standalone registration pod (has PHP and SOAP creds in env).
-                    kubectl -n "${ns}" exec "${pod}" -c "${container}" -- sh -lc "
-                      set -eu
-                      SOAP_URL=\"\${SOAP_URL:-http://wotlk-worldserver-soap.wotlk.svc.cluster.local:7878/}\"
-                      SOAP_USER=\"\${SOAP_USERNAME:-}\"
-                      SOAP_PASS=\"\${SOAP_PASSWORD:-}\"
-                      if [ -z \"\${SOAP_USER}\" ] || [ -z \"\${SOAP_PASS}\" ]; then
-                        echo \"SOAP creds missing in container env\" >&2
-                        exit 1
-                      fi
-                      cmd=\"$command\"
-                      SOAP_URL=\"\${SOAP_URL}\" SOAP_USER=\"\${SOAP_USER}\" SOAP_PASS=\"\${SOAP_PASS}\" SOAP_CMD=\"\${cmd}\" php -r '
-                        \$url = getenv(\"SOAP_URL\") ?: \"http://wotlk-worldserver-soap.wotlk.svc.cluster.local:7878/\";
-                        \$user = getenv(\"SOAP_USER\") ?: \"\";
-                        \$pass = getenv(\"SOAP_PASS\") ?: \"\";
-                        \$cmd = getenv(\"SOAP_CMD\") ?: \"\";
-                        if (\$user === \"\" || \$pass === \"\" || \$cmd === \"\") { fwrite(STDERR, \"missing soap env\\n\"); exit(1); }
-                        \$xml = \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\"?>\" .
-                          \"<SOAP-ENV:Envelope xmlns:SOAP-ENV=\\\"http://schemas.xmlsoap.org/soap/envelope/\\\" xmlns:xsi=\\\"http://www.w3.org/2001/XMLSchema-instance\\\" xmlns:xsd=\\\"http://www.w3.org/2001/XMLSchema\\\">\" .
-                          \"<SOAP-ENV:Body><executeCommand xmlns=\\\"urn:AC\\\"><command>\" . htmlspecialchars(\$cmd, ENT_XML1) . \"</command></executeCommand></SOAP-ENV:Body></SOAP-ENV:Envelope>\";
-                        \$auth = base64_encode(\$user . \":\" . \$pass);
-                        \$ctx = stream_context_create([
-                          \"http\" => [
-                            \"method\" => \"POST\",
-                            \"header\" => \"Content-Type: text/xml; charset=utf-8\\r\\nSOAPAction: urn:AC#executeCommand\\r\\nAuthorization: Basic \" . \$auth . \"\\r\\n\",
-                            \"content\" => \$xml,
-                            \"timeout\" => 10,
-                            \"ignore_errors\" => true
-                          ]
-                        ]);
-                        \$r = @file_get_contents(\$url, false, \$ctx);
-                        if (\$r === false) { fwrite(STDERR, \"soap request failed\\n\"); exit(1); }
-                      '
-                    "
-                  }
-
-                  announce() {
-                    local msg="$1"
-                    # Best effort: don't fail the whole restart if an announce fails.
-                    soap_exec "announce ${ANNOUNCE_PREFIX} ${msg}" || true
-                  }
-
-                  echo "Starting weekly restart countdown..."
-                  announce "Scheduled restart in 30 minutes."
-
-                  sleep 600
-                  announce "Scheduled restart in 20 minutes."
-
-                  sleep 600
-                  announce "Scheduled restart in 10 minutes."
-
-                  sleep 300
-                  announce "Scheduled restart in 5 minutes."
-
-                  sleep 240
-                  announce "Scheduled restart in 1 minute."
-
-                  sleep 30
-                  announce "Scheduled restart in 30 seconds."
-
-                  sleep 20
-                  announce "Scheduled restart in 10 seconds."
-
-                  for i in 9 8 7 6 5 4 3 2 1; do
-                    sleep 1
-                    announce "Scheduled restart in ${i}..."
-                  done
-
-                  sleep 1
-                  announce "Restarting now."
-
-                  echo "Restarting deployments..."
-                  kubectl -n "${ns}" rollout restart deploy/"${WORLD_DEPLOY}"
-                  kubectl -n "${ns}" rollout restart deploy/"${AUTH_DEPLOY}"
-
-                  echo "Done."
+                - name: RESTART_JOB
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['batch.kubernetes.io/job-name']
+              command: ["/bin/kubectl"]
+              args:
+                - --namespace=wotlk
+                - --request-timeout=30s
+                - --cache-dir=/cache
+                - patch
+                - deployment/wotlk-worldserver
+                - --type=merge
+                - --field-manager=flux-client-side-apply
+                # One annotation value per Job, including duplicate Pods for that Job.
+                # A normal rollout sends SIGTERM to worldserver and honors its Pod grace period.
+                - --patch={"spec":{"template":{"metadata":{"annotations":{"homelab.cooked.beer/weekly-restart-job":"$(RESTART_JOB)"}}}}}
+              volumeMounts:
+                - name: cache
+                  mountPath: /cache
+          volumes:
+            - name: cache
+              emptyDir:
+                sizeLimit: 16Mi

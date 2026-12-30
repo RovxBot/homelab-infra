@@ -7,7 +7,7 @@ This repo contains my WotLK (AzerothCore + Playerbots) deployment and related to
 - Auth server, world server, and MariaDB statefulset
 - Deterministic `db-import` init containers that apply schema/data updates before the servers start
 - World/auth configuration templates
-- CronJobs for realm updates, bot maintenance, and custom content
+- A weekly worldserver restart CronJob
 - Optional account management portal assets
 
 Key manifests live under:
@@ -17,7 +17,7 @@ Key manifests live under:
 - `apps/wotlk/mariadb-statefulset.yaml`
 - `apps/wotlk/kustomization.yaml` (ConfigMap generator for worldserver config)
 - `apps/wotlk/authserver-config.yaml`
-- `apps/wotlk/db-bootstrap-cronjob.yaml`
+- `apps/wotlk/restart-cronjob.yaml`
 - `apps/wotlk/CLUSTERING.md` (staged ToCloud9 cluster cutover)
 - `apps/wotlk/SOLO_COLLECTIONS.md` (SoloCollections deployment and client rollout)
 
@@ -34,7 +34,6 @@ Tags vary by build and component. The deployments in `apps/wotlk/` reference the
    - `apps/wotlk/worldserver-deployment.yaml`
    - `apps/wotlk/authserver-deployment.yaml`
    - `db-import` initContainer tags inside those deployment manifests
-   - `apps/wotlk/db-bootstrap-cronjob.yaml` (if used)
 3. Commit + push to `main` so Flux applies the changes.
 
 Important:
@@ -42,6 +41,39 @@ Important:
 - Clustering is a deliberate cutover, not a replica-count change. Build a
   libsidecar-enabled image and follow `apps/wotlk/CLUSTERING.md`; clustered
   worldservers must only accept traffic from the ToCloud9 gateway.
+
+## Scheduled worldserver restart
+
+**Implemented in Git · Scheduled runtime acceptance pending** · [Tracking issue](https://github.com/RovxBot/homelab-infra/issues/2830) · [Intended Wiki page](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
+
+The weekly schedule is 05:00 Wednesday in Australia/Adelaide. Apply the
+activation outside Wednesday 05:00–05:15 local time so it cannot catch up a
+missed run on reconciliation. The controller skips starts more than 15 minutes
+late and forbids overlapping restart Jobs. Wait for the first ordinary scheduled
+run.
+
+The helper patches a dedicated Pod-template annotation on the worldserver
+Deployment with the Job name. Flux preserves this annotation through the
+`flux-client-side-apply` field manager. Kubernetes replaces the Pod through the
+existing Deployment rollout and sends SIGTERM to the worldserver process, which
+runs its shutdown and save path within the Pod's existing 30-second grace
+period. The authserver and MySQL run independently. The restart identity only
+has access to get and patch the worldserver Deployment.
+
+For acceptance, use read-only diagnostics to record the CronJob's scheduled Job,
+the departing worldserver's shutdown and database-close logs, and one Ready
+replacement. Verify player login and character state, and compare MySQL and
+authserver Pod UIDs and restart counts to the baseline. Job completion records
+API acceptance of the restart request. If shutdown or game recovery fails,
+suspend future runs with a focused GitOps change setting `suspend: true`. An
+accepted rollout continues independently.
+
+The old client extract, mmap extract, database bootstrap, realm upsert and
+auction cleanup CronJobs are retired. Game startup uses the existing assets
+claim and deployment `db-import` init containers. Preserve the retained client
+source volume and the manual tools image for asset recovery. Realm settings
+remain in the production database. See the [MySQL B2 recovery runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/wotlk-mysql-b2-restore.md)
+for isolated restore procedures, including the pinned MySQL 8.0 recovery image.
 
 ## Production MySQL image maintenance
 
