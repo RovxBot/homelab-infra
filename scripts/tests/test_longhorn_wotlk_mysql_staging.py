@@ -541,12 +541,28 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "allow-volume-creation-with-degraded-availability": "false",
         }.items():
             self.assertEqual(settings[name], expected)
-        for path in ("weekly-system-backup.yaml", "weekly-backup-retention.yaml"):
-            cronjob, = [doc for doc in documents(f"infra/longhorn/{path}")
-                        if doc["kind"] == "CronJob"]
-            self.assertIs(cronjob["spec"]["suspend"], path == "weekly-backup-retention.yaml")
-            if path == "weekly-system-backup.yaml":
-                self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        cronjob, = [doc for doc in documents("infra/longhorn/weekly-system-backup.yaml")
+                    if doc["kind"] == "CronJob"]
+        self.assertIs(cronjob["spec"]["suspend"], False)
+        self.assertEqual(cronjob["spec"]["schedule"], "15 4 * * 0")
+        self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        self.assertFalse((ROOT / "infra/longhorn/weekly-backup-retention.yaml").exists())
+        self.assertNotIn("weekly-backup-retention.yaml",
+                         documents("infra/longhorn/kustomization.yaml")[0]["resources"])
+        for name in ("auto-cleanup-system-generated-snapshot",
+                     "auto-cleanup-recurring-job-backup-snapshot",
+                     "auto-cleanup-snapshot-after-on-demand-backup-completed"):
+            self.assertEqual(settings[name], "true")
+        photo, = [doc for doc in documents("infra/backups/restic-immich-photos.yaml")
+                  if doc["kind"] == "CronJob"]
+        self.assertEqual(photo["spec"]["schedule"], "45 4 * * 5")
+        self.assertEqual(photo["spec"]["timeZone"], "Australia/Adelaide")
+        self.assertIs(photo["spec"]["suspend"], False)
+        pod = photo["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        self.assertEqual({v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"]
+                          if "persistentVolumeClaim" in v}, {"nfs-immich-uploads"})
+        self.assertTrue(next(v for v in pod["containers"][0]["volumeMounts"]
+                             if v["name"] == "photos")["readOnly"])
 
 
 class DisposableRestoreTests(unittest.TestCase):

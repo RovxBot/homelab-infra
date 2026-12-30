@@ -42,14 +42,14 @@ kind: CronJob
 metadata:
   name: gitea-cold-backup
 spec:
-  schedule: "15 2 * * *"
+  schedule: "15 2 * * 6"
   timeZone: Australia/Adelaide
   # Dedicated repository initialization and isolated cold restore passed on
   # 2026-10-31; see docs/gitea/operations.md and validation-results.json.
-  # Keep held until the revised backup template is reconciled and qualified (#2830).
-  suspend: true
+  # Weekly schedule; do not replay missed migration runs (#2830).
+  suspend: false
   concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 1800
+  startingDeadlineSeconds: 900
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 3
   jobTemplate:

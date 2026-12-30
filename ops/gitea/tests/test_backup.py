@@ -153,7 +153,10 @@ class MirrorRetirementManifestTests(unittest.TestCase):
         docs = list(yaml.safe_load_all((root / "apps/gitea/backups.yaml").read_text()))
         cron = next(d for d in docs if d["kind"] == "CronJob")
         pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        self.assertTrue(cron["spec"]["suspend"])
+        self.assertFalse(cron["spec"]["suspend"])
+        self.assertEqual(cron["spec"]["schedule"], "15 2 * * 6")
+        self.assertEqual(cron["spec"]["timeZone"], "Australia/Adelaide")
+        self.assertEqual(cron["spec"]["startingDeadlineSeconds"], 900)
         self.assertEqual({v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"]
                           if "persistentVolumeClaim" in v}, {"gitea-data", "gitea-protection"})
         role = next(d for d in docs if d["kind"] == "Role")

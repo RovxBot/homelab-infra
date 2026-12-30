@@ -7,7 +7,6 @@ resources:
   - default-backup-target.yaml
   - weekly-system-backup.yaml
   - settings.yaml
-  - weekly-backup-retention.yaml
 configMapGenerator:
   - name: longhorn-latest-backup-retention-code
     namespace: longhorn-system
