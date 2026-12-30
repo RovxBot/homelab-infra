@@ -100,8 +100,8 @@ spec:
   matchConditions:
   - name: legacy-scope
     expression: ((request.namespace == "longhorn-system" || request.namespace == "wireguard" || request.namespace
-      == "wotlk")) || ((object.kind == "Deployment" || object.kind == "CronJob" || object.kind == "StatefulSet")
-      && (request.namespace == "cloudflared" || request.namespace == "homepage" || request.namespace == "wotlk")
+      == "wotlk" && object.kind in ["Deployment", "StatefulSet"])) || ((object.kind == "Deployment" || object.kind == "CronJob" || object.kind == "StatefulSet")
+      && (request.namespace == "cloudflared" || request.namespace == "homepage")
       && (object.metadata.name == "cloudflared" || object.metadata.name == "grimguzzler-registration" || object.metadata.name
       == "homepage-assets" || object.metadata.name == "pod-report"))
 ---
@@ -127,7 +127,7 @@ spec:
   matchConditions:
   - name: legacy-scope
     expression: ((request.namespace == "longhorn-system" || request.namespace == "wireguard" || request.namespace
-      == "wotlk"))
+      == "wotlk" && object.kind in ["Deployment", "StatefulSet"]))
 ---
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException
