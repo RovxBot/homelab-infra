@@ -21,7 +21,8 @@ changes. Certificate Transparency exposes the names, not the endpoint addresses.
   LoadBalancer, NodePort, hostPort, Ingress or LAN DNS change. MetalLB is not
   needed for these cluster-only consumers. The proxy policy permits only the
   application callers in the table and existing Homepage/Gatus identities.
-  The existing media candidate policies remain staged until separately qualified.
+  The [workload ingress rollout](networkpolicy-rollout.md#media-and-immich-frontend-ingress)
+  covers the receiving applications. Egress candidates remain staged.
 - No Cilium/kube-proxy, NAS, Flux suspension, Tuppr, CronJob or public tunnel changes.
 
 | Private hostname | Service target | Backend | Approved app callers |
@@ -79,11 +80,10 @@ intact. Consumer DNS opt-in is a separate reviewed change.
 5. Confirm Seerr requests, Prowlarr sync, Radarr/Sonarr indexer and download
    client tests, Jellyfin API and playback, SABnzbd provider test and NAS imports.
    Add internal TLS monitoring separately; retain existing public monitoring.
-6. Qualify and activate existing staged media policy candidates separately:
-   add exact proxy-to-backend ingress and consumer-to-proxy/DNS egress before
-   activating, verify existing public tunnel and WireGuard paths, storage,
-   public HTTPS, AniDB TCP 9001 and NNTP TLS TCP 563. Do not activate blanket
-   defaults. Verify existing and denied flows for each selected workload.
+6. Follow the [frontend ingress acceptance](networkpolicy-rollout.md#frontend-acceptance-and-rollback)
+   for the exact proxy-to-backend paths. Qualify consumer-to-proxy/DNS egress,
+   public HTTPS, AniDB TCP 9001 and NNTP TLS TCP 563 before enrolling the
+   staged egress policies. Verify existing public routes and storage workflows.
 7. Rollback: revert the consumer URL/DNS changes first, confirm previous
    internal and public paths, then revert the new production Flux enrollment
    and aliases after approval. Retain certificate credentials until explicitly
@@ -118,8 +118,8 @@ normal certificate validation before changing existing authenticated API URLs.
 Capture each original integration URL and test the new connection in the
 application settings before saving. Do not change the public Jellyfin URL or
 other public links. The pre-change API URLs remain available for rollback.
-The staged candidate policies add exact proxy-to-backend and authorized
-client-to-proxy/DNS flows, but are not included in production. Seerr's canary
+The separate policy rollout covers exact proxy-to-backend and authorized
+client-to-proxy/DNS flows. Seerr's canary
 passed private, cluster and public DNS, NXDOMAIN and normal TLS validation;
 the owner confirmed the three integration URLs were migrated successfully.
 
@@ -174,5 +174,5 @@ its existing host allowlist; never disable host verification. Test in each
 app before saving. Verify indexer sync, download client tests, existing NAS
 imports, Seerr requests and public access. Roll back any failing integration
 to its former URL before reverting this DNS enrollment through Git.
-Do not activate the staged enforcement root, change the public URLs, or
-resume Tuppr/deferred CronJobs in this change.
+Keep egress enrollment, public URL changes and maintenance schedules outside
+the DNS opt-in.

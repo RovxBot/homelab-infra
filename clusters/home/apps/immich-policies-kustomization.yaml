@@ -7,8 +7,8 @@ spec:
   interval: 5m
   path: ./apps/immich/policies
   prune: true
-  # apps-media creates the namespace needed by the Restic resources in
-  # infrastructure. Wait for the Cilium CRD here to avoid blocking bootstrap.
+  # apps-media owns the frontend and namespace. Wait for the Cilium CRD
+  # before applying the ingress policy.
   dependsOn:
     - name: apps-media
     - name: cilium

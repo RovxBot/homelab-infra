@@ -7,7 +7,7 @@ resources:
   - ../../../../apps/vaultwarden
 
 patches:
-  # #2350: frontend paths require separate translated identity qualification.
+  # #2350: keep the Immich egress candidates outside production.
   - path: ../../../../ops/network-policy/transition/stage-networkpolicy.yaml
     target:
       group: networking.k8s.io

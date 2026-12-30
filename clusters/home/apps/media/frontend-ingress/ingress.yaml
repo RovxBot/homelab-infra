@@ -1,0 +1,279 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyfin-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: jellyfin}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [homepage, media, monitoring, wireguard]
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [jellyfin-lan-https, jellyseerr, media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: jellyfin-lan-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [jellyfin-lan-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: wireguard
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [wireguard-client]}
+      toPorts:
+        - ports:
+            - {port: '8096', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyseerr-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: jellyseerr}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [cloudflared, homepage, media, monitoring]
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [cloudflared]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+      toPorts:
+        - ports:
+            - {port: '5055', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prowlarr-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: prowlarr}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [cloudflared, homepage, media, monitoring]
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [cloudflared]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [media-private-https, radarr, sonarr]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+      toPorts:
+        - ports:
+            - {port: '9696', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: radarr-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: radarr}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [cloudflared, homepage, media, monitoring]
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [cloudflared]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [jellyseerr, media-private-https, prowlarr]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+      toPorts:
+        - ports:
+            - {port: '7878', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sabnzbd-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: sabnzbd}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [cloudflared, homepage, media, monitoring]
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [cloudflared]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [media-private-https, prowlarr, radarr, sonarr]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sonarr-frontend-ingress
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels: {app: sonarr}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [cloudflared, homepage, media, monitoring]
+        - matchLabels:
+            io.kubernetes.pod.namespace: cloudflared
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [cloudflared]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [jellyseerr, media-private-https, prowlarr]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.serviceaccount, operator: NotIn, values: [media-private-https]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+      toPorts:
+        - ports:
+            - {port: '8989', protocol: TCP}
