@@ -317,13 +317,13 @@ spec:
               }
 
               security_reporting_health() {
-                # Kubescape has been retired from desired state. Report the
-                # independent Kyverno stages only; retired is not recovery.
-                policy_state="$(reporter_health monitoring security-policy-publisher 5400)"
+                # Legacy publishers are retired. Keep independent controller
+                # and assurance health, without claiming publisher recovery.
+                policy_state=retired
                 controllers_state="$(kyverno_controllers_health)"
                 assurance_state="$(reporter_health kyverno kyverno-policy-assurance 5400)"
                 reporting_state=healthy
-                for state in "$policy_state" "$controllers_state"; do
+                for state in "$controllers_state" "$assurance_state"; do
                   [ "$state" = healthy ] || reporting_state=unhealthy
                 done
                 printf '{"status":"%s","scope":"kyverno","observedAt":"%s","nativePublisher":"retired","cvePublisher":"retired","receiverCapacity":"retired","kyvernoPublisher":"%s","kyvernoControllers":"%s","kyvernoAssurance":"%s"}\n' "$reporting_state" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$policy_state" "$controllers_state" "$assurance_state" > /work/security-reporting-health.json.tmp
