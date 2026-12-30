@@ -1,0 +1,192 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: media-private-https
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: media-private-https
+      io.cilium.k8s.policy.serviceaccount: media-private-https
+  ingress:
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: jellyseerr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: prowlarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: jellyseerr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: prowlarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8444', protocol: TCP}
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: radarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: sonarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8445', protocol: TCP}
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8446', protocol: TCP}
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: jellyseerr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8447', protocol: TCP}
+    - fromEndpoints:
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: radarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: sonarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: media
+                app: prowlarr
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: monitoring
+                app.kubernetes.io/instance: gatus
+                app.kubernetes.io/name: gatus
+                homelab.cooked.beer/component: internal-health
+                io.cilium.k8s.policy.serviceaccount: default
+            - matchLabels:
+                io.kubernetes.pod.namespace: homepage
+                app: homepage
+                io.cilium.k8s.policy.serviceaccount: homepage
+      toPorts:
+        - ports:
+            - {port: '8448', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: radarr
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '7878', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: sonarr
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '8989', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: prowlarr
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '9696', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: jellyseerr
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '5055', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: jellyfin
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '8096', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: sabnzbd
+            io.cilium.k8s.policy.serviceaccount: default
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}

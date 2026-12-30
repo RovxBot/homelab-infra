@@ -1,0 +1,44 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: music-assistant-foundation
+  namespace: flux-system
+spec:
+  interval: 5m
+  timeout: 15m
+  path: ./apps/music-assistant/foundation
+  # Preserve the data and compensating Pod boundary on app retirement.
+  prune: false
+  deletionPolicy: Orphan
+  dependsOn:
+    - name: kyverno-policies
+    - name: cilium
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthChecks:
+    - apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      name: music-assistant-pods
+      namespace: music-assistant
+  healthCheckExprs:
+    - apiVersion: policies.kyverno.io/v1
+      kind: NamespacedValidatingPolicy
+      current: has(status.conditionStatus) && status.conditionStatus.ready && status.conditionStatus.conditions.all(c, c.status == 'True')
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: apps-music-assistant
+  namespace: flux-system
+spec:
+  interval: 5m
+  timeout: 15m
+  path: ./apps/music-assistant
+  prune: true
+  wait: true
+  dependsOn:
+    - name: music-assistant-foundation
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

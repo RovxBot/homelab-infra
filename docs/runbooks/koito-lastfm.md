@@ -18,9 +18,9 @@ chosen initial setup uses Koito's own login and `KOITO_LOGIN_GATE=true`.
   `VIPS_CONCURRENCY=2` to leave headroom for native image processing.
 - `koito-data`: 20 GiB Longhorn volume mounted at `/etc/koito`; includes the
   SQLite database, import files, uploaded artwork and image cache.
-- `koito-lastfm-bridge-data`: retained with historical bridge state.
+- The retired Last.fm bridge and its historical state claim are no longer part of GitOps (owner-approved retirement, 30 December 2026).
 
-Both claims remain in GitOps. Verify their backup coverage after provisioning, using the existing
+Only `koito-data` remains in GitOps. Verify its backup coverage using the existing
 [volume backup runbook](longhorn-volume-backups.md). Before a version upgrade
 or large import, take and verify a backup of `koito-data`; single-instance
 SQLite does not support scaling this deployment to multiple writers.

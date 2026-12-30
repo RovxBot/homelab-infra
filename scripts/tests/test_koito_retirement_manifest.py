@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class KoitoRetirementTests(unittest.TestCase):
-    def test_app_and_separate_claims_remain_without_bridge(self):
+    def test_app_and_only_active_claim_remain_without_bridge(self):
         app = ROOT / 'apps/koito'
         manifests = yaml.safe_load((app / 'kustomization.yaml').read_text())
         self.assertNotIn('configMapGenerator', manifests)
@@ -21,7 +21,7 @@ class KoitoRetirementTests(unittest.TestCase):
         self.assertEqual(names['Deployment'], {'koito'})
         self.assertEqual(names['Service'], {'koito-web'})
         self.assertEqual(names['NetworkPolicy'], {'koito-ingress'})
-        self.assertEqual(names['PersistentVolumeClaim'], {'koito-data', 'koito-lastfm-bridge-data'})
+        self.assertEqual(names['PersistentVolumeClaim'], {'koito-data'})
 
     def test_bridge_is_not_monitored_and_legacy_assessor_is_absent(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())

@@ -8,6 +8,7 @@ resources:
 - policies/flux.yaml
 - policies/runners.yaml
 - policies/governance-native.yaml
+- policies/metallb-pods.yaml
 - policies/mutation.yaml
 - policies/reporting-rbac.yaml
 - exceptions/exceptions.yaml

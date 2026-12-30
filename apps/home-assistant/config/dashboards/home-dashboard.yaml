@@ -52,20 +52,6 @@ views:
                 name: Rachael battery
               - entity: sensor.pixel_8a_battery_state
                 name: Rachael battery state
-      - type: grid
-        cards:
-          - type: media-control
-            entity: media_player.living_room_tv
-            name: Living Room TV
-          - type: media-control
-            entity: media_player.shield
-            name: SHIELD
-          - type: entities
-            title: Now playing
-            show_header_toggle: false
-            entities:
-              - entity: sensor.lastfm_rovbot
-                name: Last.fm
   - title: Air conditioning
     path: air-conditioning
     icon: mdi:air-conditioner

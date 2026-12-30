@@ -4,7 +4,10 @@ metadata:
   name: restic-immich-photos
   namespace: immich
 spec:
-  schedule: "45 4 1,15 * *"
+  schedule: "45 4 * * 5"
+  timeZone: Australia/Adelaide
+  suspend: false
+  startingDeadlineSeconds: 900
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 2

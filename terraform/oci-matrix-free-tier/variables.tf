@@ -202,7 +202,7 @@ variable "matrix_synapse_image" {
   type        = string
 
   # renovate: datasource=docker depName=ghcr.io/element-hq/synapse
-  default = "ghcr.io/element-hq/synapse:latest@sha256:d38b6f1f01c0608af9c6a238983be3ce0a748c8da482c7c1854845b5ef352283"
+  default = "ghcr.io/element-hq/synapse:latest@sha256:735179ef64f9ca4871eaa5006b65c274eac477c0b440ec9875ff59656a4e1330"
 
   validation {
     condition     = can(regex("^ghcr\\.io/element-hq/synapse:[^@[:space:]]+@sha256:[a-f0-9]{64}$", var.matrix_synapse_image))
@@ -228,7 +228,7 @@ variable "matrix_element_image" {
   type        = string
 
   # renovate: datasource=docker depName=vectorim/element-web
-  default = "vectorim/element-web:latest@sha256:d146ee7d85923bfc002d862b51f07a26097b66e0dbcf664518c9511550b3656a"
+  default = "vectorim/element-web:latest@sha256:3604d5b239916cffe33a9af9a15b15e281fcf69060b473a85d6f6e0181792de8"
 
   validation {
     condition     = can(regex("^vectorim/element-web:[^@[:space:]]+@sha256:[a-f0-9]{64}$", var.matrix_element_image))

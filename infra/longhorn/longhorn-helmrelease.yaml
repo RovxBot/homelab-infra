@@ -8,7 +8,7 @@ spec:
   chart:
     spec:
       chart: longhorn
-      version: 1.13.0
+      version: 1.13.1
       sourceRef:
         kind: HelmRepository
         name: longhorn
@@ -49,6 +49,9 @@ spec:
     # The 1.12.1 default internal policy omits the node initiator on TCP/3260.
     networkPolicies:
       restrictInternalTraffic: false
+
+    csi:
+      allowControllerSecretAccess: false
 
     service:
       ui:

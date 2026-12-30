@@ -218,3 +218,35 @@ async def test_zone_speed_controls_power(client, percentage):
     client._status_times[id(group)] = monotonic()
     group._update_status(Mock(id=0, power=GroupPower.OFF if percentage == 0 else GroupPower.ON, damp=percentage))
     await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [None, "cannot_connect", "no_units"])
+async def test_reconfigure_preserves_existing_entry(integration, hass, monkeypatch, failure):
+    from custom_components.airtouch2plus import config_flow as module
+
+    entry = Mock(data={"host": "192.168.20.14", "retained": "value"}, entry_id="existing")
+    flow = module.ConfigFlow()
+    flow.hass = hass
+    monkeypatch.setattr(flow, "_get_reconfigure_entry", Mock(return_value=entry))
+    update = Mock(return_value={"type": "abort", "reason": "reconfigure_successful"})
+    monkeypatch.setattr(flow, "async_update_reload_and_abort", update)
+    validate = AsyncMock()
+    if failure == "cannot_connect":
+        validate.side_effect = module.CannotConnect()
+    elif failure == "no_units":
+        validate.side_effect = module.NoUnits()
+    monkeypatch.setattr(module, "validate_input", validate)
+    initial = await flow.async_step_reconfigure()
+    assert initial["step_id"] == "reconfigure"
+    assert initial["data_schema"]({}) == {"host": "192.168.20.14"}
+    result = await flow.async_step_reconfigure({"host": "10.70.20.14"})
+    validate.assert_awaited_once_with(hass, {"host": "10.70.20.14"})
+    if failure:
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": failure}
+        update.assert_not_called()
+    else:
+        assert result["reason"] == "reconfigure_successful"
+        update.assert_called_once_with(entry, data_updates={"host": "10.70.20.14"})
+    assert entry.data == {"host": "192.168.20.14", "retained": "value"}

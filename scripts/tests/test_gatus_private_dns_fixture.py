@@ -24,7 +24,7 @@ def incident(name):
 class GatusFixtureTests(unittest.TestCase):
     def test_config_reuses_production_thresholds_and_only_mock_destinations(self):
         gatus, mock, data = fixture.build_config("172.31.0.2")
-        self.assertEqual(gatus, "twinproduction/gatus:v5.34.0@sha256:3fff895e77d35ee62e898860f4613755bc2344127d93e3f326429d40270e2115")
+        self.assertEqual(gatus, "twinproduction/gatus:v5.38.0@sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415")
         self.assertRegex(mock, r"^python:.*@sha256:[a-f0-9]{64}$")
         self.assertEqual(data["storage"], {"type": "sqlite", "path": "/data/data.db"})
         github = data["alerting"]["github"]

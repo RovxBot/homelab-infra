@@ -14,11 +14,11 @@ resources:
   - apps/grimguzzler-registration-kustomization.yaml
   - apps/invoiceninja-kustomization.yaml
   - apps/wotlk-kustomization.yaml
-  - apps/wotlk-mysql-staging-kustomization.yaml
   - infrastructure/longhorn-node-disks-kustomization.yaml
   - apps/memos-kustomization.yaml
   - apps/wger-kustomization.yaml
   - apps/home-assistant-kustomization.yaml
+  - apps/music-assistant-kustomization.yaml
   - apps/koito-kustomization.yaml
   - apps/stirling-pdf-kustomization.yaml
   - infrastructure/mosquitto-kustomization.yaml
@@ -40,6 +40,12 @@ resources:
   - ../../infra/stackrox/flux/central.yaml
   - ../../infra/stackrox/flux/secured-cluster.yaml
   - ../../infra/internal-dns/flux
+  - ../../infra/media-internal/flux
+  - infrastructure/metallb-controller-kustomization.yaml
+  - ../../infra/metallb/flux/pool-kustomization.yaml
+  - ../../infra/metallb/flux
+  - infrastructure/tuppr-source.yaml
+  - infrastructure/tuppr-kustomization.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.

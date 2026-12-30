@@ -19,6 +19,10 @@ binding() {
 
 preflight() {
     [[ $(binding wotlk-mariadb-data old) == pvc-dbd384d3-426c-462c-bcba-4f6065a9ff9e ]]
+    preflight_current
+}
+
+preflight_current() {
     [[ $(binding wotlk-mysql-data source) == pvc-95171bd8-4907-4f53-8442-ea0ac206addc ]]
     lh backups "$BACKUP" >"$D/backup.json"
     lh snapshots "$SNAPSHOT" >"$D/snapshot.json"
