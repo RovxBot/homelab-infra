@@ -78,7 +78,7 @@ const ordinary = [
   ['ghcr.io/home-assistant/home-assistant', 'apps/home-assistant/deployment.yaml'],
   ['alpine/git', 'apps/home-assistant/deployment.yaml'],
   ['invoiceninja/invoiceninja', 'apps/invoiceninja/deployment.yaml'], ['mysql', 'apps/invoiceninja/mysql.yaml'],
-  ['nginxinc/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml'],
+  ['nginx/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml'],
   ['docker.io/gitea/gitea', 'apps/gitea/helmrelease.yaml', 'regex'],
   ['docker.io/gitea/gitea-mcp-server', 'apps/gitea/mcp.yaml'],
   ['docker.io/gitea/runner', 'apps/gitea-runners/runner.yaml'],
@@ -136,7 +136,7 @@ test('unrelated application majors form separate release branches, with coupled 
     update('ghcr.io/immich-app/immich-machine-learning', 'apps/immich/machine-learning.yaml', 'major'),
     update('jellyfin/jellyfin', 'apps/jellyfin/deployment.yaml', 'major'),
     update('invoiceninja/invoiceninja', 'apps/invoiceninja/deployment.yaml', 'major'),
-    update('nginxinc/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml', 'major'),
+    update('nginx/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml', 'major'),
     update('wger/server', 'apps/wger/web.yaml', 'major'), update('wger/server', 'apps/wger/celery.yaml', 'major'),
   ]);
   assert.equal(result.length, 4);
@@ -293,7 +293,8 @@ test('versioning exceptions and compatibility caps survive classification', asyn
   assert.equal(wger.ignoreUnstable, false);
   assert.ok(getVersioning(wger.versioning).isVersion('2.7.0-beta1'));
   const linux = await effective(update('linuxserver/sonarr', 'apps/sonarr/deployment.yaml'));
-  assert.ok(getVersioning(linux.versioning).isVersion('4.0.20.3014-ls329'));
+  assert.ok(getVersioning(linux.versioning).isVersion('4.0.20.3014-ls11'));
+  assert.equal(linux.allowedVersions, '!/^4\\.0\\.20\\.3014-ls32[5-9]$/');
   const jelly = await effective(update('jellyfin/jellyfin', 'apps/jellyfin/deployment.yaml'));
   assert.ok(getVersioning(jelly.versioning).isGreaterThan('12.4', '10.11.0'));
   const [bird] = await branches([update('ghcr.io/tphakala/birdnet-go', 'apps/birdnet-go/deployment.yaml', 'major', { currentValue: '20261031', newValue: '20261114' })]);

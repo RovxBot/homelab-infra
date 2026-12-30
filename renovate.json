@@ -183,7 +183,7 @@
         "alpine",
         "alpine/git",
         "busybox",
-        "nginxinc/nginx-unprivileged",
+        "nginx/nginx-unprivileged",
         "docker/dockerfile",
         "composer",
         "docker.io/gitea/gitea",
@@ -499,6 +499,12 @@
         "linuxserver/sonarr"
       ],
       "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?-ls(?<revision>\\d+)$"
+    },
+    {
+      "description": "LinuxServer reset Sonarr build revisions for 4.0.20.3014. Exclude the superseded ls325 through ls329 builds so Renovate follows the new sequence.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["linuxserver/sonarr"],
+      "allowedVersions": "!/^4\\.0\\.20\\.3014-ls32[5-9]$/"
     },
     {
       "description": "Jellyfin 12 uses a two-component stable Docker tag (12.0), while the 10.x tags use three components. Normalize the optional patch component so Renovate can detect the major upgrade.",
