@@ -446,7 +446,6 @@
       "matchFileNames": [
         "infra/kyverno/automation/github-issue-sync-cronjob.yaml",
         "infra/longhorn/weekly-system-backup.yaml",
-        "infra/observability/gatus-github-issue-sync-cronjob.yaml",
         "ops/longhorn/reviewed-backup-retention-job.yaml",
         "apps/birdnet-go/deployment.yaml"
       ],

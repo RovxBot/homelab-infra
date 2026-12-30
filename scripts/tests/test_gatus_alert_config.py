@@ -1,4 +1,4 @@
-"""Keep the native GitHub alert and helper recovery contracts aligned."""
+"""Preserve native Gatus detection, recovery and probe connectivity."""
 from pathlib import Path
 import unittest
 
@@ -10,17 +10,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class GatusAlertConfigTests(unittest.TestCase):
-    def test_segmentation_keeps_probe_targets_and_issue_sync(self):
+    def test_segmentation_keeps_probe_targets_and_host_ingress(self):
         spec = yaml.safe_load((ROOT / 'infra/observability/policies/gatus.yaml').read_text())['spec']
         self.assertEqual(spec['endpointSelector']['matchLabels'], {
             'app.kubernetes.io/instance': 'gatus', 'app.kubernetes.io/name': 'gatus',
         })
-        sync = yaml.safe_load((ROOT / 'infra/observability/gatus-github-issue-sync-cronjob.yaml').read_text())
-        template = sync['spec']['jobTemplate']['spec']['template']
-        self.assertEqual(spec['ingress'][0]['fromEndpoints'], [{'matchLabels': {
-            'homelab.cooked.beer/component': template['metadata']['labels']['homelab.cooked.beer/component'],
-            'io.cilium.k8s.policy.serviceaccount': template['spec']['serviceAccountName'],
-        }}])
+        self.assertEqual(spec['ingress'], [{
+            'fromEntities': ['host'],
+            'toPorts': [{'ports': [{'port': '8080', 'protocol': 'TCP'}]}],
+        }])
         peers = {
             (tuple(sorted(peer['matchLabels'].items())), port['port'])
             for rule in spec['egress'] for peer in rule.get('toEndpoints', [])
@@ -49,107 +47,6 @@ class GatusAlertConfigTests(unittest.TestCase):
             self.assertEqual(rule['toPorts'], [{'ports': [{'port': '443', 'protocol': 'TCP'}]}])
             self.assertNotIn('0.0.0.0/0', rule['toCIDR'])
 
-    def sync_helper(self):
-        source = (ROOT / 'infra/observability/gatus-github-issue-sync.py').read_text()
-        helper = {'__name__': 'gatus_config_test'}
-        exec(compile(source, 'sync.py', 'exec'), helper)
-        return helper
-
-    def test_allowlisted_endpoints_match_services_workloads_and_flux_manifests(self):
-        targets = self.sync_helper()['TARGETS']
-        release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
-        endpoints = {f"alert(gatus): {item['group']}/{item['name']}": item
-                     for item in release['spec']['values']['config']['endpoints']}
-        self.assertEqual(set(targets), {'alert(gatus): internal/gitea', 'alert(gatus): internal/homepage',
-                                       'alert(gatus): internal/koito', 'alert(gatus): cluster/kyverno-controller-health',
-                                       'alert(gatus): internal/gitea-backup',
-                                       'alert(gatus): cluster/kyverno-policy-assurance'})
-        sources = [('apps/homepage/deployment.yaml', 'homepage'), ('apps/koito/deployment.yaml', 'koito'),
-                   ('apps/gitea/database.yaml', 'gitea'), ('infra/pod-report/deployment.yaml', 'homepage'),
-                   ('apps/gitea/mirroring.yaml', 'gitea')]
-        workloads = {}
-        for path, namespace in sources:
-            for obj in yaml.safe_load_all((ROOT / path).read_text()):
-                if obj['kind'] == 'Deployment':
-                    workloads[(namespace, 'deployments', obj['metadata']['name'])] = obj
-        flux_sources = ['clusters/home/apps/gitea-kustomization.yaml', 'clusters/home/apps/homepage-kustomization.yaml',
-                        'clusters/home/apps/koito-kustomization.yaml',
-                        'apps/gitea/helmrelease.yaml']
-        flux = set()
-        for path in flux_sources:
-            obj = yaml.safe_load((ROOT / path).read_text())
-            namespace = obj['metadata'].get('namespace', 'gitea')
-            flux.add((namespace, {'Kustomization': 'kustomizations', 'HelmRelease': 'helmreleases'}[obj['kind']], obj['metadata']['name']))
-        for title, target in targets.items():
-            self.assertNotIn(title, self.sync_helper()["RETIRED_TITLES"])
-            self.assertIn(title, endpoints)
-            for namespace, resource, name, selector in target['workloads']:
-                key = (namespace, resource, name)
-                if key in workloads:
-                    expected = dict(item.split('=', 1) for item in selector.split(','))
-                    self.assertEqual(expected, workloads[key]['spec']['selector']['matchLabels'])
-                else:
-                    # These names/selectors are also checked against the pinned
-                    # chart renders during focused validation, without live API reads.
-                    self.assertIn(key, {('gitea', 'deployments', 'gitea')})
-            for obj in target['flux']:
-                self.assertIn(obj, flux)
-        self.assertIn('gitea-http.gitea.svc', endpoints['alert(gatus): internal/gitea']['url'])
-        self.assertIn('homepage.homepage.svc', endpoints['alert(gatus): internal/homepage']['url'])
-        self.assertIn('koito-web.koito.svc', endpoints['alert(gatus): internal/koito']['url'])
-        self.assertIn('pod-report.homepage.svc', endpoints['alert(gatus): cluster/kyverno-controller-health']['url'])
-        for title, fields in (('alert(gatus): cluster/kyverno-policy-assurance', ('kyvernoAssurance',)),
-                              ('alert(gatus): cluster/kyverno-controller-health', ('kyvernoControllers',))):
-            self.assertEqual(targets[title]['security_fields'], fields)
-            self.assertEqual(targets[title]['workloads'], ())
-            self.assertEqual(targets[title]['flux'], ())
-            self.assertTrue(endpoints[title]['url'].endswith('/security-reporting-health.json'))
-            for field in fields:
-                self.assertIn('[BODY].' + field + ' == healthy', endpoints[title]['conditions'])
-        for title, path in [('alert(gatus): internal/homepage', 'apps/homepage/service.yaml'),
-                            ('alert(gatus): internal/koito', 'apps/koito/service.yaml'),
-                            ('alert(gatus): internal/gitea-backup', 'apps/gitea/mirroring.yaml')]:
-            ns, resource, name, _ = targets[title]['workloads'][0]
-            services = list(yaml.safe_load_all((ROOT / path).read_text()))
-            service = next(obj for obj in services if obj['kind'] == 'Service'
-                           and obj['metadata']['name'] + '.' + ns + '.svc' in endpoints[title]['url'])
-            self.assertIn(service['metadata']['name'] + '.' + ns + '.svc', endpoints[title]['url'])
-            labels = workloads[(ns, resource, name)]['spec']['template']['metadata']['labels']
-            self.assertTrue(all(labels[key] == value for key, value in service['spec']['selector'].items()))
-
-    def test_rbac_exactly_covers_mapping_without_mutation_or_secret_access(self):
-        targets = self.sync_helper()['TARGETS']
-        docs = list(yaml.safe_load_all((ROOT / 'infra/observability/gatus-github-issue-sync-rbac.yaml').read_text()))
-        self.assertEqual({doc['kind'] for doc in docs}, {'ServiceAccount', 'Role', 'RoleBinding'})
-        roles = {doc['metadata']['namespace']: doc for doc in docs if doc['kind'] == 'Role'}
-        expected = {}
-        for target in targets.values():
-            for namespace, resource, name, _ in target['workloads']:
-                expected.setdefault((namespace, resource), set()).add(name)
-            for namespace, resource, name in target['flux']:
-                expected.setdefault((namespace, resource), set()).add(name)
-        actual = {}
-        for namespace, role in roles.items():
-            for rule in role['rules']:
-                if rule['resources'] == ['pods', 'events']:
-                    self.assertIn(namespace, {'gitea', 'homepage', 'koito'})
-                    self.assertEqual(rule['verbs'], ['list'])
-                    self.assertEqual(rule['apiGroups'], [''])
-                else:
-                    self.assertEqual(rule['verbs'], ['get'])
-                    self.assertEqual(len(rule['resources']), 1)
-                    actual[(namespace, rule['resources'][0])] = set(rule['resourceNames'])
-        self.assertEqual(actual, expected)
-        self.assertNotIn('kubescape', roles)
-        for binding in (doc for doc in docs if doc['kind'] == 'RoleBinding'):
-            self.assertEqual(binding['subjects'], [{'kind': 'ServiceAccount', 'name': 'gatus-github-issue-sync', 'namespace': 'monitoring'}])
-            self.assertEqual(binding['roleRef']['kind'], 'Role')
-        job = yaml.safe_load((ROOT / 'infra/observability/gatus-github-issue-sync-cronjob.yaml').read_text())
-        spec = job['spec']['jobTemplate']['spec']
-        self.assertLessEqual(spec['activeDeadlineSeconds'], 240)
-        self.assertEqual(spec['template']['spec']['serviceAccountName'], 'gatus-github-issue-sync')
-        self.assertTrue(spec['template']['spec']['automountServiceAccountToken'])
-
     def test_only_cluster_health_overrides_recovery_and_preserves_detection(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
         values = release['spec']['values']
@@ -174,7 +71,7 @@ class GatusAlertConfigTests(unittest.TestCase):
                     self.assertEqual(endpoint['alerts'], [{'type': 'github'}])
         self.assertEqual(config['storage'], {'type': 'sqlite', 'path': '/data/data.db'})
 
-    def test_security_policy_reporting_endpoint(self):
+    def test_kyverno_controller_health_endpoint(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
         endpoint, = [ep for ep in release['spec']['values']['config']['endpoints'] if ep['name'] == 'kyverno-controller-health']
         self.assertEqual(endpoint, {'name':'kyverno-controller-health','group':'cluster',
@@ -193,41 +90,10 @@ class GatusAlertConfigTests(unittest.TestCase):
     def test_retired_endpoints_absent(self):
         release = yaml.safe_load((ROOT / 'infra/observability/gatus-helmrelease.yaml').read_text())
         endpoints = {f"alert(gatus): {ep['group']}/{ep['name']}" for ep in release['spec']['values']['config']['endpoints']}
-        retired = self.sync_helper()['RETIRED_TITLES']
-        self.assertEqual(retired, {'alert(gatus): cluster/' + name for name in (
+        retired = {'alert(gatus): cluster/' + name for name in (
             'security-receiver-transport', 'kubescape-assessments', 'security-reporting',
-            'security-cve-reporting', 'security-receiver-capacity', 'security-policy-reporting')})
+            'security-cve-reporting', 'security-receiver-capacity', 'security-policy-reporting')}
         self.assertFalse(retired & endpoints)
-
-    def test_cronjob_policy_matches_native_recovery_and_available_history(self):
-        cronjob = yaml.safe_load((ROOT / 'infra/observability/gatus-github-issue-sync-cronjob.yaml').read_text())
-        pod = cronjob['spec']['jobTemplate']['spec']['template']['spec']
-        container = pod['containers'][0]
-        # The runtime command and mounted key must stay aligned with the
-        # standalone source; a valid ConfigMap with the wrong key cannot run.
-        self.assertEqual(container['command'], ['python', '/opt/gatus-github-issue-sync/sync.py'])
-        self.assertIn({'name': 'script', 'configMap': {'name': 'gatus-github-issue-sync', 'defaultMode': 0o555}},
-                      pod['volumes'])
-        kustomization = yaml.safe_load((ROOT / 'infra/observability/kustomization.yaml').read_text())
-        generator, = [item for item in kustomization['configMapGenerator']
-                      if item['name'] == 'gatus-github-issue-sync']
-        self.assertEqual(generator, {
-            'name': 'gatus-github-issue-sync', 'namespace': 'monitoring',
-            'files': ['sync.py=gatus-github-issue-sync.py'],
-            'options': {'disableNameSuffixHash': True, 'labels': {
-                'homelab.cooked.beer/component': 'gatus-alerting', 'homelab.cooked.beer/owner': 'sam'}},
-        })
-        env = {entry['name']: entry.get('value') for entry in container['env']}
-        self.assertEqual(env['SUCCESS_THRESHOLD'], '2')
-        self.assertEqual(env['MAX_RESULT_AGE_SECONDS'], '900')
-        self.assertEqual(env['CLUSTER_SUCCESS_THRESHOLD'], '20')
-        self.assertEqual(env['CLUSTER_RECOVERY_MIN_SECONDS'], str(19 * 60))
-        self.assertEqual(env['CLUSTER_MAX_SAMPLE_GAP_SECONDS'], '90')
-        self.assertEqual(env['CLUSTER_MAX_RESULT_AGE_SECONDS'], '120')
-        self.assertEqual(env['CLUSTER_MAX_HEALTH_AGE_SECONDS'], '300')
-        # v5.34.0's default SQLite status response contains the latest 100 results.
-        self.assertLessEqual(int(env['CLUSTER_SUCCESS_THRESHOLD']), 100)
-
 
 if __name__ == '__main__':
     unittest.main()

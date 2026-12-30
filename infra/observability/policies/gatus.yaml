@@ -10,12 +10,6 @@ spec:
       app.kubernetes.io/instance: gatus
       app.kubernetes.io/name: gatus
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            homelab.cooked.beer/component: gatus-alerting
-            io.cilium.k8s.policy.serviceaccount: gatus-github-issue-sync
-      toPorts:
-        - ports: [{port: "8080", protocol: TCP}]
     - fromEntities: [host]
       toPorts:
         - ports: [{port: "8080", protocol: TCP}]

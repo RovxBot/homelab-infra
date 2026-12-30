@@ -441,9 +441,8 @@ ShellCheck, actionlint, workflow yamllint and whitespace checks pass.
 ## Authorized production validation
 
 The operator must authorize the rollout and maintenance window separately.
-The Koito Recreate rollout briefly interrupts scrobbling. Updating pod-report
-and the issue-sync CronJob does not take Gitea down. Gitea's script is delivered
-by ConfigMap; its next scheduled backup uses the repaired version after merge.
+The Koito Recreate rollout briefly interrupts scrobbling. Gitea loads its backup
+script from a ConfigMap and uses the updated script on the next scheduled run.
 Coordinate that schedule with the approved outage window. If needed, use a
 separately reviewed suspend change before merging; do not silently suspend it.
 
@@ -474,20 +473,12 @@ separately reviewed suspend change before merging; do not silently suspend it.
    new tagged Restic snapshot and successful `restic check` output through the
    existing secured toolchain. Check success/failure markers without exposing
    archive credentials. `/backupz` must return 200; do not edit markers manually.
-5. Verify fresh `/health.json` categories and diagnostic identities. An existing
-   cluster incident receives one managed body block; unchanged detail creates
-   no additional update, and no duplicate issues are created. The sync never
-   creates issues (Gatus owns creation). It preserves existing creator filtering
-   and only closes each exact title using that endpoint's Gatus evidence.
-   Non-cluster endpoints still require two recent successes. Cluster closure
-   requires 20 consecutive successful samples spanning at least 19 minutes,
-   continuous one-minute sampling and a fresh direct health payload with all six
-   checks OK. Unavailable, stale, unknown or contradictory evidence leaves that
-   incident open. See [Gatus recovery policy](gatus-recovery.md) for exact gates,
-   configuration and the pinned-version validation procedure.
-6. Allow Gatus to close the original three incidents normally. Do not delete
-   failed Jobs or close issues to manufacture acceptance. A failed backup
-   marker survives until a successful verified capture even if a Job ages out.
+5. Verify fresh `/health.json` categories and diagnostic identities and inspect
+   the original endpoint's Gatus history. See [Gatus recovery policy](gatus-recovery.md)
+   for thresholds and incident disposition.
+6. Use native Gatus recovery for eligible incidents and retain any with missing
+   recovery evidence. A failed backup marker survives until a successful
+   verified capture even if a Job ages out.
 
 ## Failure handling and rollback
 

@@ -95,10 +95,8 @@ def build_config(mock_ip):
         }},
         "endpoints": endpoints,
     }
-    helper = yaml.safe_load((root / "infra/observability/gatus-github-issue-sync-cronjob.yaml").read_text())
-    mock = helper["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
-    if not re.fullmatch(r"python:[\w.\-]+@sha256:[a-f0-9]{64}", mock):
-        raise ValueError("Fixture helper must reuse a pinned Python image")
+    # Keep the qualified mock runtime pinned independently of cluster workloads.
+    mock = "python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b"
     return gatus, mock, isolated
 
 
