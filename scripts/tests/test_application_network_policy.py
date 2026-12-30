@@ -78,23 +78,61 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                          (f'{app}.{namespace}.svc.cluster.local', service_port))
         return service
 
-    def test_backends_accept_only_local_app_and_gatus_on_service_port(self):
+    def test_backends_accept_only_local_app_gatus_and_kubelet_on_service_port(self):
+        root = 'clusters/home/apps/backend-ingress'
+        rendered = subprocess.check_output(
+            ['kustomize', 'build', root], cwd=ROOT, text=True,
+        )
+        policies = {(doc['metadata']['namespace'], doc['metadata']['name']): doc
+                    for doc in yaml.safe_load_all(rendered)}
+        self.assertEqual(set(policies), {
+            (namespace, f'{name}-ingress')
+            for namespace, backends in BACKENDS.items() for name in backends
+        })
+        gatus = {'matchLabels': {
+            'io.kubernetes.pod.namespace': 'monitoring',
+            **GATUS['podSelector']['matchLabels'],
+        }}
         for namespace, backends in BACKENDS.items():
             app = FRONTENDS[namespace][0]
             for backend, port in backends.items():
                 with self.subTest(backend=backend):
                     component = backend.removeprefix(f'{namespace}-')
                     self.assert_service_contract(namespace, f'{component}.yaml', backend, backend, port, port)
-                    spec = self.policies[namespace][f'{backend}-ingress']
-                    expected = {
-                        'podSelector': {'matchLabels': {'app': backend}},
-                        'policyTypes': ['Ingress'],
-                        'ingress': [tcp_rule('from', port, pod_peer({'app': app}), GATUS)],
-                    }
-                    if backend != 'immich-machine-learning':
-                        expected['policyTypes'].append('Egress')
-                        expected['egress'] = []
-                    self.assertEqual(spec, expected)
+                    policy = policies[namespace, f'{backend}-ingress']
+                    self.assertEqual(policy['apiVersion'], 'cilium.io/v2')
+                    self.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
+                    to_ports = [{'ports': [{'port': str(port), 'protocol': 'TCP'}]}]
+                    self.assertEqual(policy['spec'], {
+                        'endpointSelector': {'matchLabels': {'app': backend}},
+                        'ingress': [
+                            {'fromEndpoints': [{'matchLabels': {'app': app}}, gatus],
+                             'toPorts': to_ports},
+                            {'fromEntities': ['host'], 'toPorts': to_ports},
+                        ],
+                    })
+
+    def test_backend_ingress_is_owned_separately_from_staged_frontends(self):
+        entrypoint, = documents('clusters/home/kustomization.yaml')
+        owner_path = 'apps/backend-ingress-kustomization.yaml'
+        self.assertIn(owner_path, entrypoint['resources'])
+        owner, = documents(f'clusters/home/{owner_path}')
+        self.assertEqual(owner['spec']['path'], './clusters/home/apps/backend-ingress')
+        self.assertTrue(owner['spec']['prune'])
+        self.assertCountEqual(owner['spec']['dependsOn'], [
+            {'name': 'cilium'}, {'name': 'apps-media'}, {'name': 'apps-invoiceninja'},
+        ])
+        for root, namespace in (('clusters/home/apps/media', 'immich'), ('apps/invoiceninja', 'invoiceninja')):
+            with self.subTest(root=root):
+                rendered = subprocess.check_output(
+                    ['kustomize', 'build', root, '--load-restrictor', 'LoadRestrictionsNone'],
+                    cwd=ROOT, text=True,
+                )
+                self.assertFalse(any(
+                    doc['kind'] in ('NetworkPolicy', 'CiliumNetworkPolicy')
+                    and doc['metadata'].get('namespace') == namespace
+                    for doc in yaml.safe_load_all(rendered)
+                ))
 
     def test_frontends_only_allow_documented_sources_to_http_target(self):
         for namespace, (app, filename, check, service_port, pod_port) in FRONTENDS.items():
@@ -189,11 +227,8 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                       template['spec']['containers'][0]['volumeMounts'])
 
     def test_only_reviewed_policies_are_included(self):
-        self.assertEqual(set(self.policies['immich']),
-                         {f'{name}-ingress' for name in BACKENDS['immich']} |
-                         {'immich-server', 'immich-external-egress'})
-        self.assertEqual(set(self.policies['invoiceninja']),
-                         {f'{name}-ingress' for name in BACKENDS['invoiceninja']} | {'invoiceninja-app'})
+        self.assertEqual(set(self.policies['immich']), {'immich-server', 'immich-external-egress'})
+        self.assertEqual(set(self.policies['invoiceninja']), {'invoiceninja-app'})
         for app in FRONTENDS:
             self.assertIn('networkpolicies.yaml',
                           documents(f'apps/{app}/kustomization.yaml')[0]['resources'])

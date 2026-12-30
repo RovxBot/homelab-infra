@@ -20,10 +20,10 @@ resources:
   - networkpolicies.yaml
 
 patches:
-  # #2350: stage these exact policies before the first default-mode rollout.
+  # #2350: the frontend remains staged pending integration qualification.
   - path: ../../ops/network-policy/transition/stage-networkpolicy.yaml
     target:
       group: networking.k8s.io
       version: v1
       kind: NetworkPolicy
-      name: ^(invoiceninja-app|invoiceninja-mysql-ingress|invoiceninja-redis-ingress)$
+      name: ^invoiceninja-app$
