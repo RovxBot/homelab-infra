@@ -19,8 +19,8 @@ spec:
       strategy: RollingUpdate
       revisionHistoryLimit: 2
     image:
-      tag: v5.34.0
-      sha: 3fff895e77d35ee62e898860f4613755bc2344127d93e3f326429d40270e2115
+      tag: v5.38.0
+      sha: 085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
     podLabels:
       homelab.cooked.beer/component: internal-health
     serviceAccount:
@@ -239,14 +239,13 @@ spec:
               failure-threshold: 3
               success-threshold: 20
               send-on-resolved: true
-        # Independent Kyverno reporting health; do not mark retired scanner checks recovered.
-        - name: security-policy-reporting
+        # Independent Kyverno controller health; retired publisher alerts are not recovered.
+        - name: kyverno-controller-health
           group: cluster
           url: http://pod-report.homepage.svc.cluster.local:80/security-reporting-health.json
           interval: 1m
           conditions:
             - "[STATUS] == 200"
-            - "[BODY].kyvernoPublisher == healthy"
             - "[BODY].kyvernoControllers == healthy"
           alerts:
             - type: github
@@ -300,6 +299,14 @@ spec:
           conditions:
             - "[STATUS] >= 200"
             - "[STATUS] < 300"
+          alerts:
+            - type: github
+        - name: music-assistant
+          group: internal
+          url: tcp://music-assistant.music-assistant.svc.cluster.local:8095
+          interval: 1m
+          conditions:
+            - "[CONNECTED] == true"
           alerts:
             - type: github
         - name: invoice-ninja
@@ -448,7 +455,7 @@ spec:
             - type: github
         - name: wotlk-authserver
           group: internal
-          url: tcp://192.168.1.197:3724
+          url: tcp://10.70.60.17:3724
           interval: 1m
           conditions:
             - "[CONNECTED] == true"
@@ -456,7 +463,7 @@ spec:
             - type: github
         - name: wotlk-worldserver
           group: internal
-          url: tcp://192.168.1.47:8085
+          url: tcp://10.70.60.14:8085
           interval: 1m
           conditions:
             - "[CONNECTED] == true"

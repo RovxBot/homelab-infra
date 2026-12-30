@@ -1,0 +1,147 @@
+# Installed by kyverno-policies (a revision-gated dependency of MetalLB)
+# before the namespace can use privileged PSA enforcement. Audit/warn remain
+# restricted. No other namespace or workload receives the exception.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: metallb-pods
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers, pods/resize]
+  matchConditions:
+    - name: metallb-only
+      expression: request.namespace == 'metallb-system'
+  variables:
+    - name: pod
+      expression: object.spec
+    - name: speaker
+      expression: variables.pod.serviceAccountName == 'metallb-speaker'
+    - name: sec
+      expression: variables.pod.securityContext
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+  validations:
+    - message: MetalLB Pods require the approved controller identity; direct or debug Pods are denied.
+      expression: >-
+        request.?subResource.orValue('') == '' &&
+        variables.labels[?'homelab.cooked.beer/owner'].orValue('') == 'platform' &&
+        variables.labels[?'app.kubernetes.io/name'].orValue('') == 'metallb' &&
+        variables.labels[?'app.kubernetes.io/instance'].orValue('') == 'metallb' &&
+        variables.labels[?'app.kubernetes.io/component'].orValue('') == (variables.speaker ? 'speaker' : 'controller') &&
+        variables.pod.serviceAccountName in ['metallb-speaker', 'metallb-controller'] &&
+        variables.owners.size() == 1 &&
+        variables.owners.all(o, o.apiVersion == 'apps/v1' && o.uid != '' &&
+          o.?controller.orValue(false) && o.?blockOwnerDeletion.orValue(false) &&
+          (variables.speaker ? o.kind == 'DaemonSet' && o.name == 'metallb-speaker' :
+            o.kind == 'ReplicaSet' && o.name.startsWith('metallb-controller-'))) &&
+        (request.operation == 'CREATE' ?
+          request.userInfo.username == (variables.speaker ?
+            'system:serviceaccount:kube-system:daemon-set-controller' :
+            'system:serviceaccount:kube-system:replicaset-controller') :
+          oldObject != null && variables.owners == oldObject.metadata.?ownerReferences.orValue([]))
+    - message: Only the native speaker may use host networking; no host PID, IPC, files, sidecars or unsafe kernel settings.
+      expression: >-
+        variables.pod.?hostNetwork.orValue(false) == variables.speaker &&
+        !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false) &&
+        !variables.pod.?shareProcessNamespace.orValue(false) &&
+        variables.pod.?os.?name.orValue('linux') == 'linux' &&
+        variables.pod.?initContainers.orValue([]).size() == 0 &&
+        variables.pod.?ephemeralContainers.orValue([]).size() == 0 &&
+        variables.pod.containers.size() == 1 &&
+        variables.sec.?seccompProfile.?type.orValue('') == 'RuntimeDefault' &&
+        variables.sec.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+        !has(variables.sec.seLinuxOptions) && !has(variables.sec.windowsOptions) &&
+        variables.sec.?sysctls.orValue([]).size() == 0 &&
+        object.metadata.?annotations.orValue({}).all(a,
+          !a.startsWith('container.apparmor.security.beta.kubernetes.io/') &&
+          !a.startsWith('container.seccomp.security.alpha.kubernetes.io/') &&
+          a != 'seccomp.security.alpha.kubernetes.io/pod') &&
+        (variables.speaker ?
+          variables.sec.?runAsUser.orValue(-1) == 0 &&
+          variables.sec.?runAsGroup.orValue(-1) == 0 &&
+          !variables.sec.?runAsNonRoot.orValue(true) :
+          variables.sec.?runAsNonRoot.orValue(false) && variables.sec.?runAsUser.orValue(-1) == 65534)
+    - message: MetalLB containers must retain the reviewed image, command, capability, probe and runtime contract.
+      expression: >-
+        variables.pod.containers.all(c,
+          c.name == (variables.speaker ? 'speaker' : 'controller') &&
+          c.image == (variables.speaker ?
+            'quay.io/metallb/speaker:v0.16.1@sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc' :
+            'quay.io/metallb/controller:v0.16.1@sha256:f51ab515de9ccd20dc3dccb093e48df8adddac019326c456f449e55ba91b6420') &&
+          c.?command.orValue([]).size() == 0 && !has(c.lifecycle) &&
+          c.?args.orValue([]) == (variables.speaker ?
+            ['--port=9120', '--log-level=info', '--lb-class=metallb.io/metallb'] :
+            ['--port=9120', '--log-level=info', '--lb-class=metallb.io/metallb', '--webhook-mode=enabled']) &&
+          c.?envFrom.orValue([]).size() == 0 &&
+          c.?env.orValue([]).all(e,
+            (e.name == 'METALLB_POD_NAME' && e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'metadata.name') ||
+            (variables.speaker && (
+              (e.name == 'METALLB_NODE_NAME' && e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'spec.nodeName') ||
+              (e.name == 'METALLB_HOST' && e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'status.hostIP') ||
+              (e.name == 'METALLB_ML_BIND_ADDR' && e.?valueFrom.?fieldRef.?fieldPath.orValue('') == 'status.podIP') ||
+              (e.name == 'METALLB_ML_LABELS' && e.?value.orValue('') == 'app.kubernetes.io/name=metallb,app.kubernetes.io/component=speaker') ||
+              (e.name == 'METALLB_ML_BIND_PORT' && e.?value.orValue('') == '7946') ||
+              (e.name == 'METALLB_ML_SECRET_KEY_PATH' && e.?value.orValue('') == '/etc/ml_secret_key'))) ||
+            (!variables.speaker && (
+              (e.name == 'METALLB_ML_SECRET_NAME' && e.?value.orValue('') == 'metallb-memberlist') ||
+              (e.name == 'METALLB_DEPLOYMENT' && e.?value.orValue('') == 'metallb-controller')))) &&
+          !c.securityContext.?privileged.orValue(false) &&
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.securityContext.?readOnlyRootFilesystem.orValue(false) &&
+          c.securityContext.?runAsUser.orValue(variables.speaker ? 0 : 65534) == (variables.speaker ? 0 : 65534) &&
+          c.securityContext.?runAsNonRoot.orValue(!variables.speaker) == !variables.speaker &&
+          c.securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          c.securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          c.securityContext.?procMount.orValue('Default') == 'Default' &&
+          !has(c.securityContext.seLinuxOptions) && !has(c.securityContext.windowsOptions) &&
+          c.securityContext.capabilities.drop == ['ALL'] &&
+          c.securityContext.capabilities.?add.orValue([]) == (variables.speaker ? ['NET_RAW'] : []) &&
+          c.?ports.orValue([]).all(p,
+            p.containerPort in (variables.speaker ? [9120, 7946] : [9120, 9443]) &&
+            p.?hostIP.orValue('') == '' &&
+            (p.?hostPort.orValue(0) == 0 || (variables.speaker && p.hostPort == p.containerPort))) &&
+          has(c.livenessProbe.httpGet) && has(c.readinessProbe.httpGet) &&
+          !has(c.startupProbe) &&
+          [c.livenessProbe.httpGet, c.readinessProbe.httpGet].all(h,
+            h.port == 17472 && h.path in ['/healthz', '/readyz'] &&
+            h.?host.orValue('') == (variables.speaker ? '127.0.0.1' : '')) &&
+          c.?volumeDevices.orValue([]).size() == 0 &&
+          c.?volumeMounts.orValue([]).all(m,
+            m.?mountPropagation.orValue('None') == 'None' &&
+            m.?subPath.orValue('') == '' && m.?subPathExpr.orValue('') == '' &&
+            (m.name.startsWith('kube-api-access-') && m.mountPath == '/var/run/secrets/kubernetes.io/serviceaccount' ||
+             (variables.speaker ?
+               (m.name == 'memberlist' && m.mountPath == '/etc/ml_secret_key') ||
+               (m.name == 'metallb-excludel2' && m.mountPath == '/etc/metallb') ||
+               (m.name == 'memberlist-config' && m.mountPath == '/etc/metallb/memberlist') :
+               m.name == 'cert' && m.mountPath == '/tmp/k8s-webhook-server/serving-certs'))))
+    - message: Only reviewed chart Secret/ConfigMap volumes and the Kubernetes API token projection are allowed.
+      expression: >-
+        variables.pod.?volumes.orValue([]).all(v,
+          (v.name.startsWith('kube-api-access-') && has(v.projected) &&
+            v.projected.sources.all(s, has(s.serviceAccountToken) ||
+              (has(s.configMap) && s.configMap.name == 'kube-root-ca.crt') || has(s.downwardAPI))) ||
+          (variables.speaker ?
+            (v.name == 'memberlist' && has(v.secret) && v.secret.secretName == 'metallb-memberlist') ||
+            (v.name == 'metallb-excludel2' && has(v.configMap) && v.configMap.name == 'metallb-excludel2') ||
+            (v.name == 'memberlist-config' && has(v.configMap) && v.configMap.name == 'metallb-memberlist-config') :
+            v.name == 'cert' && has(v.secret) && v.secret.secretName == 'metallb-webhook-cert'))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: metallb-pods
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  policyName: metallb-pods
+  validationActions: [Deny]

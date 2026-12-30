@@ -5,7 +5,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 12h
-  url: https://raw.githubusercontent.com/stackrox/helm-charts/7423ec42c6f0fe0751045d84300c7a0b326df277/opensource/
+  url: https://raw.githubusercontent.com/stackrox/helm-charts/c3fdf0d1441ee2ac00f381c4ffb1f927f1c0f6bc/opensource/
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
@@ -21,7 +21,7 @@ spec:
   chart:
     spec:
       chart: stackrox-operator
-      version: 5.0.1
+      version: 5.0.2
       sourceRef:
         kind: HelmRepository
         name: stackrox
@@ -32,7 +32,7 @@ spec:
       keep: true
     manager:
       image:
-        repository: quay.io/stackrox-io/stackrox-operator@sha256:c934a8d88170bc77d840fb7416019ccad88e09ccd99c63cbde4919944a5a7c24
+        repository: quay.io/stackrox-io/stackrox-operator@sha256:f7af061575b4145b8b7a669ad7ff101ab09abe728bceb5b7887821eb502c8725
       pod:
         labels:
           homelab.cooked.beer/owner: platform
@@ -46,11 +46,11 @@ spec:
       envOverrides:
         CENTRAL_LABEL_SELECTOR: homelab.cooked.beer/stackrox=home
         SECURED_CLUSTER_LABEL_SELECTOR: homelab.cooked.beer/stackrox=home
-        RELATED_IMAGE_MAIN: quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05
-        RELATED_IMAGE_CENTRAL_DB: quay.io/stackrox-io/central-db@sha256:65bd68a02e0553a9b176d5c5c50e45ca85dead7c74320b32249e7ee9efc6ffcc
-        RELATED_IMAGE_SCANNER_V4: quay.io/stackrox-io/scanner-v4@sha256:97261890e9804848e7aa128b883fccef8db50dcd4a9da28204e22ebb9f46cb99
-        RELATED_IMAGE_SCANNER_V4_DB: quay.io/stackrox-io/scanner-v4-db@sha256:9ad8699604e29c2fd2f8fa05b8098efa666cf849661768df1080f248db832906
-        RELATED_IMAGE_COLLECTOR: quay.io/stackrox-io/collector@sha256:c08f20db3cf944ce9bf79e82b9670bacc5cc27731de60eed7f17538dcd736fd3
+        RELATED_IMAGE_MAIN: quay.io/stackrox-io/main@sha256:364e8cfa5d6215f2b458138ecd2ea7b9e66844cfc2bb7e04af2c31bf2aa1a824
+        RELATED_IMAGE_CENTRAL_DB: quay.io/stackrox-io/central-db@sha256:eae561c26255f3cdad4248aa674d91477dc17738ab928c6fb42a37d2d9b33d98
+        RELATED_IMAGE_SCANNER_V4: quay.io/stackrox-io/scanner-v4@sha256:fd474c30aa4b1eb20d7a0596a5f81cb838cc4086f81a927ad6ca4a1d9cebad27
+        RELATED_IMAGE_SCANNER_V4_DB: quay.io/stackrox-io/scanner-v4-db@sha256:7dc981dcc5ca68ebeb4c4cb978451cefefe9bfd432a946a3da14f3534b0816b6
+        RELATED_IMAGE_COLLECTOR: quay.io/stackrox-io/collector@sha256:ed8a8d411a95a62c7423fece7d51d7edfe76fd22bf1da5f23e95bbf99f29af43
   # Replace the upstream wildcard ClusterRole. The controller caches resources
   # across namespaces. Ordinary Helm writes are bound separately in stackrox.
   postRenderers:

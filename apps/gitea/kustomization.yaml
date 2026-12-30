@@ -17,18 +17,12 @@ resources:
   - egress.yaml
   - mirroring.yaml
   - backups.yaml
-  - synchronization.yaml
   - ../../secrets/gitea.enc.yaml
   - ../../secrets/gitea-admin.enc.yaml
   - ../../secrets/gitea-entra.enc.yaml
   - ../../secrets/gitea-mirror.enc.yaml
   - ../../secrets/gitea-backup.enc.yaml
 configMapGenerator:
-  - name: gitea-synchronization
-    files:
-      - synchronize.py=../../ops/gitea/synchronize.py
-      - discussions.py=../../ops/gitea/discussions.py
-      - protected-repositories.json=../../ops/gitea/protected-repositories.json
   - name: gitea-database-init
     files:
       - 01-gitea.sh=../../ops/gitea/database-init.sh
@@ -36,8 +30,6 @@ configMapGenerator:
     files:
       - protect.py=../../ops/gitea/protect.py
       - protected-repositories.json=../../ops/gitea/protected-repositories.json
-  - name: gitea-mirror-config
-    envs: [mirror.env]
   - name: gitea-backup-scripts
     files:
       - backup.sh=../../ops/gitea/backup.sh
@@ -56,4 +48,4 @@ patches:
       group: networking.k8s.io
       version: v1
       kind: NetworkPolicy
-      name: ^(gitea-database|gitea-external-egress|gitea-ingress|gitea-mcp-ingress|gitea-protection-egress|gitea-selective-sync-mirror-egress|gitea-server-and-backup-database-egress|gitea-server-http-egress)$
+      name: ^(gitea-database|gitea-external-egress|gitea-ingress|gitea-mcp-ingress|gitea-protection-egress|gitea-server-and-backup-database-egress|gitea-server-http-egress)$

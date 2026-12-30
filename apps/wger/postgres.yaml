@@ -27,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:15.19-alpine3.24@sha256:eab009ce9447a891d9482702d370bbf132c18563bb87cfdcc2b815c6d3b0372f
+          image: postgres:15.20-alpine3.24@sha256:8f2be9a53c1d8ac9b05479dfd67b7e9fcf50c121994507b010049dd17d56d7cb
           imagePullPolicy: IfNotPresent
           args:
             - postgres

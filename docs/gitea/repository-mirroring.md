@@ -1,5 +1,10 @@
 # Protected repositories
 
+**Historical only — retired 30 December 2026.** The owner no longer mirrors
+repositories. The selective-sync schedule and console are removed from
+active GitOps. Do not execute the sync or port-forward procedures below.
+Local repositories and cold backups remain authoritative.
+
 **Historical GitHub-primary procedure.** Since 10 November 2026,
 `github-dr/wowdecomp` is the writable Gitea primary, `wowdecomp15595` is a frozen
 reference and upstream imports are stopped. The mirroring roles and manual sync

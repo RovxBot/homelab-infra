@@ -592,6 +592,7 @@ jobs:
           '
 
   update-manifests-pr:
+    if: ${{ inputs.build_scope != 'tools' }}
     runs-on: ubuntu-latest
     needs:
       - build
@@ -632,12 +633,6 @@ jobs:
             sed -i -E "s#(ghcr\.io/.*/azerothcore-wotlk:)db-import-[A-Za-z0-9._-]+#\1${db_import_tag}#g" apps/wotlk/worldserver-deployment.yaml
           fi
 
-          if [[ "$scope" == "all" || "$scope" == "tools" ]]; then
-            tools_tag="tools-${REF_TAG}-${IMAGE_SUFFIX}"
-            sed -i -E "s#(ghcr\.io/.*/azerothcore-wotlk:)tools-[A-Za-z0-9._-]+#\1${tools_tag}#g" apps/wotlk/client-extract-cronjob.yaml
-            sed -i -E "s#(ghcr\.io/.*/azerothcore-wotlk:)tools-[A-Za-z0-9._-]+#\1${tools_tag}#g" apps/wotlk/client-extract-mmaps-cronjob.yaml
-          fi
-
       - name: Create pull request
         shell: bash
         run: |
@@ -661,7 +656,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin "${branch}" || true
           git checkout -B "${branch}"
-          git add apps/wotlk/authserver-deployment.yaml apps/wotlk/worldserver-deployment.yaml apps/wotlk/client-extract-cronjob.yaml apps/wotlk/client-extract-mmaps-cronjob.yaml
+          git add apps/wotlk/authserver-deployment.yaml apps/wotlk/worldserver-deployment.yaml
           git commit -m "${title}"
           git push --force-with-lease --set-upstream origin "${branch}"
 

@@ -29,8 +29,7 @@ SCHEMAS = ["acore_auth", "acore_characters", "acore_playerbots", "acore_world"]
 SYSTEM = {"mysql", "sys", "information_schema", "performance_schema"}
 IN_APP = " IN (" + ",".join(map(repr, SCHEMAS)) + ")"
 WRITERS = {"grimguzzler-registration", "wotlk-authserver", "wotlk-worldserver"}
-SCHEDULES = {"wotlk-weekly-restart", "wotlk-client-extract", "wotlk-client-extract-mmaps",
-             "wotlk-realm-upsert", "wotlk-ahbot-cleanup", "wotlk-db-bootstrap"}
+SCHEDULES = {"wotlk-weekly-restart"}
 BACKUPS = {"longhorn-weekly-system-backup", "longhorn-latest-backup-retention"}
 DUMP = ["mysqldump", "--no-defaults", "--protocol=socket", "-uroot", "--quick",
         "--lock-all-tables", "--set-gtid-purged=OFF", "--hex-blob", "--routines",
@@ -72,6 +71,29 @@ def run(cmd, data=None):
 
 def name(obj):
     return obj["metadata"]["name"]
+
+
+def endpoint_slice_entries(get):
+    response = get("endpointslices")
+    require(isinstance(response, dict) and isinstance(response.get("items"), list),
+            "malformed EndpointSlice list")
+    for endpoint_slice in response["items"]:
+        require(isinstance(endpoint_slice, dict) and "endpoints" in endpoint_slice,
+                "missing or malformed EndpointSlice endpoints")
+        endpoints = endpoint_slice["endpoints"]
+        if endpoints is None:
+            continue
+        require(isinstance(endpoints, list), "malformed EndpointSlice endpoints")
+        for endpoint in endpoints:
+            require(isinstance(endpoint, dict), "malformed EndpointSlice endpoint")
+            addresses = endpoint.get("addresses")
+            ref = endpoint.get("targetRef", {})
+            require(isinstance(addresses, list) and addresses
+                    and all(isinstance(address, str) and address for address in addresses)
+                    and isinstance(ref, dict)
+                    and all(isinstance(ref[key], str) for key in ("name", "uid") if key in ref),
+                    "malformed EndpointSlice addresses or targetRef")
+            yield endpoint_slice, endpoint
 
 
 def controller(obj, kind):
@@ -245,13 +267,12 @@ def workloads(get, strict):
             and policy["ingressDeny"] == [{"fromEntities": ["all"]}]
             and policy["egressDeny"] == [{"toEntities": ["all"]}], "isolation policy changed")
     production = set()
-    for sl in get("endpointslices")["items"]:
-        for ep in sl["endpoints"]:
-            ref = ep.get("targetRef", {})
-            require(ref.get("name") != name(dst) and dst["status"]["podIP"] not in ep["addresses"],
-                    "staging endpoint exposed")
-            if sl["metadata"]["labels"]["kubernetes.io/service-name"] == "wotlk-mariadb":
-                production.add(ref["name"])
+    for sl, ep in endpoint_slice_entries(get):
+        ref = ep.get("targetRef", {})
+        require(ref.get("name") != name(dst) and dst["status"]["podIP"] not in ep["addresses"],
+                "staging endpoint exposed")
+        if sl["metadata"]["labels"]["kubernetes.io/service-name"] == "wotlk-mariadb":
+            production.add(ref["name"])
     require(production == {SOURCE}, "unexpected production endpoints")
     schedules = {name(c): c["spec"].get("suspend", False) for c in get("cronjobs")["items"]}
     require(set(schedules) == SCHEDULES, "schedule inventory changed")

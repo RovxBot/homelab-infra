@@ -1,0 +1,12 @@
+# Independent source artifact for outage qualification; the public repository
+# is fetched anonymously, without a Secret or new token.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: tuppr
+  namespace: flux-system
+spec:
+  interval: 10m
+  url: https://github.com/RovxBot/homelab-infra.git
+  ref:
+    branch: main

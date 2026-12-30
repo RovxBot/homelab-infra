@@ -44,6 +44,15 @@ The optional `wireguard_peer_config` is stored in the encrypted
 `wireguard-peer-config.enc.yaml` file. Do not place the configuration or its
 private keys in `terraform.tfvars` or normal Terraform Cloud variables.
 
+The SOPS materializer and first-boot helper preserve the independent admin
+peer and reconcile the cluster peer's VLAN60 backend /32s alongside the
+legacy /32s. See the [edge runbook](ops/wireguard/README.md) for the exact
+routes and acceptance gate. The ciphertext is unchanged; no live secret or
+WireGuard interface is modified. Do not replace the VPS to deliver source
+changes. The existing `metadata["user_data"]` lifecycle ignore remains in
+force; restore the separate admin-peer systemd drop-in as part of any future
+intentional recovery.
+
 For a local plan:
 
 ```bash

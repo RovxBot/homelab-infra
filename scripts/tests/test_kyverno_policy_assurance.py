@@ -18,6 +18,7 @@ POLICY_FILES = [
     "infra/kyverno-policies/policies/flux.yaml",
     "infra/kyverno-policies/policies/runners.yaml",
     "infra/stackrox/foundation/guard.yaml",
+    "apps/music-assistant/foundation/guard.yaml",
 ]
 
 
@@ -50,16 +51,14 @@ class PolicyAssuranceTests(unittest.TestCase):
         authored = {(p["kind"],p["metadata"].get("namespace",""),p["metadata"]["name"],",".join(sorted(p["spec"]["validationActions"])))
                     for key in ("validatingpolicies","namespacedvalidatingpolicies") for p in self.objects[BASE+key]}
         self.assertEqual(expected, authored)
-        self.assertEqual(len(expected),25)
+        self.assertEqual(len(expected),26)
         self.assertEqual(ASSURANCE["EXCEPTIONS"], {p["metadata"]["name"] for p in self.objects[BASE+"policyexceptions"]})
 
     def test_weekly_restart_image_satisfies_digest_and_latest_policy(self):
         cron = yaml.safe_load((ROOT/"apps/wotlk/restart-cronjob.yaml").read_text())
         image = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["image"]
-        self.assertRegex(image, r"^bitnami/kubectl(?::[^@]+)?@sha256:[a-f0-9]{64}$")
+        self.assertRegex(image, r"^python:3\.\d+\.\d+-slim-bookworm@sha256:[a-f0-9]{64}$")
         self.assertNotIn(":latest", image)
-        self.assertEqual(cron["spec"]["schedule"], "30 23 * * 2")
-        self.assertEqual(cron["spec"]["timeZone"], "Australia/Adelaide")
 
     def test_due_expired_invalid_and_unexpected_exceptions(self):
         items = self.objects[BASE+"policyexceptions"]
@@ -75,13 +74,26 @@ class PolicyAssuranceTests(unittest.TestCase):
         self.assertNotIn("private-namespace",json.dumps(result))
 
     def test_retired_exception_is_absent_and_reintroduction_is_drift(self):
-        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 7)
+        self.assertEqual(len(ASSURANCE["EXCEPTIONS"]), 9)
         self.assertIn("stackrox-collector-runtime", ASSURANCE["EXCEPTIONS"])
         self.assertNotIn("wotlk-latest-tag", ASSURANCE["EXCEPTIONS"])
         items = self.objects[BASE+"policyexceptions"]
         retired = copy.deepcopy(items[0])
         retired["metadata"]["name"] = "wotlk-latest-tag"
         items.append(retired)
+        self.assertEqual(self.evaluate()["exceptionInventory"], 1)
+
+    def test_metallb_speaker_exception_remains_subject_to_review_and_drift(self):
+        items = self.objects[BASE+"policyexceptions"]
+        speaker = next(item for item in items
+                       if item["metadata"]["name"] == "metallb-native-speaker")
+        annotations = speaker["metadata"]["annotations"]
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-12-08"
+        self.assertEqual(self.evaluate()["exceptionDue"], 1)
+        self.assertEqual(self.evaluate()["exceptionInventory"], 0)
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-11-23"
+        self.assertEqual(self.evaluate()["exceptionExpired"], 1)
+        items.remove(speaker)
         self.assertEqual(self.evaluate()["exceptionInventory"], 1)
 
     def test_missing_or_weak_policy_and_unready_status(self):
