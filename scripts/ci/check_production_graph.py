@@ -59,7 +59,6 @@ RETIRED_MCP_POLICIES = {
 ISOLATED_ROOTS = {
     'clusters/home/apps/dashboard-security/policies',
     'clusters/home/apps/home-automation/policies',
-    'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',
     'clusters/home/flux-system/policies',
     'infra/backups/connectivity',

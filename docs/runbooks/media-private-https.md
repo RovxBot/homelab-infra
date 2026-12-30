@@ -22,7 +22,8 @@ changes. Certificate Transparency exposes the names, not the endpoint addresses.
   needed for these cluster-only consumers. The proxy policy permits only the
   application callers in the table and existing Homepage/Gatus identities.
   The [workload ingress rollout](networkpolicy-rollout.md#media-and-immich-frontend-ingress)
-  covers the receiving applications. Egress candidates remain staged.
+  covers the receiving applications and the proposed egress restrictions for
+  their callers.
 - No Cilium/kube-proxy, NAS, Flux suspension, Tuppr, CronJob or public tunnel changes.
 
 | Private hostname | Service target | Backend | Approved app callers |
@@ -82,8 +83,9 @@ intact. Consumer DNS opt-in is a separate reviewed change.
    Add internal TLS monitoring separately; retain existing public monitoring.
 6. Follow the [frontend ingress acceptance](networkpolicy-rollout.md#frontend-acceptance-and-rollback)
    for the exact proxy-to-backend paths. Qualify consumer-to-proxy/DNS egress,
-   public HTTPS, AniDB TCP 9001 and NNTP TLS TCP 563 before enrolling the
-   staged egress policies. Verify existing public routes and storage workflows.
+   public HTTPS, AniDB TCP 9001 and NNTP TLS TCP 563 during the
+   [egress rollout](networkpolicy-rollout.md#activation-and-verdict-checks).
+   Verify existing public routes and storage workflows.
 7. Rollback: revert the consumer URL/DNS changes first, confirm previous
    internal and public paths, then revert the new production Flux enrollment
    and aliases after approval. Retain certificate credentials until explicitly

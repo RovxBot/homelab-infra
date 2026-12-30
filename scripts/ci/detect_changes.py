@@ -200,6 +200,7 @@ def script_test_patterns(paths: list[str], *, full: bool,
          'clusters/home/apps/apps-kustomization.yaml', 'clusters/home/apps/immich-policies-kustomization.yaml',
          'clusters/home/apps/media-frontend-ingress-kustomization.yaml',
          'clusters/home/apps/backend-ingress/', 'clusters/home/apps/backend-ingress-kustomization.yaml',
+         'clusters/home/apps/workload-policies/', 'clusters/home/apps/workload-policies-kustomization.yaml',
          'clusters/home/apps/home-automation/', 'clusters/home/apps/wotlk/',
          'clusters/home/apps/wotlk-kustomization.yaml',
          'clusters/home/apps/media/', 'clusters/home/apps/arr/', 'clusters/home/apps/arr-kustomization.yaml'):

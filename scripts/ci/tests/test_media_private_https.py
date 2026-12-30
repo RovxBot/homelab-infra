@@ -146,28 +146,37 @@ class MediaPrivateHTTPS(unittest.TestCase):
         # SABnzbd is a destination, not a DNS consumer; all three download clients
         # already have exactly scoped access to its HTTPS listener.
         self.assertEqual(APPS["sabnzbd"][3], {"radarr", "sonarr", "prowlarr"})
-        candidate = ROOT / "clusters/home/apps/media/policies"
-        resources = docs(candidate / "private-https-connectivity.yaml")
-        self.assertEqual(len(resources), len(consumers))
-        root, = docs(candidate / "kustomization.yaml")
-        self.assertIn("private-https-connectivity.yaml", root["resources"])
-        for backend in consumers:
-            policy, = [p for p in resources if p["metadata"]["name"] == backend + "-private-https-candidate"]
+        policy_root = ROOT / "clusters/home/apps/workload-policies"
+        resources = docs(policy_root / "media-egress.yaml")
+        root, = docs(policy_root / "kustomization.yaml")
+        self.assertIn("media-egress.yaml", root["resources"])
+        proxy = {"io.kubernetes.pod.namespace": "media", "app": "media-private-https",
+                 "io.cilium.k8s.policy.serviceaccount": "media-private-https"}
+        resolver = {"io.kubernetes.pod.namespace": "internal-dns", "app.kubernetes.io/name": "internal-dns",
+                    "io.cilium.k8s.policy.serviceaccount": "internal-dns"}
+        for policy in resources:
             self.assertEqual(policy["metadata"]["namespace"], "media")
             spec = policy["spec"]
             self.assertEqual(set(spec), {"endpointSelector", "egress"})
-            self.assertEqual(spec["endpointSelector"]["matchLabels"],
-                {"app": backend, "io.cilium.k8s.policy.serviceaccount": "default"})
-            targets = {str(listener) for _, (_, _, listener, callers) in APPS.items() if backend in callers}
-            egress, dns = spec["egress"]
-            self.assertEqual({x["port"] for x in egress["toPorts"][0]["ports"]}, targets)
-            self.assertEqual(egress["toEndpoints"], [{"matchLabels": {
-                "io.kubernetes.pod.namespace": "media", "app": "media-private-https",
-                "io.cilium.k8s.policy.serviceaccount": "media-private-https"}}])
+            app = spec["endpointSelector"]["matchLabels"]["app"]
+            self.assertEqual(policy["metadata"]["name"], app + "-egress")
+            proxy_rules = [rule for rule in spec["egress"]
+                           if {"matchLabels": proxy} in rule.get("toEndpoints", [])]
+            dns_rules = [rule for rule in spec["egress"]
+                         if {"matchLabels": resolver} in rule.get("toEndpoints", [])]
+            if app not in consumers:
+                self.assertEqual(proxy_rules, [])
+                self.assertEqual(dns_rules, [])
+                continue
+            egress, = proxy_rules
+            dns, = dns_rules
+            targets = {str(listener) for _, (_, _, listener, callers) in APPS.items() if app in callers}
+            self.assertCountEqual(egress["toPorts"][0]["ports"],
+                                  [{"port": port, "protocol": "TCP"} for port in targets])
+            self.assertEqual(egress["toEndpoints"], [{"matchLabels": proxy}])
             self.assertEqual(dns["toPorts"][0]["ports"], [{"port": "53", "protocol": "UDP"},
                 {"port": "53", "protocol": "TCP"}])
-            self.assertEqual(dns["toEndpoints"], [{"matchLabels": {"io.kubernetes.pod.namespace": "internal-dns",
-                "app.kubernetes.io/name": "internal-dns", "io.cilium.k8s.policy.serviceaccount": "internal-dns"}}])
+            self.assertEqual(dns["toEndpoints"], [{"matchLabels": resolver}])
 
     def test_flux_gates(self):
         certs, proxy = docs(BUNDLE / "flux/kustomizations.yaml")

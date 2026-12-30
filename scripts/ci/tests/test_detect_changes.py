@@ -70,7 +70,7 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(json.loads(checks['script_tests']), patterns)
 
     def test_application_policy_contract_sources_select_its_test(self):
-        for path in ('apps/immich/server.yaml', 'apps/invoiceninja/networkpolicies.yaml',
+        for path in ('apps/immich/server.yaml', 'clusters/home/apps/workload-policies/invoiceninja.yaml',
                      'apps/koito/networkpolicies.yaml', 'apps/memos/networkpolicies.yaml',
                      'apps/stirling-pdf/networkpolicies.yaml', 'apps/wger/networkpolicies.yaml',
                      'infra/backups/restic-immich-photos.yaml',
@@ -84,9 +84,9 @@ class CheckSelectionTests(unittest.TestCase):
 
     def test_media_policy_contract_sources_select_application_policy_tests(self):
         for path in (
-                'clusters/home/apps/media/policies/networkpolicies.yaml',
-                'clusters/home/apps/media/policies/nodeport-forwarding.yaml',
-                'clusters/home/apps/media/policies/kustomization.yaml',
+                'clusters/home/apps/workload-policies/media-egress.yaml',
+                'clusters/home/apps/workload-policies-kustomization.yaml',
+                'clusters/home/apps/workload-policies/kustomization.yaml',
                 'clusters/home/apps/arr/kustomization.yaml',
                 'clusters/home/apps/arr-kustomization.yaml',
                 'apps/jellyfin/deployment.yaml', 'apps/jellyseerr/service.yaml',
