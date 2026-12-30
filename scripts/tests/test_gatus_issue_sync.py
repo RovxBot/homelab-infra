@@ -496,12 +496,12 @@ class GatusIssueTests(unittest.TestCase):
                 self.assertEqual(self.reads, [])
 
     def test_security_health_diagnostics_are_field_allowlisted_and_shared(self):
-        names = ('security-cve-reporting', 'kyverno-policy-assurance', 'security-policy-reporting')
+        names = ('security-cve-reporting', 'kyverno-policy-assurance', 'kyverno-controller-health', 'security-policy-reporting')
         issues = [dict(self.issue, title='alert(gatus): cluster/'+name, url='github/issues/'+name)
                   for name in names]
         endpoints = [{'name':name, 'group':'cluster', 'results':[]} for name in names]
         health = {'observedAt':self.now.isoformat(), 'cvePublisher':'retired',
-                  'kyvernoAssurance':'failed', 'kyvernoPublisher':'healthy',
+                  'kyvernoAssurance':'failed', 'kyvernoPublisher':'retired',
                   'kyvernoControllers':'failed', 'private':'SECRET', 'nativePublisher':'retired'}
         self.invoke(issues=issues,endpoints=endpoints,security_health=health)
         self.assertEqual(self.reads, ['security-health'])
@@ -509,7 +509,8 @@ class GatusIssueTests(unittest.TestCase):
         bodies = {call[0]: call[2]['body'] for call in self.calls}
         self.assertNotIn(issues[0]['url'], bodies)
         self.assertIn('kyvernoAssurance: failed', bodies[issues[1]['url']])
-        self.assertIn('kyvernoPublisher: healthy', bodies[issues[2]['url']])
+        self.assertNotIn('kyvernoPublisher', bodies[issues[2]['url']])
+        self.assertNotIn(issues[3]['url'], bodies)
         self.assertIn('kyvernoControllers: failed', bodies[issues[2]['url']])
         for body in bodies.values():
             for value in ('SECRET', 'nativePublisher', 'cvePublisher'):
