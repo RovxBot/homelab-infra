@@ -1,7 +1,7 @@
 # Platform upgrade for Flux Brotli remediation
 
 - Intended Wiki destination [Flux GitOps](https://github.com/RovxBot/homelab-infra/wiki/Flux-GitOps#controller-maintenance), with links from [Talos Linux](https://github.com/RovxBot/homelab-infra/wiki/Talos-Linux).
-- Tracking [#2636](https://github.com/RovxBot/homelab-infra/issues/2636) and platform maintenance [#2639](https://github.com/RovxBot/homelab-infra/issues/2639).
+- Tracking [#2636](https://github.com/RovxBot/homelab-infra/issues/2636) and platform maintenance [#2639](https://github.com/RovxBot/homelab-infra/issues/2639). Cilium compatibility is tracked in [#2344](https://github.com/RovxBot/homelab-infra/issues/2344), with the [Cilium Wiki page](https://github.com/RovxBot/homelab-infra/wiki/Cilium) as its intended publication destination.
 - Status **draft**. Planning approved. Each production stage requires separate owner approval.
 
 ## Versions and upstream support
@@ -13,7 +13,7 @@ Baseline observed on 20 December 2026 at approximately 06:01 UTC through Homelab
 | Talos | 1.12.8 on metal0, metal2, metal3, metal5, metal6 and metal7. 1.13.3 on metal4 and metal8. | 1.14.8 while 1.14 is community supported. Six nodes first take 1.12.12, then all eight take 1.13.14, then 1.14.8. Recheck GA and support before approval. | Both installed minors list Kubernetes 1.35. The OS upgrade restores community support. 1.12 and 1.13 have passed their community support dates. 1.14 also supports the current Kubernetes 1.34 during the transition. [1.12 matrix](https://docs.siderolabs.com/talos/v1.12/getting-started/support-matrix), [1.14 matrix](https://docs.siderolabs.com/talos/v1.14/getting-started/support-matrix), [adjacent upgrades and 1.14.8 requirements](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos), [1.12.12](https://github.com/siderolabs/talos/releases/tag/v1.12.12), [1.13.14](https://github.com/siderolabs/talos/releases/tag/v1.13.14), [1.14.8](https://github.com/siderolabs/talos/releases/tag/v1.14.8) |
 | Kubernetes | 1.34.1 on three API servers, all eight kubelets and kube-proxy. Containerd 2.2.4 on all nodes. CoreDNS 1.12.4. | 1.34.13 as the final source-minor patch, then 1.35.12. | 1.34 reached EOL 27 October. 1.35.12 was the latest listed patch on 20 December. Maintenance begins 28 December and EOL is 28 February 2027. Use a single minor hop and recheck the patch and support window before execution. [1.34](https://kubernetes.io/releases/1.34/), [1.35](https://kubernetes.io/releases/1.35/), [skew and order](https://kubernetes.io/releases/version-skew-policy/), [Talos procedure](https://docs.siderolabs.com/kubernetes-guides/advanced-guides/upgrading-kubernetes) |
 | Flux | 2.9.0 bundle. Source, Kustomize and Notification 1.9.1, Helm 1.6.1. | 2.10.2 bundle. Source and Kustomize 1.10.3, Notification 1.10.2, Helm 1.7.3. | The release line declares 1.35–1.37 and the 1.35 floor is 1.35.2. 2.10.2 hardens artifact fetching. The latest published 2.9 bundle found was 2.9.6, whose Kustomize image still carries vulnerable Brotli. [2.10.0 floor](https://github.com/fluxcd/flux2/releases/tag/v2.10.0), [2.10.2 release](https://github.com/fluxcd/flux2/releases/tag/v2.10.2), [Flux GA and support](https://fluxcd.io/blog/2026/10/flux-v2.10.0/), [2.9.6](https://github.com/fluxcd/flux2/releases/tag/v2.9.6) |
-| Cilium | 1.19.6 | 1.19.12 bridge, then 1.20.6 before Kubernetes 1.35. | The tagged 1.19 matrix ends at 1.34. 1.20.6 tests 1.33–1.36. Upstream qualifies adjacent minors from the latest source patch. [1.19.12 matrix](https://github.com/cilium/cilium/blob/v1.19.12/Documentation/network/kubernetes/requirements.rst), [1.20.6 matrix](https://github.com/cilium/cilium/blob/v1.20.6/Documentation/network/kubernetes/requirements.rst), [1.20 upgrade notes](https://github.com/cilium/cilium/blob/v1.20.6/Documentation/operations/upgrade-current.inc) |
+| Cilium | 1.19.6 | 1.19.12 bridge, then 1.20.6. See the 30 December checkpoint below. | The tagged 1.19 matrix ends at 1.34. 1.20.6 tests 1.33–1.36. Upstream qualifies adjacent minors from the latest source patch. [1.19.12 matrix](https://github.com/cilium/cilium/blob/v1.19.12/Documentation/network/kubernetes/requirements.rst), [1.20.6 matrix](https://github.com/cilium/cilium/blob/v1.20.6/Documentation/network/kubernetes/requirements.rst), [1.20 upgrade notes](https://github.com/cilium/cilium/blob/v1.20.6/Documentation/operations/upgrade-current.inc) |
 | Longhorn | 1.13.0 | 1.13.0 | The release requires Kubernetes 1.34 or later. Keep managers and data engines on their current pins. [Requirements](https://longhorn.io/docs/1.13.0/deploy/install/#kubernetes-version), [maintenance and Kubernetes upgrades](https://longhorn.io/docs/1.13.0/maintenance/maintenance/) |
 | Kyverno | 1.20.0, chart 3.10.0 | 1.20.0, chart 3.10.0 | Supports Kubernetes 1.34–1.37. Keep CEL, PSA and explicit exceptions. [Kyverno 1.20 release](https://kyverno.io/blog/2026/11/12/announcing-kyverno-release-1.20/) |
 | StackRox | 5.0.1 operator HelmRelease. Live Central, Sensor, Collector and Scanner V4 pods Ready with repository-pinned operand digests. | 5.0.1 subject to compatibility gate. | The upstream release links Red Hat's RHACS documentation. Its support matrix does not list self-managed Talos. Obtain upstream confirmation or an applicable upstream test record for these operands on Kubernetes 1.35 and the target Talos kernel. Record operational validation separately from vendor support. [StackRox 5.0.1](https://github.com/stackrox/stackrox/releases/tag/5.0.1), [RHACS support matrix](https://access.redhat.com/kb/7045053), [local runbook](stackrox.md) |
@@ -103,13 +103,35 @@ worker canary. Check the GPU node's singleton service impact before its turn.
 
 ## Owner-approved production stages
 
-### Cilium on Kubernetes 1.34
+### Cilium compatibility on Kubernetes 1.35
 
-Approve and merge [#2640](https://github.com/RovxBot/homelab-infra/pull/2640)
-during its window. After a separate gate, promote [#2641](https://github.com/RovxBot/homelab-infra/pull/2641)
-against the accepted 1.19.12 main revision. Flux automatically observes a
-main merge. Before each stage, run the upstream preflight with explicit
-approval for its temporary objects. Use the locally pulled and verified
+**30 December 2026 checkpoint.** The owner-approved live baseline was eight
+Ready nodes on Talos 1.13.14 and Kubernetes 1.35.12, eight Ready Cilium 1.19.6
+agents, 60/60 Ready Flux Kustomizations and 11/11 Ready HelmReleases.
+Reuse the [version and readiness evidence](https://github.com/RovxBot/homelab-infra/issues/2639#issuecomment-8209608696),
+[VLAN60 service acceptance](https://github.com/RovxBot/homelab-infra/issues/2829),
+and [MetalLB and private HTTPS acceptance](https://github.com/RovxBot/homelab-infra/issues/2812)
+as the before state. The remainder of this runbook retains the earlier
+platform maintenance plan.
+
+The stable Cilium target is 1.20.6, whose upstream test matrix includes
+Kubernetes 1.35. The Talos 1.13 matrix lists Kubernetes 1.35 and separately
+records the end of Talos 1.13 community support.
+[Cilium requirements](https://docs.cilium.io/en/stable/network/kubernetes/requirements/),
+[Talos matrix](https://docs.siderolabs.com/talos/v1.13/getting-started/support-matrix).
+
+Cilium 1.19's tested matrix ends at Kubernetes 1.34. The 1.19.12 update is
+the required latest-source-patch bridge from 1.19.6. Retain
+[#2640](https://github.com/RovxBot/homelab-infra/pull/2640) as the only
+active upgrade PR. Refresh the distinct 1.20.6 draft
+[#2641](https://github.com/RovxBot/homelab-infra/pull/2641) after the owner
+accepts 1.19.12 in production. Keep new workload policy batches in
+[#2350](https://github.com/RovxBot/homelab-infra/issues/2350) gated on
+1.20.6 acceptance. [Upstream upgrade order](https://docs.cilium.io/en/stable/operations/upgrade/).
+
+Approve each stage separately during its maintenance window. Flux
+automatically observes a main merge. Before each stage, run the upstream
+preflight with explicit approval for its temporary objects. Use the verified
 chart archive for that stage. Set `CILIUM_CHART` to its path and
 `CILIUM_VALUES` to the reviewed HelmRelease `spec.values` YAML. Render with
 the same chart and values before installing. Confirm the release and
@@ -127,31 +149,45 @@ helm --kube-context "$KUBE_CONTEXT" -n kube-system uninstall cilium-upgrade-pref
 
 If preflight fails, preserve its relevant events, remove that reviewed
 temporary release and stop. Require successful upstream signature
-verification before use. Run these commands during each approved
-reconciliation window.
+verification before use. After each approved merge, let Flux reconcile.
+Check the result from the reviewed checkout with the approved Kubernetes and
+Talos contexts. Set the active kubeconfig and Talos context for
+`scripts/cilium-primary-health.sh` as well.
 
 ```bash
-flux --context "$KUBE_CONTEXT" reconcile kustomization flux-system -n flux-system --with-source
-k -n flux-system get ocirepository cilium -o json
+k -n flux-system get kustomization cilium
+k -n flux-system get ocirepository cilium -o jsonpath='{.status.artifact.revision}{"\n"}'
+k -n kube-system get helmrelease cilium -o json | jq '{generation: .metadata.generation, observed: .status.observedGeneration,
+  chart: .status.history[0].chartVersion, conditions: .status.conditions}'
 k -n kube-system rollout status ds/cilium --timeout=15m
 k -n kube-system rollout status deploy/cilium-operator --timeout=15m
-k -n kube-system get helmrelease cilium -o json
+k -n kube-system get ds kube-proxy -o json | jq -e '[.spec.template.spec.containers[] | (.command + .args)[]]
+  | index("--proxy-mode=nftables") != null'
 scripts/cilium-primary-health.sh
 ```
 
-Require the signed OCI digest and chart revision, release Ready for the
-current generation, all eight agents and both operators Ready, and Gatus,
-DNS TCP/UDP, hostPort, kube-proxy service routing, Longhorn iSCSI/CSI,
-Flux, admission and existing LAN/WireGuard checks. Use the scoped allowed
-and denied paths in [#2350](https://github.com/RovxBot/homelab-infra/issues/2350)
-including translated identities, and allow for L7 connections to reconnect.
-Review live policies, CiliumNodeConfig, Gateway API, CNI spec and portmap
-against upstream 1.20 notes. Repository searches found no CiliumNodeConfig,
-Gateway/TLSRoute, Kafka rule or toServices dependency in the examined roots.
-Active CRDs, native preflight and actual CNI behavior require owner
-confirmation. Preserve default enforcement, L7 proxy, Geneve, kube-proxy,
-legacy host routing, portmap and one-agent-at-a-time rollout. Kubernetes
-waits for Cilium 1.20.6 production acceptance.
+Require the signed OCI digest, expected chart revision, release Ready for
+the current generation, eight agents, two operators and eight nftables
+kube-proxy instances Ready. Repeat the accepted Gatus, ClusterIP, hostPort,
+Longhorn iSCSI/CSI reachability and admission smoke checks. From approved
+clients, repeat UDP and TCP internal DNS, the MetalLB VIP and private HTTPS
+TLS checks, public Cloudflare HTTPS, and independent WireGuard management
+and service paths. Use the existing
+[LAN HTTPS](jellyfin-lan-https.md#recorded-qualification) and
+[VLAN60](vlan60-restoration.md) procedures. Repeat representative scoped
+allowed and denied flows from #2350, including translated source identities.
+Allow L7 connections to reconnect and check StackRox Collector coverage and
+a fresh representative network event under #2344.
+
+Before promoting 1.20.6, review live policy and CNI inventory against its
+upgrade notes, including Gateway API, CiliumNodeConfig, portmap and any
+`toServices` rules. Review chart-generated RBAC and CRD changes, including
+agent read access and operator update access for CiliumDatapathPlugin.
+Keep default enforcement, the L7 proxy, Geneve, nftables kube-proxy,
+disabled replacement, legacy host routing, portmap and one unavailable agent.
+The #2641 candidate render preserves those values with
+`upgradeCompatibility: "1.19"`. Production preflight and service acceptance
+are pending for both steps.
 
 ### Talos with Kubernetes still on 1.34.1
 
@@ -405,12 +441,13 @@ deployed images.
 
 ## Stop and recover
 
-- For a Cilium failure on Kubernetes 1.34, halt other stages and use direct
-  Talos/API access and the [Cilium maintenance procedure](https://github.com/RovxBot/homelab-infra/wiki/Cilium).
-  If the owner approves reverting the minor, use a reviewed Git revert to
-  the accepted 1.19.12 bundle. Review CRDs and policy compatibility first.
-  On Kubernetes 1.35, 1.19 is outside the tested matrix, so prefer a
-  qualified forward fix on 1.20. Keep connectivity and enforcement controls.
+- For a Cilium failure, halt further stages and use independent Talos/API
+  access and the [Cilium maintenance procedure](https://github.com/RovxBot/homelab-infra/wiki/Cilium).
+  Flux retries in place. Before any owner-approved Git revert, check CRD and
+  policy compatibility. The previous pin is 1.19.6 for the bridge and the
+  accepted 1.19.12 pin for the minor. Both are outside the Kubernetes 1.35
+  test matrix. For a minor-stage failure, prefer a qualified 1.20 forward fix
+  when feasible. Preserve connectivity and enforcement controls.
 - For an OS failure, halt maintenance on every other node. Use the console
   and direct Talos access to inspect boot and services while preserving the
   healthy etcd majority and Longhorn replicas. A bootloader fallback is
