@@ -1,5 +1,11 @@
 # Backup and restore
 
+**Wiki destination** [Gitea](https://github.com/RovxBot/homelab-infra/wiki/Gitea)
+
+**Tracking** [#2835](https://github.com/RovxBot/homelab-infra/issues/2835) under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828)
+
+**Status** Weekly monitoring correction implemented in this change. Scheduled capture and production recovery are pending.
+
 The dedicated Restic repository is
 `s3:https://s3.us-east-005.backblazeb2.com/cooked-k8s/gitea/restic`.
 Its password and bucket credentials are in `secrets/gitea-backup.enc.yaml`.
@@ -9,8 +15,7 @@ off-cluster backups.
 
 ## Capture
 
-CronJob `gitea-cold-backup` runs at **02:15 Australia/Adelaide** after the initial
-restore gate has passed. Its script verifies repository access and staging
+CronJob `gitea-cold-backup` runs **Saturday at 02:15 Australia/Adelaide**. Its script verifies repository access and staging
 space before stopping Gitea and the source guard. The retired metadata
 console must already be at zero replicas and stays stopped. This
 causes a planned Gitea outage, including the off-site upload. The initial
@@ -91,15 +96,35 @@ node loss can bypass traps. The backup Pod must exit to release its RWO mounts;
 replica restoration acknowledges desired counts, not readiness. Verify actual
 availability after Pod exit.
 
-`/backupz` fails immediately after a recorded failure, after 48 hours without
-success, or below 1 GiB free protection space. Only a successful capture,
+`/backupz` requires a verified success marker from the weekly Saturday window.
+The window ends at 03:30 Adelaide time, allowing 15 minutes to start the Job and
+60 minutes for its deadline. The preceding week's marker remains valid during
+this window. A success outside the window can provide a recovery point but
+does not establish that the weekly backup ran. A recorded failure, a missing
+or unreadable success marker, or 1 GiB or less of free protection space causes
+an immediate failure. Only a successful capture,
 Restic integrity check, retention and successful initial replica restoration
 advance the success marker and clear the failure marker. A later cleanup
 failure writes a new failure marker. Also inspect failed Jobs: a pod which
 never starts cannot write a marker. Deleting a failed Job does not clear the
 backup incident. Production verification, including the temporary outage,
 requires explicit authorization; see the coordinated
-[repair runbook](../runbooks/cluster-alert-repairs.md).
+[repair runbook](../runbooks/cluster-alert-repairs.md). For #2835, wait for
+the next ordinary Saturday run, verify Job completion and the new
+`cooked-gitea`/`gitea-cold` B2 snapshot, then confirm two fresh Gatus samples
+with HTTP 200. A listed snapshot alone does not prove that the integrity check
+or service recovery completed. Do not edit markers or replay missed runs.
+
+### December 2026 schedule handback
+
+[#2842](https://github.com/RovxBot/homelab-infra/pull/2842) restored the schedule
+on 30 December. At the read-only check that day, the CronJob's last recorded
+start was 28 December at 02:15 Adelaide time, under the old daily schedule.
+The newest tagged B2 snapshot was created during that run. The Job and Pod were
+outside the 24-hour retention window, so their final result was unavailable.
+The previous 48-hour freshness rule could report HTTP 503 between successful
+weekly captures. See [#2835](https://github.com/RovxBot/homelab-infra/issues/2835)
+for the live evidence and recovery status.
 
 ## Isolated verification
 

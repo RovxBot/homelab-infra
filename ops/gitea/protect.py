@@ -24,6 +24,26 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo
+
+
+# Match the Saturday slot and the combined start and Job deadlines in apps/gitea/backups.yaml.
+BACKUP_TIMEZONE = "Australia/Adelaide"
+BACKUP_WEEKDAY = 5
+BACKUP_START = dt.time(2, 15)
+BACKUP_WINDOW_SECONDS = 900 + 3600
+MIN_BACKUP_SPACE_BYTES = 1073741824
+
+
+def weekly_backup_is_current(success, now):
+    timezone = ZoneInfo(BACKUP_TIMEZONE)
+    today = dt.datetime.fromtimestamp(now, timezone).date()
+    saturday = today - dt.timedelta(days=(today.weekday() - BACKUP_WEEKDAY) % 7)
+    start = dt.datetime.combine(saturday, BACKUP_START, timezone).timestamp()
+    if success < start and now < start + BACKUP_WINDOW_SECONDS:
+        previous_saturday = saturday - dt.timedelta(days=7)
+        start = dt.datetime.combine(previous_saturday, BACKUP_START, timezone).timestamp()
+    return start <= success <= min(now, start + BACKUP_WINDOW_SECONDS)
 
 
 def git(repo, *args, data=None, env=None):
@@ -177,13 +197,19 @@ def handler(state):
                 return self.reply(200 if healthy else 503, state.status)
             if path == "/backupz":
                 marker = state.root / "backup-success.epoch"
-                age = time.time() - int(marker.read_text().strip()) if marker.exists() else None
+                try:
+                    success = int(marker.read_text().strip())
+                except (OSError, ValueError):
+                    success = None
+                now = time.time()
                 free = os.statvfs(state.root)
                 available = free.f_bavail * free.f_frsize
                 failed = (state.root / "backup-failure.epoch").exists()
-                return self.reply(200 if not failed and age is not None and age < 172800 and available > 1073741824 else 503,
-                                  {"age_seconds": age, "last_backup_failed": failed,
-                                   "staging_bytes_available": available})
+                healthy = (not failed and success is not None and available > MIN_BACKUP_SPACE_BYTES
+                           and weekly_backup_is_current(success, now))
+                return self.reply(200 if healthy else 503,
+                                  {"age_seconds": now - success if success is not None else None,
+                                   "last_backup_failed": failed, "staging_bytes_available": available})
             if path == "/mirrorz" or path == "/healthz" and not sync_enabled:
                 failures = []
                 lagging = []
