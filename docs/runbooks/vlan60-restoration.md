@@ -51,6 +51,9 @@ qualified; preserve existing behavior and track remaining qualification
 through the relevant networking/application work. No live changes were
 made during this audit.
 
+The [UniFi firewall boundary audit](unifi-firewall-boundaries.md) records the
+post-handback gateway and switching evidence and tracks network qualification.
+
 ## Current platform
 
 The operator reported the cutover complete on 28 December 2026. Cluster
