@@ -8,7 +8,6 @@ labels:
       homelab.cooked.beer/owner: sam
 resources:
   - namespace.yaml
-  - assets-pvc.yaml
   - rbac.yaml
   - assets-deployment.yaml
   - assets-service.yaml
