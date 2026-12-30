@@ -15,13 +15,11 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 HELPERS = {
     "infra/kyverno/automation/github-issue-sync-cronjob.yaml": "sync",
-    "infra/longhorn/weekly-backup-retention.yaml": "retention",
-    "infra/observability/gatus-github-issue-sync-cronjob.yaml": "sync",
+    "infra/longhorn/weekly-system-backup.yaml": "capture",
     "ops/longhorn/reviewed-backup-retention-job.yaml": "retention",
 }
 SOURCES = {
     "kyverno": "infra/kyverno/automation/github-issue-sync-configmap.yaml",
-    "gatus": "infra/observability/gatus-github-issue-sync.py",
 }
 
 # Only the standard library is needed inside the candidate images. Load the
@@ -49,20 +47,9 @@ class IssueSyncSmokeTests(unittest.TestCase):
         self.assertEqual(parse({"timestamp": {"seconds": int(expected.timestamp())}}, None), expected)
         self.assertIsNone(parse({"timestamp": "invalid"}, None))
 
-    def test_gatus_requires_recent_consecutive_successes(self):
-        helper = helpers["gatus"]
-        helper.update(MAX_RESULT_AGE_SECONDS=900, SUCCESS_THRESHOLD=2)
-        healthy = {"success": True, "timestamp": datetime.now(timezone.utc).isoformat()}
-        check = helper["endpoint_is_stably_healthy"]
-        self.assertTrue(check({"results": [healthy, healthy]}))
-        self.assertFalse(check({"results": [healthy]}))
-        self.assertFalse(check({"results": [healthy, {**healthy, "success": False}]}))
-        self.assertFalse(check({"results": [healthy, {**healthy, "timestamp": "2000-01-01T00:00:00Z"}]}))
-
-
 loader = unittest.defaultTestLoader
 suite = loader.loadTestsFromTestCase(IssueSyncSmokeTests)
-for pattern in ("test_longhorn_retire_backup_history.py", "test_longhorn_upgrade_engines.py", "test_gatus_issue_sync.py"):
+for pattern in ("test_longhorn_retire_backup_history.py", "test_longhorn_upgrade_engines.py"):
     suite.addTests(loader.discover("scripts/tests", pattern=pattern))
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 sys.exit(0 if result.wasSuccessful() else 1)

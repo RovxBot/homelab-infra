@@ -8,6 +8,9 @@ labels:
       homelab.cooked.beer/owner: sam
 
 configMapGenerator:
+  - name: wotlk-weekly-restart-script
+    files:
+      - scripts/weekly_restart.py
   - name: wotlk-worldserver-config
     files:
       - worldserver.conf=config/worldserver.conf
@@ -36,15 +39,9 @@ resources:
   - mariadb-networkpolicy.yaml
   - mariadb-service.yaml
   - mariadb-headless-service.yaml
+  - mysql84-production-storage.yaml
   - mariadb-statefulset.yaml
   - data-pvc-rwx.yaml
-  - acore-source-configmap.yaml
-  - db-bootstrap-cronjob.yaml
-  - ahbot-cleanup-cronjob.yaml
-  - realm-upsert-cronjob.yaml
-  - mmaps-config-configmap.yaml
-  - client-extract-cronjob.yaml
-  - client-extract-mmaps-cronjob.yaml
   - restart-rbac.yaml
   - restart-cronjob.yaml
   - worldserver-soap-service.yaml

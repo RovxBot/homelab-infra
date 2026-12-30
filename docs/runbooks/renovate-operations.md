@@ -71,7 +71,7 @@ they never approve merging or deploying.
 | Home Assistant release lines | Gated `home-assistant` PR while #2021's AirTouch regression remains unresolved. Patches and compatible helper maintenance can batch. |
 | PostgreSQL, Immich PostgreSQL, MySQL, MariaDB, Redis and SQL Server majors | Disabled; explicit migration and rollback plans are required. Never include them merely because they share an application directory. |
 
-Only the named Python helper images in the four existing issue-sync/retention
+Only the named Python helper images in the listed automation
 manifests and the BirdNET dashboard may bypass the controller/runtime minor gate.
 Their patches, digests and minors batch; interpreter majors require approval.
 Existing CI tests proposed issue-sync/retention images in isolated containers.

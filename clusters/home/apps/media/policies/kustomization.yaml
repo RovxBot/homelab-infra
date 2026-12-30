@@ -6,3 +6,4 @@ namespace: media
 resources:
   - networkpolicies.yaml
   - nodeport-forwarding.yaml
+  - private-https-connectivity.yaml

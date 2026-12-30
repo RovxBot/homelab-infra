@@ -7,7 +7,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [gitea, gitea-protection, gitea-mirror, gitea-selective-sync, gitea-backup, gitea-restore-test]
+        values: [gitea, gitea-protection, gitea-backup, gitea-restore-test]
   policyTypes: [Egress]
   egress:
     - to:
@@ -20,8 +20,7 @@ spec:
       ports:
         - {port: 53, protocol: UDP}
         - {port: 53, protocol: TCP}
-    # Gitea uses Entra OIDC and GitHub migrations. Protection and the suspended
-    # mirror/sync paths need GitHub Git, API, LFS and release asset redirects.
+    # Gitea uses Entra OIDC and GitHub migrations. Protection uses its configured sources.
     # Backup and isolated restore use the DNS-backed Backblaze B2 S3 endpoint.
     # Public HTTPS accommodates provider and CDN changes without pinning DNS answers.
     - to:
@@ -61,11 +60,10 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [gitea, gitea-mirror, gitea-selective-sync]
+        values: [gitea]
   policyTypes: [Egress]
   egress:
-    # Gitea can pull guarded Git/LFS. The mirror and selective sync use the
-    # guard for Gitea API access.
+    # Gitea can pull guarded Git/LFS.
     - to:
         - podSelector:
             matchLabels:
@@ -93,23 +91,6 @@ spec:
               app.kubernetes.io/instance: gitea
       ports:
         - {port: 3000, protocol: TCP}
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: gitea-selective-sync-mirror-egress
-spec:
-  podSelector:
-    matchLabels:
-      app: gitea-selective-sync
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app: gitea-mirror
-      ports:
-        - {port: 4321, protocol: TCP}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy

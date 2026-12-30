@@ -6,7 +6,7 @@ repository. The following adds a Gitea remote to an existing product checkout;
 do not resume GitHub imports into the writable primary.
 
 ```bash
-git remote add gitea ssh://git@192.168.1.190:30222/github-dr/wowdecomp.git
+git remote add gitea ssh://git@10.70.60.10:30222/github-dr/wowdecomp.git
 git fetch gitea --tags
 git remote -v
 ```
@@ -21,7 +21,7 @@ passphrase, load it using `ssh-add`, and add only the public key in Gitea user
 settings. Verify the server host-key fingerprint through an authenticated
 Gitea administrator session or the offline recovery inventory before accepting
 it. Do not blindly trust a new `ssh-keyscan` result. Test `ssh -p 30222
-git@192.168.1.190`; Gitea's no-shell greeting is expected.
+git@10.70.60.10`; Gitea's no-shell greeting is expected.
 
 The initial authenticated ED25519 host-key fingerprint was
 `SHA256:h8qUFeYXWmL7bu6Qj9cTrlV0hAzi2cFgXJDPLU4JPLI`. Private SSH clone and
@@ -31,7 +31,7 @@ Re-verify identity after an intentional host-key rotation or restore.
 Normal branch development in the existing writable primary is:
 
 ```bash
-git clone ssh://git@192.168.1.190:30222/github-dr/wowdecomp.git
+git clone ssh://git@10.70.60.10:30222/github-dr/wowdecomp.git
 cd wowdecomp
 git switch -c recovery/my-change
 code .

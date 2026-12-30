@@ -10,12 +10,6 @@ spec:
       app.kubernetes.io/instance: gatus
       app.kubernetes.io/name: gatus
   ingress:
-    - fromEndpoints:
-        - matchLabels:
-            homelab.cooked.beer/component: gatus-alerting
-            io.cilium.k8s.policy.serviceaccount: gatus-github-issue-sync
-      toPorts:
-        - ports: [{port: "8080", protocol: TCP}]
     - fromEntities: [host]
       toPorts:
         - ports: [{port: "8080", protocol: TCP}]
@@ -124,12 +118,12 @@ spec:
         - matchLabels: {io.kubernetes.pod.namespace: cloudflared, app: cloudflared}
       toPorts:
         - ports: [{port: "2000", protocol: TCP}]
-    # Home Assistant uses hostNetwork. The live Gatus flows for both WotLK
-    # HostPorts also went to node addresses. Qualify local/remote translation
-    # and the scope of these three shared-identity ports before any activation.
+    # Home Assistant and Music Assistant use hostNetwork. The live Gatus
+    # flows for both WotLK HostPorts also went to node addresses. Qualify
+    # local/remote translation and these shared-identity ports before activation.
     - toEntities: [host, remote-node]
       toPorts:
-        - ports: [{port: "3724", protocol: TCP}, {port: "8085", protocol: TCP}, {port: "8123", protocol: TCP}]
+        - ports: [{port: "3724", protocol: TCP}, {port: "8085", protocol: TCP}, {port: "8095", protocol: TCP}, {port: "8123", protocol: TCP}]
     # Preserve the translated paths if Cilium sees the application identity.
     - toEndpoints:
         - matchLabels: {io.kubernetes.pod.namespace: wotlk, app: wotlk-authserver}

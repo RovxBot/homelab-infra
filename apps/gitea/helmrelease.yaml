@@ -31,10 +31,10 @@ spec:
     strategy:
       type: Recreate
     image:
-      registry: docker.gitea.com
-      repository: gitea
-      tag: 28.5.0
-      digest: sha256:90653821ae0010ec43d8cc186521dc4a967f24c48b28cece3200468e5409da06
+      registry: docker.io
+      repository: gitea/gitea
+      tag: 29.0.0
+      digest: sha256:1ba390f29e052439fc4728a6e2525c16b861cd817337bfcb64243ad46af4b93f
       rootless: true
     deployment:
       labels:
@@ -115,7 +115,7 @@ spec:
           DOMAIN: git.cooked.beer
           ROOT_URL: https://git.cooked.beer/
           HTTP_PORT: 3000
-          SSH_DOMAIN: 192.168.1.190
+          SSH_DOMAIN: 10.70.60.10
           SSH_PORT: 30222
           SSH_LISTEN_PORT: 2222
           START_SSH_SERVER: true

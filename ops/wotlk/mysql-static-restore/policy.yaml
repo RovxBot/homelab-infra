@@ -1,0 +1,13 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  namespace: wotlk
+  name: wotlk-mysql-staging-20261222-verify-deny-all
+spec:
+  endpointSelector:
+    matchLabels:
+      homelab.cooked.beer/wotlk-mysql-verifier: restore
+  ingressDeny:
+    - fromEntities: [all]
+  egressDeny:
+    - toEntities: [all]

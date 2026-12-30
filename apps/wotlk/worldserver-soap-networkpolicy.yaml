@@ -13,6 +13,9 @@ spec:
         - podSelector:
             matchLabels:
               app: grimguzzler-registration
+        - podSelector:
+            matchLabels:
+              homelab.cooked.beer/wotlk-job: weekly-restart
       ports:
         - protocol: TCP
           port: 7878

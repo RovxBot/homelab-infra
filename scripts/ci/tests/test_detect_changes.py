@@ -399,7 +399,10 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             'apps/grimguzzler-registration/deployment.yaml',
             'apps/wotlk/authserver-deployment.yaml',
             'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/kustomization.yaml',
             'apps/wotlk/restart-cronjob.yaml',
+            'apps/wotlk/restart-rbac.yaml',
+            'apps/wotlk/scripts/weekly_restart.py',
             'scripts/tests/test_wotlk_maintenance.py',
         }
         self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)
@@ -476,7 +479,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         self.assert_ids(checks, self.owner_ids['koito'] | self.owner_ids['longhorn'] | shared_ids)
 
     def test_longhorn_manifests_and_runtime_qualification_remain_selected(self):
-        for path in ('infra/longhorn/weekly-backup-retention.yaml',
+        for path in ('infra/longhorn/weekly-system-backup.yaml',
                      'infra/longhorn/kustomization.yaml', 'infra/longhorn/longhorn-helmrelease.yaml',
                      'infra/longhorn-node-disks/kustomization.yaml',
                      'ops/longhorn/reviewed-backup-retention-job.yaml'):

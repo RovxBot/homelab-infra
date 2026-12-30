@@ -1,0 +1,109 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: media-acme
+  namespace: media
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: media-acme-account
+    solvers:
+      - selector:
+          dnsNames:
+            - radarr.internal.cooked.beer
+            - sonarr.internal.cooked.beer
+            - prowlarr.internal.cooked.beer
+            - seer.internal.cooked.beer
+            - jellyfin.internal.cooked.beer
+            - sabnzbd.internal.cooked.beer
+        dns01:
+          cnameStrategy: Follow
+          cloudflare:
+            apiTokenSecretRef:
+              name: media-dns01
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: radarr-origin
+  namespace: media
+spec:
+  secretName: radarr-origin-tls
+  dnsNames: [radarr.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sonarr-origin
+  namespace: media
+spec:
+  secretName: sonarr-origin-tls
+  dnsNames: [sonarr.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: prowlarr-origin
+  namespace: media
+spec:
+  secretName: prowlarr-origin-tls
+  dnsNames: [prowlarr.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: seer-origin
+  namespace: media
+spec:
+  secretName: seer-origin-tls
+  dnsNames: [seer.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: jellyfin-origin
+  namespace: media
+spec:
+  secretName: jellyfin-origin-tls
+  dnsNames: [jellyfin.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: sabnzbd-origin
+  namespace: media
+spec:
+  secretName: sabnzbd-origin-tls
+  dnsNames: [sabnzbd.internal.cooked.beer]
+  issuerRef:
+    name: media-acme
+    kind: Issuer
+  privateKey:
+    rotationPolicy: Always

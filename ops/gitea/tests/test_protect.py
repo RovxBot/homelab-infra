@@ -1,6 +1,7 @@
 import importlib.util
 import pathlib
 import base64
+import datetime as dt
 import http.server
 import os
 import subprocess
@@ -10,12 +11,82 @@ import unittest
 import urllib.error
 import urllib.request
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 MODULE_PATH = pathlib.Path(__file__).resolve().parents[1] / "protect.py"
 spec = importlib.util.spec_from_file_location("protect", MODULE_PATH)
 protect = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protect)
+
+
+class BackupHealthTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+
+    def epoch(self, local_time):
+        timezone = protect.ZoneInfo("Australia/Adelaide")
+        return dt.datetime.fromisoformat(local_time).replace(tzinfo=timezone).timestamp()
+
+    def probe(self, now, success=None, failed=False, space=2**31):
+        marker = self.root / "backup-success.epoch"
+        if success is not None:
+            marker.write_text(success)
+        else:
+            marker.unlink(missing_ok=True)
+        failure_marker = self.root / "backup-failure.epoch"
+        if failed:
+            failure_marker.touch()
+        else:
+            failure_marker.unlink(missing_ok=True)
+
+        state = protect.Protection(self.root, {})
+        request = object.__new__(protect.handler(state))
+        request.path = "/backupz"
+        request.reply = Mock()
+        with patch.object(protect.time, "time", return_value=self.epoch(now)), patch.object(
+            protect.os, "statvfs", return_value=SimpleNamespace(f_bavail=space, f_frsize=1)
+        ):
+            request.dispatch()
+        return request.reply.call_args.args[0]
+
+    def test_weekly_window_matches_cronjob(self):
+        import yaml
+
+        manifest = MODULE_PATH.parents[2] / "apps/gitea/backups.yaml"
+        spec = next(doc["spec"] for doc in yaml.safe_load_all(manifest.read_text()) if doc["kind"] == "CronJob")
+        start = protect.BACKUP_START
+        weekday = (protect.BACKUP_WEEKDAY + 1) % 7
+        self.assertEqual(spec["schedule"], f"{start.minute} {start.hour} * * {weekday}")
+        self.assertEqual(spec["timeZone"], protect.BACKUP_TIMEZONE)
+        self.assertEqual(protect.BACKUP_WINDOW_SECONDS,
+                         spec["startingDeadlineSeconds"] + spec["jobTemplate"]["spec"]["activeDeadlineSeconds"])
+
+    def test_weekly_success_expires_when_next_run_overruns_its_window(self):
+        for previous, next_slot in (("2026-04-04", "2026-04-11"), ("2026-10-03", "2026-10-10"),
+                                    ("2026-12-26", "2027-01-02")):
+            with self.subTest(next_slot=next_slot):
+                success = str(int(self.epoch(previous + "T02:28:00")))
+                self.assertEqual(self.probe(next_slot + "T03:29:59", success), 200)
+                self.assertEqual(self.probe(next_slot + "T03:30:00", success), 503)
+                new_success = str(int(self.epoch(next_slot + "T02:28:00")))
+                self.assertEqual(self.probe(next_slot + "T02:29:00", new_success), 200)
+
+    def test_migration_off_schedule_marker_does_not_cover_missed_slot(self):
+        success = str(int(self.epoch("2026-12-28T02:30:00")))
+        self.assertEqual(self.probe("2026-12-30T19:30:00", success), 503)
+
+    def test_missing_invalid_failed_and_low_space_markers_are_unhealthy(self):
+        now = "2027-01-02T02:29:00"
+        success = str(int(self.epoch("2027-01-02T02:28:00")))
+        future = str(int(self.epoch("2027-01-02T02:30:00")))
+        self.assertEqual(self.probe(now), 503)
+        self.assertEqual(self.probe(now, "invalid"), 503)
+        self.assertEqual(self.probe(now, future), 503)
+        self.assertEqual(self.probe(now, success, failed=True), 503)
+        self.assertEqual(self.probe(now, success, space=2**30), 503)
 
 
 class ProtectionTests(unittest.TestCase):

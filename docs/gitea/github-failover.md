@@ -22,7 +22,7 @@ with that repository's current writable-primary role. Do not invoke it without
 an explicit, verified eligible source or weaken the mirror guard to make it run.
 
 Use a [localhost Service forward](codex-integration.md) for HTTP recovery.
-Private SSH is available at `ssh://git@192.168.1.190:30222/...`; another healthy
+Private SSH is available at `ssh://git@10.70.60.10:30222/...`; another healthy
 node can serve the same NodePort. The existing WireGuard path reaches the LAN
 without Cloudflare or public DNS. Check the authenticated host-key fingerprint
 before accepting it. The source snapshots remain independent of Entra, and

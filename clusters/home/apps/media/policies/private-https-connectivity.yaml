@@ -1,0 +1,201 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: radarr-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: radarr
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '7878', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8445', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: internal-dns
+            app.kubernetes.io/name: internal-dns
+            io.cilium.k8s.policy.serviceaccount: internal-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sonarr-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: sonarr
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8989', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8445', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: internal-dns
+            app.kubernetes.io/name: internal-dns
+            io.cilium.k8s.policy.serviceaccount: internal-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: prowlarr-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: prowlarr
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '9696', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+            - {port: '8448', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: internal-dns
+            app.kubernetes.io/name: internal-dns
+            io.cilium.k8s.policy.serviceaccount: internal-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyseerr-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: jellyseerr
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '5055', protocol: TCP}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8443', protocol: TCP}
+            - {port: '8444', protocol: TCP}
+            - {port: '8447', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: internal-dns
+            app.kubernetes.io/name: internal-dns
+            io.cilium.k8s.policy.serviceaccount: internal-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: jellyfin-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: jellyfin
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: jellyfin-lan-https
+            io.cilium.k8s.policy.serviceaccount: jellyfin-lan-https
+      toPorts:
+        - ports:
+            - {port: '8096', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sabnzbd-private-https-candidate
+  namespace: media
+spec:
+  endpointSelector:
+    matchLabels:
+      app: sabnzbd
+      io.cilium.k8s.policy.serviceaccount: default
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: media
+            app: media-private-https
+            io.cilium.k8s.policy.serviceaccount: media-private-https
+      toPorts:
+        - ports:
+            - {port: '8080', protocol: TCP}

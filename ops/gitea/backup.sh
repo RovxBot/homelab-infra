@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cold application backup: database plus repositories, LFS, artifacts and mirror DB.
+# Cold application backup: database plus repositories, LFS, artifacts and protection state.
 set -euo pipefail
 umask 077
 export RESTIC_CACHE_DIR=/work/cache
@@ -17,7 +17,7 @@ if [[ "${1:-}" == capture ]]; then
   pg_dumpall --globals-only --no-role-passwords > /work/export/globals.sql
   sha256sum /work/export/gitea.pgdump > /work/export/SHA256SUMS
   date -u +%FT%TZ > /work/export/captured-at
-  restic backup /gitea /protection /mirror /recovery /work/export \
+  restic backup /gitea /protection /recovery /work/export \
     --host cooked-gitea --tag gitea-cold --json > /work/backup-result.json
   restic check
   restic forget --host cooked-gitea --tag gitea-cold \
@@ -50,7 +50,7 @@ run_command() {
 resume_services() {
   local deployment i
   local pending=()
-  # Start Gitea before its dependent services; never start the retired mirror.
+  # Start Gitea before its dependent protection service.
   for ((i=${#stopped[@]}-1; i>=0; i--)); do
     deployment=${stopped[i]}
     if ! timeout --kill-after=2s 12s "${kube[@]}" --request-timeout=10s -n gitea scale "deployment/$deployment" --replicas=1; then
@@ -125,12 +125,11 @@ mkdir /protection/backup.lock || { echo 'Another backup or stale backup lock exi
 lock_held=true
 
 # Complete ALL checks before the first scale request. A GET proves TLS, token
-# authentication, connectivity and deployment read access, including the retired
-# mirror. Authorization checks cover both stop and restore (same scale verbs).
-for deployment in gitea-mirror gitea-protection gitea; do
+# authentication, connectivity and deployment read access for both writers.
+# Authorization checks cover both stop and restore (same scale verbs).
+for deployment in gitea-protection gitea; do
   replicas=$("${kube[@]}" --request-timeout=10s -n gitea get "deployment/$deployment" -o jsonpath='{.spec.replicas}')
   expected=1
-  [[ "$deployment" != gitea-mirror ]] || expected=0
   [[ "$replicas" == "$expected" ]] || { echo "Unexpected replica count for $deployment; maintenance may be in progress" >&2; exit 1; }
   for verb in get patch update; do
     "${kube[@]}" --request-timeout=10s -n gitea auth can-i "$verb" "deployments/$deployment" --subresource=scale --quiet
@@ -168,7 +167,7 @@ for deployment in gitea-protection gitea; do
   stopped+=("$deployment")
   run_command timeout --kill-after=2s 12s "${kube[@]}" --request-timeout=10s -n gitea scale "deployment/$deployment" --current-replicas=1 --replicas=0
 done
-for selector in 'app=gitea-mirror' 'app=gitea-protection' 'app.kubernetes.io/name=gitea,app.kubernetes.io/instance=gitea'; do
+for selector in 'app=gitea-protection' 'app.kubernetes.io/name=gitea,app.kubernetes.io/instance=gitea'; do
   pod_names=$("${kube[@]}" --request-timeout=10s -n gitea get pods -l "$selector" -o name)
   if [[ -n "$pod_names" ]]; then
     mapfile -t pods <<< "$pod_names"
