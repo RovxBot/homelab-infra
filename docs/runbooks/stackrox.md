@@ -446,6 +446,16 @@ After approved merge:
 
 Rollback by reverting the reviewed Git change and verifying the original rule after reconciliation. Remove only newly created integrations under separate approval if needed. No vulnerability exceptions are implied.
 
+### Gitea image registry migration
+
+**Status — implemented in Git, pending production qualification.** Scanner V4 in StackRox 5.0.2 requires a blob `Content-Type` header that `docker.gitea.com` omits. Gitea, both runner controllers, the repository protection job and the Gitea MCP deployments now pin the corresponding `docker.io/gitea/` Linux/AMD64 manifests at the same versions. [Tracking issue #2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [Epic #2828](https://github.com/RovxBot/homelab-infra/issues/2828)
+
+The 30 December 2026 registry check verified the four Docker Hub manifest digests and Linux/AMD64 image configs. Docker Hub returned `Content-Type: application/octet-stream` for the config reads and all 37 layer HEAD requests. A layer GET from each image also returned that header after the redirect to `production.cloudfront.docker.com`. Helm chart 12.7.0 rendered the new Gitea reference in the main container and all three init containers.
+
+The Gitea, runner and MCP AMD64 manifests match the previous pins. Both registries now publish `runner-images:ubuntu-24.04` with AMD64 digest `sha256:d62b73b6261301108551bc781762857fc95dde2577d6028c62db0d8b0d41ac68`, while the prior Git pin selects `sha256:e86c38c46d6b039ad439b3198bd26226236212f52123f7e5ffcd3f4e2ffe6a64` with different config and layer digests. Review this image change before merge.
+
+After approved rollout, confirm the affected workloads are healthy at the reviewed revision, including a successful repository protection job. Verify a fresh, complete Scanner V4 assessment for each deployed Docker Hub digest in private Central. Check for registry or CDN errors if an assessment remains incomplete. A Git revert restores the prior image references and the original scan failure.
+
 ### Kubernetes coverage items
 
 ```bash

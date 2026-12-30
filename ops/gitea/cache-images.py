@@ -15,12 +15,12 @@ images = []
 for path in ['apps/gitea/database.yaml', 'apps/gitea/mirroring.yaml',
              'apps/gitea/backups.yaml', 'apps/gitea-runners/runner.yaml',
              'apps/gitea-runners/config.yaml']:
-    for image in re.findall(r'(?:docker\.gitea\.com|ghcr\.io|postgres:)[A-Za-z0-9_./:@-]+',
+    for image in re.findall(r'(?:docker\.io/gitea/|ghcr\.io|postgres:)[A-Za-z0-9_./:@-]+',
                             (root / path).read_text()):
         if '@sha256:' in image and image not in images:
             images.append(image)
 # Same pin as the chart's rootless image override.
-images.append('docker.gitea.com/gitea:28.2.0-rootless@sha256:94807314454f6525994a3b76286ba12bc7e7f8cd14f61d9e67431767f8103306')
+images.append('docker.io/gitea/gitea:29.0.0-rootless@sha256:1ba390f29e052439fc4728a6e2525c16b861cd817337bfcb64243ad46af4b93f')
 security = {'allowPrivilegeEscalation': False, 'readOnlyRootFilesystem': True,
             'capabilities': {'drop': ['ALL']}}
 containers = [{'name': 'image-' + str(index), 'image': image,

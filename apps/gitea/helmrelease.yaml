@@ -31,10 +31,10 @@ spec:
     strategy:
       type: Recreate
     image:
-      registry: docker.gitea.com
-      repository: gitea
+      registry: docker.io
+      repository: gitea/gitea
       tag: 29.0.0
-      digest: sha256:a9ed3accc5aa651e795321b36a1f615785e32aee89fb33293412b765b14e6e64
+      digest: sha256:1ba390f29e052439fc4728a6e2525c16b861cd817337bfcb64243ad46af4b93f
       rootless: true
     deployment:
       labels:
