@@ -2,6 +2,16 @@
 
 Published Wiki [StackRox](https://github.com/RovxBot/homelab-infra/wiki/StackRox) · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
 
+## StackRox 5.0.2 upgrade
+
+**Status — implemented in Git, pending live qualification.** Tracked in [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) under [epic #2828](https://github.com/RovxBot/homelab-infra/issues/2828). The [5.0.2 operator chart](https://raw.githubusercontent.com/stackrox/helm-charts/c3fdf0d1441ee2ac00f381c4ffb1f927f1c0f6bc/opensource/stackrox-operator-5.0.2.tgz) has SHA256 `3129917f94306db7315722dfcb6369423fc658f31c0a8f444f79339b0a45c9ba`. The six Quay manifest pins include Collector 3.26.7, as selected by the [5.0.2 source](https://github.com/stackrox/stackrox/blob/d9adae85551f6842f54e9c5db3647f8474b90489/COLLECTOR_VERSION).
+
+Reproduce the offline operator render and admission check with `python3 scripts/ci/stackrox/qualify.py "$(mktemp -d)"` (Go 1.27.3+, curl, OpenSSL and PyYAML). After merge, confirm the four StackRox Flux stages (foundation, operator, central and secured-cluster) are Ready at the reviewed revision. Verify the operator and operands run the pinned release, the Collector DaemonSet has eight Ready Pods, Sensor is connected, and the three previously affected digests have fresh successful Scanner V4 results. Record aggregate results under #2345 and retain scan details privately.
+
+Once the foundation applies the new exact pins, admission can deny replacement Pods from the previous release until the operator rolls out the new templates. If the upgrade stalls, inspect Flux and admission events before retrying. Review database compatibility before reverting the release and admission pins together through Git. A chart downgrade does not undo database migrations.
+
+## Deployment and qualification history
+
 **Stage 1 status — qualified.** [PR #2621](https://github.com/RovxBot/homelab-infra/pull/2621) merged at `bd33828f92d59b85dbf31b626827c9a7755afddd`. Owner readback confirmed the expected PSA labels, the generation 3 `Fail`/`Deny` guard with both conditions True, seven existing Ready pods and three Bound claims. On 19 December 2026 at 22:21 UTC, read-only diagnostics reported the foundation, operator, certificates and Central Flux Kustomizations Ready and Healthy at `a52af54e88d8f4934cd866abdf13bbbf928cdde4`. Recheck foundation readiness before promoting the enrollment PR.
 
 **Backup decision.** The owner accepted the residual risk of proceeding before the first verified StackRox B2 recovery points and corresponding system archive. Existing recovery acceptance stands. Verify the ordinary scheduled capture as a [follow-up](#scheduled-backup-verification), independently of activation. [#2621](https://github.com/RovxBot/homelab-infra/pull/2621#issuecomment-7875628720) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345#issuecomment-7875628259) · [#2432](https://github.com/RovxBot/homelab-infra/issues/2432#issuecomment-7875627842) · [#2346](https://github.com/RovxBot/homelab-infra/issues/2346)

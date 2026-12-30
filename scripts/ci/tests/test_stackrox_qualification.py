@@ -169,7 +169,7 @@ class StackRoxTest(unittest.TestCase):
         self.assertEqual(roles['stackrox:network-policies'][0]['verbs'], ['get', 'list', 'watch'])
 
     def test_pins_and_exceptions(self):
-        self.assertEqual(self.release['chart']['spec']['version'], '5.0.1')
+        self.assertEqual(self.release['chart']['spec']['version'], '5.0.2')
         manager = self.release['values']['manager']
         images = [v for k, v in manager['envOverrides'].items() if k.startswith('RELATED_IMAGE_')]
         self.assertEqual(len(images), 5)
@@ -216,7 +216,7 @@ class StackRoxTest(unittest.TestCase):
         parts = [self.release['values']['manager'], c['central'], c['central']['db'], c['centralWorker'],
                  c['configAsCode'], c['scannerV4']['indexer'], c['scannerV4']['matcher'], c['scannerV4']['db'],
                  s['sensor'], s['admissionControl']]
-        # 5.0.1 renders no separate node-inventory container. Init containers
+        # 5.0.2 renders no separate node-inventory container. Init containers
         # fit within their pod's regular sum. Both databases add cert-watcher.
         parts.extend([s['perNode']['collector'], s['perNode']['compliance']] * 8)
         for mode, cpu, memory, expected in [('requests', 10, 16, (6430, 21480)),
