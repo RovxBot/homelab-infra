@@ -17,6 +17,13 @@ spec:
         app: radarr
     spec:
       automountServiceAccountToken: false
+      # Use the qualified, restricted private DNS resolver for media integrations.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: [10.96.0.53]
+        searches: [media.svc.cluster.local, svc.cluster.local, cluster.local]
+        options:
+          - {name: ndots, value: "5"}
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -41,7 +48,7 @@ spec:
                       - metal5
       containers:
         - name: radarr
-          image: linuxserver/radarr:7.0.3.10918-ls331@sha256:07d984c203ea7f124d7382cf8155b3a84737f2d7877447259c9d20b69702d994
+          image: linuxserver/radarr:7.1.2.11103-ls333@sha256:19c62708aa10459ab1a71261e0b3d4827f619a08a6b0d9b10deea854b587f25a
           imagePullPolicy: Always
           ports:
             - containerPort: 7878

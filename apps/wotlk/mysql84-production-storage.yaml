@@ -1,0 +1,36 @@
+# Adopt the existing verified static PV/PVC; never provision another production volume.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: wotlk-mysql-production84-20261223
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Filesystem
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: wotlk
+    name: wotlk-mysql-production84-20261223
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: wotlk-mysql-production84-20261223
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wotlk-mysql-production84-20261223
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Filesystem
+  resources:
+    requests:
+      storage: 20Gi
+  storageClassName: ""
+  volumeName: wotlk-mysql-production84-20261223

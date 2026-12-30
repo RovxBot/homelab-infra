@@ -2,6 +2,16 @@
 
 Published Wiki [StackRox](https://github.com/RovxBot/homelab-infra/wiki/StackRox) · [#2344](https://github.com/RovxBot/homelab-infra/issues/2344) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [#2341](https://github.com/RovxBot/homelab-infra/issues/2341)
 
+## StackRox 5.0.2 upgrade
+
+**Status — implemented in Git, pending live qualification.** Tracked in [#2345](https://github.com/RovxBot/homelab-infra/issues/2345) under [epic #2828](https://github.com/RovxBot/homelab-infra/issues/2828). The [5.0.2 operator chart](https://raw.githubusercontent.com/stackrox/helm-charts/c3fdf0d1441ee2ac00f381c4ffb1f927f1c0f6bc/opensource/stackrox-operator-5.0.2.tgz) has SHA256 `3129917f94306db7315722dfcb6369423fc658f31c0a8f444f79339b0a45c9ba`. The six Quay manifest pins include Collector 3.26.7, as selected by the [5.0.2 source](https://github.com/stackrox/stackrox/blob/d9adae85551f6842f54e9c5db3647f8474b90489/COLLECTOR_VERSION).
+
+Reproduce the offline operator render and admission check with `python3 scripts/ci/stackrox/qualify.py "$(mktemp -d)"` (Go 1.27.3+, curl, OpenSSL and PyYAML). After merge, confirm the four StackRox Flux stages (foundation, operator, central and secured-cluster) are Ready at the reviewed revision. Verify the operator and operands run the pinned release, the Collector DaemonSet has eight Ready Pods, Sensor is connected, and the three previously affected digests have fresh successful Scanner V4 results. Record aggregate results under #2345 and retain scan details privately.
+
+Once the foundation applies the new exact pins, admission can deny replacement Pods from the previous release until the operator rolls out the new templates. If the upgrade stalls, inspect Flux and admission events before retrying. Review database compatibility before reverting the release and admission pins together through Git. A chart downgrade does not undo database migrations.
+
+## Deployment and qualification history
+
 **Stage 1 status — qualified.** [PR #2621](https://github.com/RovxBot/homelab-infra/pull/2621) merged at `bd33828f92d59b85dbf31b626827c9a7755afddd`. Owner readback confirmed the expected PSA labels, the generation 3 `Fail`/`Deny` guard with both conditions True, seven existing Ready pods and three Bound claims. On 19 December 2026 at 22:21 UTC, read-only diagnostics reported the foundation, operator, certificates and Central Flux Kustomizations Ready and Healthy at `a52af54e88d8f4934cd866abdf13bbbf928cdde4`. Recheck foundation readiness before promoting the enrollment PR.
 
 **Backup decision.** The owner accepted the residual risk of proceeding before the first verified StackRox B2 recovery points and corresponding system archive. Existing recovery acceptance stands. Verify the ordinary scheduled capture as a [follow-up](#scheduled-backup-verification), independently of activation. [#2621](https://github.com/RovxBot/homelab-infra/pull/2621#issuecomment-7875628720) · [#2345](https://github.com/RovxBot/homelab-infra/issues/2345#issuecomment-7875628259) · [#2432](https://github.com/RovxBot/homelab-infra/issues/2432#issuecomment-7875627842) · [#2346](https://github.com/RovxBot/homelab-infra/issues/2346)
@@ -378,7 +388,7 @@ kubectl get validatingwebhookconfiguration stackrox -o json |
 
 Reject policy evaluation on CREATE/UPDATE, unexpected mutating hooks, blocking failure behaviour or runtime kill/scale/network remediation grants. Confirm Kyverno and PSA denials still work and normal admitted operations and CONNECT remain unaffected during an approved outage check. Never edit operator-managed hooks. Use existing workload evidence and approved read-only diagnostics. Keep sensitive findings private.
 
-The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforcement and L7 proxy enabled. Verify both directions using observed identities after translation, including local host and remote control planes on 6443, admission 8443 and Sensor 9443. If traffic appears as remote-node, stop and qualify the precise control-plane source under [#2350](https://github.com/RovxBot/homelab-infra/issues/2350). Central 5.0.1 initializes its config-controller token exchanger via the service-account issuer `https://192.168.1.199:6443`; the issuer address is absent from the Kubernetes EndpointSlice, while the advertised JWKS endpoint `.190:6443` has kube-apiserver identity. On 13 December 2026 the owner reproduced a TCP timeout to .199 from Central while .190 connected. Permit only the Central app/service account to reach `.199/32` on TCP 6443. This is a targeted connectivity repair, not evidence of an observed policy-drop verdict. Verify the VIP is the legitimate issuer endpoint, Cilium realization and TCP success before a controlled Central-only restart to rerun initialization. Retain issuer, audience, role mapping, CA verification, and readiness checks. If the timeout persists, investigate routing/VIP ownership instead of broadening egress. Check DNS TCP/UDP 53, Central 443 to 8443, Sensor 443 to 8443, scanner 8443, PostgreSQL 5432, kubelet probes and TLS refresh. Require fresh definitions via Central, successful authenticated private and public image scans, and denials for unrelated clients, databases, API consumers and HTTPS destinations. Review any missing token or redirect hostname individually. Do not allow unrestricted web egress.
+The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforcement and L7 proxy enabled. Verify both directions using observed identities after translation, including local host and remote control planes on 6443, admission 8443 and Sensor 9443. If traffic appears as remote-node, stop and qualify the precise control-plane source under [#2350](https://github.com/RovxBot/homelab-infra/issues/2350). Central discovers OIDC metadata over verified TLS at the Kubernetes service-account issuer `https://10.70.60.5:6443`. The VLAN60 API VIP is separate from the Kubernetes API EndpointSlice addresses. Keep the Central app and `central` service account's exact `10.70.60.5/32` egress allowance on TCP 6443 aligned with the issuer. On 28 December 2026 the operator updated the existing Central `KUBE_SERVICE_ACCOUNT` integration in place and reported nine Ready deployments and eight Ready collectors after the policy and issuer corrections. Preserve audience `central.stackrox.io`, expiration one hour, subject `system:serviceaccount:stackrox:config-controller`, and the Configuration Controller role. Central persists the integration. Verify issuer discovery, CA validation, and config-controller authentication without logging tokens or recreating the integration. If connectivity regresses, inspect VIP ownership and translated Cilium identities before changing policy. Check DNS TCP/UDP 53, Central 443 to 8443, Sensor 443 to 8443, scanner 8443, PostgreSQL 5432, kubelet probes and TLS refresh. Require fresh definitions via Central, successful authenticated private and public image scans, and denials for unrelated clients, databases, API consumers and HTTPS destinations. Review any missing token or redirect hostname individually. Do not allow unrestricted web egress.
 
 * **Console** — `stackrox.cooked.beer` behind Cloudflare Access, restricted to the owner operator group with Entra MFA, no bypass. On 14 December 2026 the owner configured Central's separate tenant-specific OIDC provider, and Entra registration and assignment were independently verified. Cloudflare policy simulation allowed one and denied one; an authenticated browser reached the tunnel's intentional 404 at 10:12 UTC. PR #2550 activated the verified-TLS route before the final 404, with scoped Cloudflared egress and Central ingress at translated TCP 8443. Origin SNI remains `stackrox.internal.cooked.beer`; no direct origin DNS record or external Service. The ingress rule is part of the existing foundation policy rather than a separate non-pruned object. The owner confirmed native OIDC login. Role mapping, unauthenticated challenge, direct-origin denial, certificate validation, logout and renewal remain acceptance gates. Retain break-glass local admin. To roll back, remove the public console DNS record first (retain Access protection), then revert this GitOps change and verify the route and both network allows are absent; foundation has pruning disabled, so removing a standalone policy from composition alone would not revoke access. Preserve the existing MCP connector and tiers. No runtime/Collector or storage gate change.
 * **Gatus** — after both listeners are healthy, append the patch below to `infra/observability/kustomization.yaml`. Confirm healthy TCP checks and the existing failure/recovery routing. Keep diagnostics and scan contents out of alerts. TCP does not prove freshness.
@@ -393,6 +403,58 @@ patches:
       name: gatus
       namespace: monitoring
 ```
+
+### Registry CDN redirect qualification
+
+Status: proposed, pending owner-approved merge and runtime qualification under #2345. Registry redirects require matching entries in both `toFQDNs` and the TLS `serverNames` list of the existing registry HTTPS rule. The December 2026 correction adds only `production.cloudfront.docker.com` and `cdn.registry.k8s.io` for Central, Scanner V4 Indexer and Sensor. Retain the namespace isolation, existing destinations, DNS inspection and TCP 443 restriction. Do not allow CDN IP ranges, wildcard CDN names or general internet egress.
+
+After reviewing CI and explicitly approving the merge, use the owner's trusted workstation:
+
+```bash
+flux --context entra@homelab reconcile kustomization stackrox-foundation --with-source
+kubectl --context entra@homelab -n stackrox get cnp stackrox
+kubectl --context entra@homelab -n stackrox get cnp stackrox -o yaml
+kubectl --context entra@homelab -n stackrox get pods
+```
+
+Verify the applied Flux revision includes the reviewed commit, the policy is Valid, and both names appear in both lists under the unchanged selector. From Central, check HTTPS with certificate verification; any HTTP response (including 403/404 at the CDN root) demonstrates connectivity only, not successful blob access. If curl is absent, use approved existing diagnostic tooling rather than installing software or changing pod privileges.
+
+```bash
+kubectl --context entra@homelab -n stackrox exec deploy/central -c central -- \
+  sh -c 'for h in production.cloudfront.docker.com cdn.registry.k8s.io example.com; do
+    printf "%s " "$h"
+    curl --noproxy "*" --connect-timeout 5 --max-time 15 -sS -o /dev/null \
+      -w "HTTP=%{http_code}\\n" "https://$h/" || echo "connection failed"
+  done'
+```
+
+Require successful verified HTTPS to both CDNs and failure to reach the unrelated host (confirm DNS resolution and a working external control before treating failure as policy proof; corroborate with Cilium policy verdicts). Repeat from Indexer and Sensor where existing tooling permits. Confirm fresh post-change image assessments for affected Docker Hub and Kubernetes registry digests in the private StackRox console, including successful metadata and vulnerability processing, rather than clearing historical errors or relying on pod readiness. Check Central logs for new CDN timeouts and the existing StackRox health and freshness checks in Zabbix. Keep coverage acceptance open if scans remain incomplete. No application or scanner restart is required for the policy update itself.
+
+Rollback: revert the reviewed policy commit through Git, then reconcile the same foundation Kustomization and verify the two permissions are removed without changing the existing rules. Do not delete the CNP or suspend Flux. A rollback restores the previous restriction and may reintroduce the scanning gap.
+
+### Registry origin and integration qualification
+
+Follow-up to #2677 under #2345. The Docker Hub V4 indexer logs show a TCP timeout to `index.docker.io/v2/`; the previous rule permits `registry-1.docker.io` but not the former name. Central also reports no matching registry integration for `container-registry.oracle.com`, `docker.gitea.com`, `nvcr.io` and `lscr.io`. These four exact origins are prerequisites to qualifying integrations, not proof of a network drop. This change adds only those five names to the existing TCP 443 FQDN and SNI lists; it does not configure integrations, credentials, redirect wildcards or other permissions. Ignore intentionally invalid synthetic fixture domains.
+
+After approved merge:
+
+1. Verify foundation Ready at the reviewed revision and the live Cilium policy Valid, with the five names in both lists under the existing Central/Indexer/Sensor selector. Keep all default-deny and unrelated egress restrictions.
+2. Using existing in-container diagnostic utilities only, test certificate-verified HTTPS against each registry's `/v2/` from the selected components. A 401 challenge or other HTTP response establishes transport, not scan success. Corroborate failed connections with Cilium flow verdicts; inspect exact challenge/redirect domains before proposing additional rules. Repeat the unrelated-host negative control from the preceding section.
+3. Under separate owner approval in private Central, review existing **Platform Configuration → Integrations → Image Integrations**. Add only the missing exact registries as generic Docker/OCI integrations, prefer anonymous public reads where supported or a dedicated read-only registry credential where required. Do not disable TLS verification, reuse administrator credentials or publish tokens; test each integration. Avoid duplicate integrations.
+4. Confirm fresh image-level assessments on the deployed digests (including the Oracle MySQL 8.4 and Immich PG19 runtime), and verify current Docker Hub, Gitea, NVIDIA and LinuxServer image coverage. Compare scan time, digest, CVE/package/installed/fixed version, severity source and fixability; preserve unresolved findings and distinguish retained historical images from running deployments. A healthy pod or successful definitions update alone is not scan acceptance. Review node inventory separately; never permit a fake registry or disable node scans solely to hide errors.
+5. Check Central/Indexer/Matcher logs and existing Zabbix timestamp and scanner-assessment items. Unknown integration telemetry is not evidence of health. No application restart, scanner restart, database change or wider permission is required by the policy change.
+
+Rollback by reverting the reviewed Git change and verifying the original rule after reconciliation. Remove only newly created integrations under separate approval if needed. No vulnerability exceptions are implied.
+
+### Gitea image registry migration
+
+**Status — implemented in Git, pending production qualification.** Scanner V4 in StackRox 5.0.2 requires a blob `Content-Type` header that `docker.gitea.com` omits. Gitea, both runner controllers, the repository protection job and the Gitea MCP deployments now pin the corresponding `docker.io/gitea/` Linux/AMD64 manifests at the same versions. [Tracking issue #2345](https://github.com/RovxBot/homelab-infra/issues/2345) · [Epic #2828](https://github.com/RovxBot/homelab-infra/issues/2828)
+
+The 30 December 2026 registry check verified the four Docker Hub manifest digests and Linux/AMD64 image configs. Docker Hub returned `Content-Type: application/octet-stream` for the config reads and all 37 layer HEAD requests. A layer GET from each image also returned that header after the redirect to `production.cloudfront.docker.com`. Helm chart 12.7.0 rendered the new Gitea reference in the main container and all three init containers.
+
+The Gitea, runner and MCP AMD64 manifests match the previous pins. Both registries now publish `runner-images:ubuntu-24.04` with AMD64 digest `sha256:d62b73b6261301108551bc781762857fc95dde2577d6028c62db0d8b0d41ac68`, while the prior Git pin selects `sha256:e86c38c46d6b039ad439b3198bd26226236212f52123f7e5ffcd3f4e2ffe6a64` with different config and layer digests. Review this image change before merge.
+
+After approved rollout, confirm the affected workloads are healthy at the reviewed revision, including a successful repository protection job. Verify a fresh, complete Scanner V4 assessment for each deployed Docker Hub digest in private Central. Check for registry or CDN errors if an assessment remains incomplete. A Git revert restores the prior image references and the original scan failure.
 
 ### Kubernetes coverage items
 

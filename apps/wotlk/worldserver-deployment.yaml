@@ -29,7 +29,7 @@ spec:
         kubernetes.io/hostname: metal4
       initContainers:
         - name: db-import
-          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:db-import-test-staging-c09534321f16083e71d192571eacb02016a9c6cb
           imagePullPolicy: Always
           resources:
             requests:
@@ -138,6 +138,7 @@ spec:
               render_file /etc-tpl/mod_customnpcs.conf /etc-out/modules/mod_customnpcs.conf
               render_file /etc-tpl/mod_grimtokendailies.conf /etc-out/modules/mod_grimtokendailies.conf
               render_file /etc-tpl/mod_guildfunds.conf /etc-out/modules/mod_guildfunds.conf
+              render_file /etc-tpl/mod-dungeon-clear.conf /etc-out/modules/mod_dungeon_clear.conf
               render_file /etc-tpl/mod_playerbot_autonomy.conf /etc-out/modules/mod_playerbot_autonomy.conf
               chmod -R a+rwX /etc-out
           env:
@@ -180,7 +181,7 @@ spec:
             - name: etc
               mountPath: /etc-out
         - name: seed-module-config
-          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-c09534321f16083e71d192571eacb02016a9c6cb
           imagePullPolicy: Always
           resources:
             requests:
@@ -208,7 +209,7 @@ spec:
               mountPath: /azerothcore/env/dist/etc
       containers:
         - name: worldserver
-          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-9cd1a70da6e5799a18255edcd74b149f03361cbd
+          image: ghcr.io/rovxbot/azerothcore-wotlk:worldserver-test-staging-c09534321f16083e71d192571eacb02016a9c6cb
           imagePullPolicy: Always
           command:
             - sh
@@ -256,7 +257,7 @@ spec:
             - name: world
               containerPort: 8085
               hostPort: 8085
-              hostIP: 192.168.1.47
+              hostIP: 10.70.60.14
               protocol: TCP
             - name: soap
               # No hostPort: this administrative interface is service-only.
@@ -267,7 +268,7 @@ spec:
               port: world
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 60
+            failureThreshold: 180
           readinessProbe:
             tcpSocket:
               port: world

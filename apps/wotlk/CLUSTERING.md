@@ -21,7 +21,7 @@ running realm.
 3. Take a consistent MariaDB backup. ToCloud9 owns shared player/item/instance
    GUID allocation and introduces Redis/NATS state, so do not use an existing
    production database as the first test target without a recovery point.
-4. Confirm that `192.168.1.197:3724` and `192.168.1.47:8085` remain the client
+4. Confirm that `10.70.60.17:3724` and `10.70.60.14:8085` remain the client
    addresses. The staged ToCloud9 authserver and gateway retain those current
    fixed LAN bindings.
 

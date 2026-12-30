@@ -105,7 +105,9 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                     self.assertEqual(service['ports'][0]['nodePort'], 30283)
                     spec = self.policies[namespace]['immich-server']
                     peers = [GATUS, pod_peer({'app': 'wireguard-client'}, 'wireguard'),
-                             {'ipBlock': {'cidr': '192.168.1.0/24'}}]
+                             {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                             *({'ipBlock': {'cidr': cidr}} for cidr in
+                               ('10.70.10.0/26', '10.70.30.0/27', '10.70.90.2/32'))]
                 else:
                     self.assertEqual(service.get('type', 'ClusterIP'), 'ClusterIP')
                     spec = self.policies[namespace]['invoiceninja-app']
@@ -349,6 +351,9 @@ class MediaNetworkPolicyTests(unittest.TestCase):
                 ingress, = self.policies[app]['ingress']
                 self.assertCountEqual(ingress['from'], [
                     {'ipBlock': {'cidr': '192.168.1.0/24'}},
+                    *({'ipBlock': {'cidr': cidr}} for cidr in
+                      ('10.70.10.0/26', '10.70.30.0/27', '10.70.50.0/27', '10.70.90.2/32')
+                      if app == 'jellyfin'),
                     GATUS, HOMEPAGE, edge,
                     *(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app]),
                 ])
@@ -445,7 +450,7 @@ class MediaNetworkPolicyTests(unittest.TestCase):
     def test_candidate_targets_only_media(self):
         candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
         self.assertEqual(candidate['namespace'], 'media')
-        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
+        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml', 'private-https-connectivity.yaml'])
 
 
 class HomeAutomationNetworkPolicyTests(unittest.TestCase):
@@ -593,8 +598,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                 {'ipBlock': {'cidr': '10.77.0.0/24'}},
                 pod_peer({'app': 'wireguard-client'}, 'wireguard'), GATUS]
         for app, port, host in (
-                ('wotlk-authserver', 3724, '192.168.1.197'),
-                ('wotlk-worldserver', 8085, '192.168.1.47')):
+                ('wotlk-authserver', 3724, '10.70.60.17'),
+                ('wotlk-worldserver', 8085, '10.70.60.14')):
             deploy, = documents(f'apps/wotlk/{app.removeprefix("wotlk-")}-deployment.yaml')
             pod = deploy['spec']['template']['spec']
             self.assertFalse(pod.get('hostNetwork', False))
@@ -610,6 +615,17 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
         self.assertEqual(soap['spec']['ports'][0]['port'], 7878)
+
+    def test_realm_jobs_use_kubernetes_vlan_address(self):
+        for filename in ('realm-upsert', 'db-bootstrap'):
+            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
+            containers = job['spec']['jobTemplate']['spec']['template']['spec']['containers']
+            env = {entry['name']: entry.get('value')
+                   for container in containers for entry in container.get('env', [])}
+            self.assertEqual(env['REALM_LOCAL_ADDRESS'], '10.70.60.14')
+            self.assertEqual(env['REALM_LOCAL_SUBNET'], '255.255.255.224')
+            self.assertEqual(env['REALM_ADDRESS'], 'grim.cooked.beer')
+            self.assertEqual(env['REALM_WORLD_PORT'], '8443')
 
     def test_production_mysql_is_the_only_rendered_wotlk_policy(self):
         owner, = documents('clusters/home/apps/wotlk-kustomization.yaml')
@@ -750,7 +766,8 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         for key in ('startupProbe', 'readinessProbe'):
             self.assertEqual(nginx[key]['httpGet'], {'path': '/assets/998981.jpg', 'port': 'http'})
         inventory, = documents('apps/homepage/kustomization.yaml')
-        self.assertIn('assets-pvc.yaml', inventory['resources'])
+        self.assertNotIn('assets-pvc.yaml', inventory['resources'])
+        self.assertFalse((ROOT / 'apps/homepage/assets-pvc.yaml').exists())
 
     def test_nodeports_and_vaultwarden_egress_gate(self):
         for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),

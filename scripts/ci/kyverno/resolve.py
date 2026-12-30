@@ -7,7 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import yaml
 
@@ -18,8 +21,21 @@ def fetch(url):
     headers={}
     if url.startswith('https://api.github.com/') and os.environ.get('GH_TOKEN'):
         headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
-    with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=30) as response:
-        return response.read()
+    # Fetch the same authoritative URL after transient HTTP failures. Never
+    # substitute cached metadata, a different release, or an unverified source.
+    delays = (5, 10, 20)
+    transient = {408, 429, 500, 502, 503, 504}
+    for attempt in range(len(delays) + 1):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=30) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code not in transient or attempt == len(delays):
+                raise
+            error.close()
+            delay = delays[attempt]
+            print(f'Kyverno metadata fetch returned HTTP {error.code}; retrying in {delay}s', file=sys.stderr, flush=True)
+            time.sleep(delay)
 
 
 def supported_kubernetes(version):

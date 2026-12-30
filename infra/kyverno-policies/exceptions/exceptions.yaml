@@ -128,3 +128,58 @@ spec:
   - name: legacy-scope
     expression: ((request.namespace == "longhorn-system" || request.namespace == "wireguard" || request.namespace
       == "wotlk"))
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: music-assistant
+  namespace: kyverno
+  labels:
+    homelab.cooked.beer/owner: platform
+  annotations:
+    kyverno.cooked.beer/reason: >-
+      Music Assistant requires LAN multicast for Google Cast discovery and
+      direct player streaming. Only the host-network rule is excepted; the
+      non-root runtime and dedicated namespaced Pod guard remain enforced.
+    kyverno.cooked.beer/expires-at: '2027-02-28'
+    github.cooked.beer/issue-create: 'true'
+spec:
+  policyRefs:
+    - name: platform-pod-standards-disallow-host-network
+      kind: ValidatingPolicy
+  matchConditions:
+    - name: exact-music-assistant-deployment
+      expression: >-
+        object.kind == 'Deployment' &&
+        request.namespace == 'music-assistant' &&
+        object.metadata.name == 'music-assistant'
+---
+apiVersion: policies.kyverno.io/v1
+kind: PolicyException
+metadata:
+  name: metallb-native-speaker
+  namespace: kyverno
+  labels:
+    homelab.cooked.beer/owner: platform
+  annotations:
+    kyverno.cooked.beer/reason: >-
+      The pinned native L2 speaker requires hostNetwork, UID 0 and NET_RAW.
+      The native metallb-pods admission policy denies all other Pod shapes.
+    kyverno.cooked.beer/expires-at: '2027-02-28'
+    github.cooked.beer/issue-create: 'true'
+spec:
+  policyRefs:
+    - name: platform-pod-standards-disallow-host-network
+      kind: ValidatingPolicy
+    - name: platform-pod-standards-require-runtime-hardening
+      kind: ValidatingPolicy
+  matchConditions:
+    - name: exact-native-speaker
+      expression: >-
+        object.kind == 'DaemonSet' &&
+        request.namespace == 'metallb-system' &&
+        object.metadata.name == 'metallb-speaker' &&
+        object.spec.template.spec.serviceAccountName == 'metallb-speaker' &&
+        object.spec.template.spec.containers.size() == 1 &&
+        object.spec.template.spec.containers[0].image ==
+          'quay.io/metallb/speaker:v0.16.1@sha256:16561e96531e1852d5c229ad7fae6e994dcfa983ff7f4de6b6208b34a4e2ddbc'

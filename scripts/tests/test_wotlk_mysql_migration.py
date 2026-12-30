@@ -341,7 +341,8 @@ class Guards(unittest.TestCase):
                 ingressDeny=[dict(fromEntities=["all"])], egressDeny=[dict(toEntities=["all"])])),
             "endpointslices": dict(items=[dict(metadata=dict(labels={
                 "kubernetes.io/service-name": "wotlk-mariadb"}),
-                endpoints=[dict(targetRef=dict(name=m.SOURCE), addresses=["source"])])]),
+                endpoints=[dict(targetRef=dict(name=m.SOURCE), addresses=["source"])]),
+                dict(endpoints=None), dict(endpoints=[])]),
             "cronjobs": dict(items=[obj(n, suspend=True) for n in m.SCHEDULES]),
             "cronjob": obj("backup", suspend=True),
             "backuptargets.longhorn.io": dict(status=dict(available=True),
@@ -354,6 +355,9 @@ class Guards(unittest.TestCase):
 
         with patch.object(m, "controller", return_value=dict(name="rs")), patch.object(m, "bound"):
             m.workloads(get, True)
+            with patch.dict(resources["endpointslices"]["items"][0], endpoints=None), \
+                    self.assertRaisesRegex(m.Stop, "unexpected production endpoints"):
+                m.workloads(get, True)
             for key in ["pods", "jobs"]:
                 resources[key]["items"].append(obj("db-import"))
                 with self.assertRaises(m.Stop):

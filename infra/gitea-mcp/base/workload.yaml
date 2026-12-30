@@ -41,7 +41,7 @@ spec:
             value: "1"
       containers:
         - name: mcp
-          image: docker.gitea.com/gitea-mcp-server:1.14.0@sha256:56c682920265fd5edec3c8ea46bf8a6e30afe13084159f5a2c5a8f0f46874dc5
+          image: docker.io/gitea/gitea-mcp-server:1.14.0@sha256:e39ebaf9b0bacbf50e0a18dbe5f4189a623640bdea24079c8fdcfbaeced50033
           command: [/app/gitea-mcp]
           args: [-t, http, -b, 127.0.0.1, -p, "8080", -oauth, -oauth-public-url, "https://$(MCP_HOST)"]
           envFrom:

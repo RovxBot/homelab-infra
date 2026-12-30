@@ -11,13 +11,20 @@ This sets up a **site-to-site WireGuard tunnel** where:
 - Gateway pod: `Deployment/wireguard-client` (`infra/wireguard/wireguard-client-deployment.yaml`)
 - Flux-managed secret: `Secret/wireguard-client-conf` from `infra/wireguard/wireguard-client-conf.enc.yaml`
 
-## What you get
+## Public-edge routes
 
-From the VPS you can reach home IPs (example):
-- `192.168.1.190` (Talos control plane)
-- `192.168.1.197` (metal7)
+The VPS cluster peer (`10.77.0.2/32`) routes only the required backend /32s:
+- `10.70.60.17` (metal7: Immich 30283, Jellyfin 32096, WotLK auth 3724)
+- `10.70.60.14` (metal4: WotLK world 8085)
 
-Then you can use `kubectl` against the cluster API over the tunnel, or port-forward to in-cluster services.
+Retain the legacy `192.168.1.197/32` and `192.168.1.47/32` peer routes
+until an actual WotLK login is confirmed and their retirement is reviewed.
+These routes do not grant general control-plane or LAN access.
+
+Independent VPS administration uses the workstation peer `10.77.0.3/32`
+with client AllowedIPs limited to `10.77.0.1/32`. Preserve its server-side
+systemd drop-in and never expose public SSH. See the
+[OCI edge runbook](../../terraform/oci-free-tier/ops/wireguard/README.md).
 
 ## Notes
 

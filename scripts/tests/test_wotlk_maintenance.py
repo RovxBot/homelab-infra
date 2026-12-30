@@ -1,6 +1,9 @@
-"""Guard application restoration and the remaining maintenance holds for issue #2498."""
+"""Guard WotLK MySQL 8.4 game writer restoration (#2644) and existing maintenance holds (#2498)."""
 
 from pathlib import Path
+import os
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -23,13 +26,106 @@ def resources(path, kind):
     }
 
 
+def config_values(path):
+    result = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if line.startswith(("#", "[")) or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key in result:
+            raise AssertionError(f"Duplicate config key: {key}")
+        result[key] = value
+    return result
+
+
+class WotLKAutonomyTests(unittest.TestCase):
+    app = ROOT / "apps/wotlk"
+
+    def test_catalog_gates_and_bounded_runs(self):
+        dc = config_values(self.app / "config/mod_dungeon-clear.conf")
+        autonomy = config_values(self.app / "config/mod-playerbot-autonomy.conf")
+        prefix = "PlayerbotAutonomy.Operations."
+        # The kill switch and disabling admission must remain usable for drain.
+        if autonomy[prefix + "CatalogDungeons"] != "1" or autonomy[prefix + "Enable"] != "1":
+            return
+        for key in ("AssembleGroups", "TrustedDungeon", "AutoEntry", "AutoExit", "InnRendezvous"):
+            self.assertEqual(autonomy[prefix + key], "1", key)
+        self.assertEqual(dc["DungeonClear.Enable"], "1")
+        self.assertEqual(dc["DungeonClear.Autonomy.Enable"], "1")
+        self.assertEqual(dc["DungeonClear.Autonomy.MaxExpansion"], autonomy[prefix + "RealmMaxExpansion"])
+        self.assertIn(autonomy[prefix + "RealmMaxExpansion"], ("0", "1"))
+        self.assertEqual(autonomy[prefix + "MaxReal"], "1")
+        self.assertEqual(autonomy[prefix + "CrossGuild"], "0")
+        for key, lo, hi in (("AssemblySeconds", 30, 1800), ("RunSeconds", 30, 7200),
+                            ("ProgressSeconds", 30, 1800), ("MapCooldownSeconds", 0, 7200)):
+            self.assertTrue(lo <= int(autonomy[prefix + key]) <= hi, key)
+
+    def test_guild_target_and_roster_refresh_budget(self):
+        autonomy = config_values(self.app / "config/mod-playerbot-autonomy.conf")
+        guild = "PlayerbotAutonomy.GuildDirector."
+        ops = "PlayerbotAutonomy.Operations."
+        count = int(autonomy[guild + "GuildCount"])
+        members = int(autonomy[guild + "MaxMembers"])
+        refresh = int(autonomy[ops + "RefreshPerSecond"])
+        self.assertEqual(count, 8)
+        self.assertEqual(autonomy[guild + "AlliancePercent"], "50")
+        self.assertIn(autonomy[guild + "ResumeTransientQuarantine"], ("0", "1"))
+        self.assertTrue(1 <= refresh <= 16)
+        self.assertGreaterEqual(int(autonomy[ops + "MaxCandidates"]), count * members)
+        # One guild per pass; allow rounding up, not merely total / budget.
+        self.assertLess(count * ((members + refresh - 1) // refresh),
+                        int(autonomy[ops + "MaxSnapshotAgeSeconds"]))
+
+    def test_configmap_renderer_and_module_log(self):
+        deployment, = documents(self.app / "worldserver-deployment.yaml")
+        init = deployment["spec"]["template"]["spec"]["initContainers"]
+        names = [container["name"] for container in init]
+        self.assertLess(names.index("db-import"), names.index("render-config"))
+        self.assertLess(names.index("render-config"), names.index("seed-module-config"))
+        render = init[names.index("render-config")]["command"][-1]
+        bundle, = documents(self.app / "kustomization.yaml")
+        generator = next(g for g in bundle["configMapGenerator"] if g["name"] == "wotlk-worldserver-config")
+        inputs = dict(value.split("=", 1) for value in generator["files"])
+        relevant = {
+            "mod-dungeon-clear.conf": "config/mod_dungeon-clear.conf",
+            "mod_playerbot_autonomy.conf": "config/mod-playerbot-autonomy.conf",
+            "worldserver.conf": "config/worldserver.conf",
+        }
+        self.assertEqual({key: inputs[key] for key in relevant}, relevant)
+        with tempfile.TemporaryDirectory(prefix="wotlk-render-") as tmp:
+            tpl, out = Path(tmp) / "tpl", Path(tmp) / "out"
+            tpl.mkdir()
+            out.mkdir()
+            for key, source in inputs.items():
+                # Exercise the actual rendering script in isolation. Unrelated
+                # configuration inputs need only be present for this test.
+                (tpl / key).write_text((self.app / source).read_text() if key in relevant else "# fixture\n")
+            env = os.environ.copy()
+            env.update({key: "fixture" for key in ("DB_HOST", "DB_PORT", "DB_AUTH_DB", "DB_WORLD_DB",
+                       "DB_CHAR_DB", "DATA_DIR", "DB_USER", "DB_PASSWORD", "SOAP_USERNAME", "SOAP_PASSWORD")})
+            subprocess.run(["sh", "-ec", render.replace("/etc-tpl", str(tpl)).replace("/etc-out", str(out))],
+                           check=True, env=env)
+            for key, filename in (("mod-dungeon-clear.conf", "mod_dungeon_clear.conf"),
+                                  ("mod_playerbot_autonomy.conf", "mod_playerbot_autonomy.conf")):
+                self.assertEqual((out / "modules" / filename).read_text(), (tpl / key).read_text())
+            rendered = config_values(out / "worldserver.conf")
+            # INFO must reach a console appender for expedition telemetry.
+            logger = rendered["Logger.module"].split(",")
+            self.assertGreaterEqual(int(logger[0]), 4)
+            self.assertTrue(any(rendered["Appender." + name].startswith("1,4,")
+                                for name in logger[1].split()))
+            self.assertEqual(rendered["Logger.root"], "2,Console Errors")
+            self.assertTrue(rendered["Appender.Console"].startswith("1,2,"))
+
+
 class WotLKMaintenanceTests(unittest.TestCase):
-    def test_game_writers_restored_with_registration_security_hold_and_staging_offline(self):
+    def test_game_writers_restored_with_registration_security_hold(self):
+        # #2644: only the two qualified game deployments resume.
         for path, kind, expected in (
             ("apps/wotlk", "Deployment", {"wotlk-authserver": 1, "wotlk-worldserver": 1}),
             ("apps/grimguzzler-registration", "Deployment", {"grimguzzler-registration": 0}),
             ("apps/wotlk", "StatefulSet", {"wotlk-mariadb": 1}),
-            ("apps/wotlk/mysql-staging", "Deployment", {"wotlk-mysql-staging": 0}),
         ):
             with self.subTest(path=path, kind=kind):
                 specs = resources(Path(path), kind)
@@ -71,14 +167,11 @@ class WotLKMaintenanceTests(unittest.TestCase):
     def test_longhorn_capture_resumed_without_remote_retention(self):
         path = Path("infra/longhorn")
         bundle, = documents(path / "kustomization.yaml")
-        for filename, name in (
-            ("weekly-system-backup.yaml", "longhorn-weekly-system-backup"),
-            ("weekly-backup-retention.yaml", "longhorn-latest-backup-retention"),
-        ):
-            with self.subTest(name=name):
-                self.assertIn(filename, bundle["resources"])
-                cronjob, = (doc for doc in documents(path / filename) if doc["kind"] == "CronJob")
-                self.assertEqual(cronjob["metadata"]["name"], name)
-                self.assertIs(cronjob["spec"]["suspend"], name == "longhorn-latest-backup-retention")
-                if name == "longhorn-weekly-system-backup":
-                    self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        self.assertIn("weekly-system-backup.yaml", bundle["resources"])
+        self.assertNotIn("weekly-backup-retention.yaml", bundle["resources"])
+        cronjob, = (doc for doc in documents(path / "weekly-system-backup.yaml")
+                    if doc["kind"] == "CronJob")
+        self.assertEqual(cronjob["metadata"]["name"], "longhorn-weekly-system-backup")
+        self.assertIs(cronjob["spec"]["suspend"], False)
+        self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        self.assertEqual(cronjob["spec"]["concurrencyPolicy"], "Forbid")

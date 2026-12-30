@@ -36,6 +36,7 @@ resources:
   - mariadb-networkpolicy.yaml
   - mariadb-service.yaml
   - mariadb-headless-service.yaml
+  - mysql84-production-storage.yaml
   - mariadb-statefulset.yaml
   - data-pvc-rwx.yaml
   - acore-source-configmap.yaml
