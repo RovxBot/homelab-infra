@@ -406,11 +406,11 @@ class WotLKMySQLStagingTests(unittest.TestCase):
             "storage.yaml", "mysql.yaml", "config.yaml", "networkpolicy.yaml",
         ])
 
-    def test_restore_deployment_runs_pinned_mysql_on_the_static_claim(self):
+    def test_restore_deployment_is_parked_on_the_static_claim(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         self.assertEqual(workload["kind"], "Deployment")
         spec = workload["spec"]
-        self.assertEqual(spec["replicas"], 1)
+        self.assertEqual(spec["replicas"], 0)
         self.assertEqual(spec["revisionHistoryLimit"], 0)
         self.assertEqual(spec["strategy"], {"type": "Recreate"})
         pod = spec["template"]["spec"]
