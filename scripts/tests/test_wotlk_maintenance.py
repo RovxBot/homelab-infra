@@ -167,14 +167,11 @@ class WotLKMaintenanceTests(unittest.TestCase):
     def test_longhorn_capture_resumed_without_remote_retention(self):
         path = Path("infra/longhorn")
         bundle, = documents(path / "kustomization.yaml")
-        for filename, name in (
-            ("weekly-system-backup.yaml", "longhorn-weekly-system-backup"),
-            ("weekly-backup-retention.yaml", "longhorn-latest-backup-retention"),
-        ):
-            with self.subTest(name=name):
-                self.assertIn(filename, bundle["resources"])
-                cronjob, = (doc for doc in documents(path / filename) if doc["kind"] == "CronJob")
-                self.assertEqual(cronjob["metadata"]["name"], name)
-                self.assertIs(cronjob["spec"]["suspend"], name == "longhorn-latest-backup-retention")
-                if name == "longhorn-weekly-system-backup":
-                    self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        self.assertIn("weekly-system-backup.yaml", bundle["resources"])
+        self.assertNotIn("weekly-backup-retention.yaml", bundle["resources"])
+        cronjob, = (doc for doc in documents(path / "weekly-system-backup.yaml")
+                    if doc["kind"] == "CronJob")
+        self.assertEqual(cronjob["metadata"]["name"], "longhorn-weekly-system-backup")
+        self.assertIs(cronjob["spec"]["suspend"], False)
+        self.assertEqual(cronjob["spec"]["startingDeadlineSeconds"], 900)
+        self.assertEqual(cronjob["spec"]["concurrencyPolicy"], "Forbid")
