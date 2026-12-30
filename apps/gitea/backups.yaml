@@ -11,11 +11,11 @@ metadata:
 rules:
   - apiGroups: [apps]
     resources: [deployments]
-    resourceNames: [gitea, gitea-protection, gitea-mirror]
+    resourceNames: [gitea, gitea-protection]
     verbs: [get]
   - apiGroups: [apps]
     resources: [deployments/scale]
-    resourceNames: [gitea, gitea-protection, gitea-mirror]
+    resourceNames: [gitea, gitea-protection]
     verbs: [get, patch, update]
   - apiGroups: [batch]
     resources: [jobs]
@@ -46,7 +46,8 @@ spec:
   timeZone: Australia/Adelaide
   # Dedicated repository initialization and isolated cold restore passed on
   # 2026-10-31; see docs/gitea/operations.md and validation-results.json.
-  suspend: false
+  # Keep held until the revised backup template is reconciled and qualified (#2830).
+  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 1800
   successfulJobsHistoryLimit: 2
@@ -120,9 +121,6 @@ spec:
                   readOnly: true
                 - name: protection
                   mountPath: /protection
-                - name: mirror
-                  mountPath: /mirror
-                  readOnly: true
                 - name: secrets
                   mountPath: /recovery
                   readOnly: true
@@ -140,9 +138,6 @@ spec:
             - name: protection
               persistentVolumeClaim:
                 claimName: gitea-protection
-            - name: mirror
-              persistentVolumeClaim:
-                claimName: gitea-mirror
             - name: secrets
               projected:
                 defaultMode: 0440
