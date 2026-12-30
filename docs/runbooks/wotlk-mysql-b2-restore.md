@@ -1,5 +1,12 @@
 # WotLK MySQL recovery from Backblaze B2
 
+**Historical procedure — retired 30 December 2026.** The operator approved
+retirement of the MySQL 8.0 staging, prior production rollback and upgrade
+artifact after MySQL 8.4 production acceptance. Do not apply these 8.0
+fixtures, recreate the former Flux owner or back up obsolete volumes.
+The active claim is `wotlk-mysql-production84-20261223`. Its existing
+backup and production manifests are not part of this retirement.
+
 **Draft** for [#2644](https://github.com/RovxBot/homelab-infra/issues/2644) · Recovery history [#2498](https://github.com/RovxBot/homelab-infra/issues/2498) · Intended Wiki destination [AzerothCore WotLK](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
 
 ## 23 December 2026 — Static MySQL 8.0 performance restore

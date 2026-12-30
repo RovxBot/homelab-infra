@@ -391,26 +391,22 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         layout, = documents(f"{STAGING}/kustomization.yaml")
         self.assertNotIn("source-pv-retention.yaml", layout["resources"])
 
-    def test_staging_waits_for_production_and_disk_tags(self):
+    def test_retired_staging_is_outside_the_production_graph(self):
         root, = documents("clusters/home/kustomization.yaml")
-        self.assertIn(STAGING_FLUX, root["resources"])
-        staging, = documents(f"clusters/home/{STAGING_FLUX}")
-        self.assertEqual(staging["spec"]["path"], f"./{STAGING}")
-        self.assertCountEqual(staging["spec"]["dependsOn"], [
-            {"name": "apps-wotlk"}, {"name": "cilium"}, {"name": "longhorn-node-disks"},
-        ])
-        self.assertTrue(staging["spec"]["wait"])
+        self.assertNotIn(STAGING_FLUX, root["resources"])
+        self.assertFalse((ROOT / "clusters/home" / STAGING_FLUX).exists())
+        # Historical migration fixtures remain isolated and are not deployed.
         resources, = documents(f"{STAGING}/kustomization.yaml")
         self.assertEqual(resources["namespace"], "wotlk")
         self.assertCountEqual(resources["resources"], [
             "storage.yaml", "mysql.yaml", "config.yaml", "networkpolicy.yaml",
         ])
 
-    def test_restore_deployment_runs_pinned_mysql_on_the_static_claim(self):
+    def test_restore_deployment_is_parked_on_the_static_claim(self):
         workload, = documents(f"{STAGING}/mysql.yaml")
         self.assertEqual(workload["kind"], "Deployment")
         spec = workload["spec"]
-        self.assertEqual(spec["replicas"], 1)
+        self.assertEqual(spec["replicas"], 0)
         self.assertEqual(spec["revisionHistoryLimit"], 0)
         self.assertEqual(spec["strategy"], {"type": "Recreate"})
         pod = spec["template"]["spec"]

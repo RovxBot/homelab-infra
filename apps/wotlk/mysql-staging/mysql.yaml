@@ -5,7 +5,8 @@ metadata:
   labels:
     homelab.cooked.beer/owner: sam
 spec:
-  replicas: 1
+  # MySQL 8.4 production is accepted; the old restore fixture stays offline.
+  replicas: 0
   revisionHistoryLimit: 0
   strategy:
     type: Recreate
