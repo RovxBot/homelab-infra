@@ -90,8 +90,13 @@ class ScanContractTests(unittest.TestCase):
         workflow = yaml.safe_load((root / ".github/workflows/kubernetes-mcp.yml").read_text())
         scan = workflow["jobs"]["scan"]
         self.assertTrue(any("test_security_ci_scan.py" in s.get("run", "") for s in scan["steps"]))
-        self.assertTrue(any("python3 scripts/ci/scan_image.py" in s.get("run", "") for s in scan["steps"]))
-        self.assertTrue(any(s.get("env", {}).get("SCAN_IMAGE_REPOSITORY") == S.IMAGE for s in scan["steps"]))
+        scan_step, = (s for s in scan["steps"] if s.get("run") == "python3 scripts/ci/scan_image.py")
+        self.assertEqual(scan_step["env"]["SCAN_IMAGE_REPOSITORY"], S.IMAGE)
+        dispatch_inputs = workflow[True]["workflow_dispatch"]["inputs"]  # PyYAML treats 'on' as YAML 1.1 true.
+        for name in ("baseline_digest", "baseline_source_sha"):
+            self.assertEqual(dispatch_inputs[name]["type"], "string")
+            self.assertFalse(dispatch_inputs[name].get("required", False))
+            self.assertEqual(scan_step["env"]["SCAN_" + name.upper()], "${{ inputs." + name + " }}")
 
     def serious(self, version="1", severity="High", fix="fixed"):
         return {"vulnerability":{"namespace":"PRIVATE-NS","id":"PRIVATE-CVE","severity":severity,
