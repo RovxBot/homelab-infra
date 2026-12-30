@@ -50,6 +50,9 @@ spec:
     networkPolicies:
       restrictInternalTraffic: false
 
+    csi:
+      allowControllerSecretAccess: false
+
     service:
       ui:
         type: NodePort
