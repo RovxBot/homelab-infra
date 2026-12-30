@@ -88,7 +88,7 @@ elif program == "restic":
     if action in ("check", "forget"):
         # All remote work shares the cold timeout; the backup Pod must exit
         # before an application on another node can acquire its RWO volumes.
-        if state != {"gitea": 0, "gitea-protection": 0, "gitea-mirror": 0}:
+        if state != {"gitea": 0, "gitea-protection": 0}:
             sys.exit(43)
     if action == "list":
         sys.stdout.write("locked-repository" if os.environ.get("TEST_RESTIC_LOCKED") else "")
@@ -112,9 +112,9 @@ class BackupFixture:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for directory in ("bin", "work", "gitea", "protection", "mirror", "recovery", "scripts"):
+        for directory in ("bin", "work", "gitea", "protection", "recovery", "scripts"):
             (self.root / directory).mkdir()
-        self.expected = {"gitea": 1, "gitea-protection": 1, "gitea-mirror": 0}
+        self.expected = {"gitea": 1, "gitea-protection": 1}
         (self.root / "replicas.json").write_text(json.dumps(self.expected))
         (self.root / "events").touch()
         (self.root / "scripts/protected-repositories.json").write_text("{}")
@@ -124,7 +124,7 @@ class BackupFixture:
         for name in ("kubectl", "restic", "pg_dump", "pg_restore", "pg_dumpall", "df", "psql"):
             (self.root / "bin" / name).symlink_to(executable)
         # Redirect only absolute mount paths; preserve deployment/gitea names.
-        script = re.sub(r"(?<![\w/.-])/(work|gitea|protection|mirror|recovery|scripts)\b",
+        script = re.sub(r"(?<![\w/.-])/(work|gitea|protection|recovery|scripts)\b",
                         lambda match: str(self.root / match[1]), SCRIPT.read_text())
         self.script = self.root / "backup.sh"
         self.script.write_text(script)
@@ -146,13 +146,35 @@ class BackupFixture:
 
 
 
+class MirrorRetirementManifestTests(unittest.TestCase):
+    def test_backup_does_not_mount_or_scale_retired_mirror(self):
+        import yaml
+        root = SCRIPT.parents[2]
+        docs = list(yaml.safe_load_all((root / "apps/gitea/backups.yaml").read_text()))
+        cron = next(d for d in docs if d["kind"] == "CronJob")
+        pod = cron["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+        self.assertTrue(cron["spec"]["suspend"])
+        self.assertEqual({v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"]
+                          if "persistentVolumeClaim" in v}, {"gitea-data", "gitea-protection"})
+        role = next(d for d in docs if d["kind"] == "Role")
+        for rule in role["rules"]:
+            self.assertNotIn("gitea-mirror", rule.get("resourceNames", []))
+        resources = yaml.safe_load((root / "apps/gitea/kustomization.yaml").read_text())["resources"]
+        self.assertNotIn("synchronization.yaml", resources)
+        bundle = list(yaml.safe_load_all((root / "apps/gitea/mirroring.yaml").read_text()))
+        self.assertEqual({(d["kind"], d["metadata"]["name"]) for d in bundle}, {
+            ("PersistentVolumeClaim", "gitea-protection"),
+            ("Service", "gitea-protection"), ("Deployment", "gitea-protection"),
+        })
+
+
 class BackupTests(BackupFixture, unittest.TestCase):
-    def test_success_finishes_remote_work_before_resuming_and_keeps_mirror_retired(self):
+    def test_success_finishes_remote_work_before_resuming_without_mirror(self):
         result = self.run_backup()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_recovered(failed=False)
         events = (self.root / "events").read_text()
-        self.assertNotIn("scale gitea-mirror", events)
+        self.assertNotIn("gitea-mirror", events)
         self.assertLess(events.index("check started"), events.index("scale gitea 1"))
         self.assertLess(events.index("forget started"), events.index("scale gitea-protection 1"))
 
@@ -339,7 +361,7 @@ class KubernetesTLSAuthenticationTests(BackupFixture, unittest.TestCase):
                 elif "/deployments/" in path:
                     name = path.rsplit("/", 1)[-1]
                     data = {"kind": "Deployment", "apiVersion": "apps/v1", "metadata": {"name": name},
-                            "spec": {"replicas": 0 if name == "gitea-mirror" else 1}}
+                            "spec": {"replicas": 1}}
                 elif path.endswith("/jobs"):
                     data = {"kind": "JobList", "apiVersion": "batch/v1", "items": []}
                 else:
