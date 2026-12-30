@@ -1,4 +1,3 @@
-# DRAFT: integration fixtures only; activation gates are not satisfied.
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException
 metadata:
@@ -7,9 +6,9 @@ metadata:
   labels:
     homelab.cooked.beer/owner: platform
   annotations:
-    kyverno.cooked.beer/reason: Helm-managed platform namespaces do not expose consistent workload owner labels,
-      service probes, or resource budgets.
-    kyverno.cooked.beer/expires-at: '2026-12-21'
+    kyverno.cooked.beer/reason: Storage chart hooks and controller-generated CSI and engine workloads still lack the
+      required owner labels, resource budgets, or probes.
+    kyverno.cooked.beer/expires-at: '2027-01-31'
     github.cooked.beer/issue-create: 'true'
     github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2133
 spec:
@@ -33,9 +32,10 @@ metadata:
   labels:
     homelab.cooked.beer/owner: platform
   annotations:
-    kyverno.cooked.beer/reason: NVIDIA GPU Operator and Node Feature Discovery need host-level hardware access;
-      Talos remains the provider of the driver and container toolkit.
-    kyverno.cooked.beer/expires-at: '2026-12-21'
+    kyverno.cooked.beer/reason: NVIDIA GPU Operator and Node Feature Discovery chart hooks and generated operands still
+      lack owner labels, resource budgets, digest pins, or runtime hardening and need host hardware access.
+      Talos provides the driver and container toolkit.
+    kyverno.cooked.beer/expires-at: '2027-01-31'
     github.cooked.beer/issue-create: 'true'
     github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2133
 spec:
@@ -89,8 +89,9 @@ metadata:
   labels:
     homelab.cooked.beer/owner: platform
   annotations:
-    kyverno.cooked.beer/reason: Selected workloads still rely on tag-based updates or upstream-managed image tags.
-    kyverno.cooked.beer/expires-at: '2026-12-21'
+    kyverno.cooked.beer/reason: WotLK authserver and worldserver still consume tagged build outputs, and storage chart hooks
+      and generated controllers use upstream image tags.
+    kyverno.cooked.beer/expires-at: '2027-01-31'
     github.cooked.beer/issue-create: 'true'
     github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2133
 spec:
@@ -99,11 +100,10 @@ spec:
     kind: ValidatingPolicy
   matchConditions:
   - name: legacy-scope
-    expression: ((request.namespace == "longhorn-system" || request.namespace == "wireguard" || request.namespace
-      == "wotlk" && object.kind in ["Deployment", "StatefulSet"])) || ((object.kind == "Deployment" || object.kind == "CronJob" || object.kind == "StatefulSet")
-      && (request.namespace == "cloudflared" || request.namespace == "homepage")
-      && (object.metadata.name == "cloudflared" || object.metadata.name == "grimguzzler-registration" || object.metadata.name
-      == "homepage-assets" || object.metadata.name == "pod-report"))
+    expression: >-
+      request.namespace == "longhorn-system" ||
+      (request.namespace == "wotlk" && object.kind == "Deployment" &&
+      object.metadata.name in ["wotlk-authserver", "wotlk-worldserver"])
 ---
 apiVersion: policies.kyverno.io/v1
 kind: PolicyException
@@ -113,9 +113,9 @@ metadata:
   labels:
     homelab.cooked.beer/owner: platform
   annotations:
-    kyverno.cooked.beer/reason: Certain namespaces run storage, networking, or game workloads that need privileged
-      runtime behavior.
-    kyverno.cooked.beer/expires-at: '2026-12-21'
+    kyverno.cooked.beer/reason: Storage CSI and engine operands need host access, the WireGuard container runs privileged,
+      and WotLK recovery and server templates still need runtime-hardening qualification.
+    kyverno.cooked.beer/expires-at: '2027-01-31'
     github.cooked.beer/issue-create: 'true'
     github.cooked.beer/issue-url: https://github.com/RovxBot/homelab-infra/issues/2133
 spec:

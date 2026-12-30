@@ -1,4 +1,3 @@
-# Candidate only. Replace the automation base reference in a reviewed activation PR.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
