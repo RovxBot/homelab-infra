@@ -81,7 +81,7 @@ func render(cr *unstructured.Unstructured, values chartutil.Values, prefix image
 	ch, err := image.GetDefaultImage().LoadChart(prefix, meta)
 	check(err)
 	caps := chartutil.DefaultCapabilities.Copy()
-	caps.KubeVersion = chartutil.KubeVersion{Version: "v1.34.1", Major: "1", Minor: "34"}
+	caps.KubeVersion = chartutil.KubeVersion{Version: "v1.35.12", Major: "1", Minor: "35"}
 	caps.APIVersions = chartutil.VersionSet{"v1", "apps/v1", "batch/v1", "policy/v1", "admissionregistration.k8s.io/v1"}
 	vals, err := chartutil.ToRenderValues(ch, values, chartutil.ReleaseOptions{
 		Name: cr.GetName(), Namespace: cr.GetNamespace(), Revision: 1, IsInstall: true,

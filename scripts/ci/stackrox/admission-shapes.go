@@ -41,7 +41,7 @@ func check(err error) {
 func main() {
 	decoder := json.NewDecoder(os.Stdin)
 	writer := json.NewEncoder(os.Stdout)
-	psa, err := policy.NewEvaluator(policy.DefaultChecks())
+	psa, err := policy.NewEvaluator(policy.DefaultChecks(), nil)
 	check(err)
 	for {
 		var document json.RawMessage
@@ -97,7 +97,7 @@ func writeCollectorShapes(writer *json.Encoder, ds *apps.DaemonSet) {
 }
 
 func verifyPSA(psa policy.Evaluator, template *core.PodTemplateSpec, allowed bool) {
-	result := policy.AggregateCheckResults(psa.EvaluatePod(api.LevelVersion{Level: api.LevelRestricted, Version: api.MajorMinorVersion(1, 34)}, &template.ObjectMeta, &template.Spec))
+	result := policy.AggregateCheckResults(psa.EvaluatePod(api.LevelVersion{Level: api.LevelRestricted, Version: api.MajorMinorVersion(1, 35)}, &template.ObjectMeta, &template.Spec))
 	if result.Allowed != allowed {
 		panic(fmt.Sprintf("unexpected restricted PSA result for %q: %v", template.Labels["app"], result))
 	}

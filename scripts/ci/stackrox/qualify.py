@@ -16,9 +16,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 STACKROX = ROOT / "infra/stackrox"
 FOUNDATION = STACKROX / "foundation"
-STACKROX_COMMIT = "082610631e11bef530bb3fb2b5d8bae7fe54ce51"
+STACKROX_COMMIT = "d9adae85551f6842f54e9c5db3647f8474b90489"
 KYVERNO_COMMIT = "f666af06e9bd310c7e730f1523c0430e90371a89"
-KUBE_VERSION = "1.34.1"
+KUBE_VERSION = "1.35.12"
 OPERATOR = "system:serviceaccount:stackrox-operator:stackrox-operator-controller-manager"
 DAEMON = "system:serviceaccount:kube-system:daemon-set-controller"
 REPLICA = "system:serviceaccount:kube-system:replicaset-controller"
@@ -62,7 +62,7 @@ def render(work):
     version_pkg = "github.com/stackrox/rox/pkg/version/internal"
     fact = (upstream / "FACT_VERSION").read_text().strip()
     build(work, upstream, "render.go", "render", "-tags", "release",
-          "-ldflags", f"-X {version_pkg}.MainVersion=5.0.1 -X {version_pkg}.FactVersion={fact}",
+          "-ldflags", f"-X {version_pkg}.MainVersion=5.0.2 -X {version_pkg}.FactVersion={fact}",
           package=package)
     ca = work / "test-ca.pem"
     subprocess.run(
@@ -71,7 +71,7 @@ def render(work):
     )
     release = next(d for d in yaml.safe_load_all((STACKROX / "operator/release.yaml").read_text())
                    if d["kind"] == "HelmRelease")
-    assert release["spec"]["chart"]["spec"]["version"] == "5.0.1"
+    assert release["spec"]["chart"]["spec"]["version"] == "5.0.2"
     overrides = release["spec"]["values"]["manager"]["envOverrides"]
     pins = {key: value for key, value in overrides.items() if key.startswith("RELATED_IMAGE_")}
     # Keep ambient ROX_ and RELATED_IMAGE_ values out of the release render.
@@ -382,7 +382,7 @@ def evaluate(work, cases):
     if failures:
         raise SystemExit(f"{len(failures)} case(s) differed from expectations: {', '.join(failures)}. See {work}/results.jsonl")
     print(f"{len(cases)} admission cases passed with and without the staged exception")
-    print("Kubernetes 1.34.1 restricted PSA accepted nine operand Deployments and rejected Collector")
+    print(f"Kubernetes {KUBE_VERSION} restricted PSA accepted nine operand Deployments and rejected Collector")
 
 
 def main():
