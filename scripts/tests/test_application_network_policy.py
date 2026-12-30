@@ -766,7 +766,8 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         for key in ('startupProbe', 'readinessProbe'):
             self.assertEqual(nginx[key]['httpGet'], {'path': '/assets/998981.jpg', 'port': 'http'})
         inventory, = documents('apps/homepage/kustomization.yaml')
-        self.assertIn('assets-pvc.yaml', inventory['resources'])
+        self.assertNotIn('assets-pvc.yaml', inventory['resources'])
+        self.assertFalse((ROOT / 'apps/homepage/assets-pvc.yaml').exists())
 
     def test_nodeports_and_vaultwarden_egress_gate(self):
         for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),
