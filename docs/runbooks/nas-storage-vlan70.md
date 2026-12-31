@@ -1,51 +1,132 @@
 # Serial NAS migration to Storage VLAN70
 
-**Status** Draft. Read-only baseline captured on 31 December 2026.
+**Status** Draft. UniFi access policies staged and read back on 31 December 2026. GitOps definitions are proposed. Live mount and application acceptance are pending the physical move.
 
-**Tracking issue** [#2832](https://github.com/RovxBot/homelab-infra/issues/2832) under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828).
+**Tracking issue** [#2832](https://github.com/RovxBot/homelab-infra/issues/2832)
 
 **Intended Wiki destination** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture), after acceptance and publication approval.
 
-Move the RackStation first and the DiskStation second. The first move exercises the media cutover before touching Immich uploads. Both sets of files stay on their current NAS. The Immich PostgreSQL volume and its separate Longhorn B2 protection follow the existing recovery procedure. Photo files use NAS storage and Restic B2 protection.
+Move the RackStation first. Complete its media and SMB checks before moving the DiskStation and Immich uploads.
 
-## Read-only baseline
+## Confirmed physical mapping
 
-| Device and NFS export | Bound PV and claim | GitOps consumers and required checks |
+| Device | Switch and ports | LACP | Storage IPv4 |
+| --- | --- | --- | --- |
+| RackStation RS812+ | UniFi USW Pro 24 PoE, ports 4 and 6 | Keep the working aggregate | `10.70.70.10/28` |
+| DiskStation DS918+ | Dell N1524, Gi1/0/20 and Gi1/0/22 | Correct the current configuration with dynamic LACP on Po2 | `10.70.70.11/28` |
+
+Use untagged Storage VLAN70, mask `255.255.255.240`, gateway and DNS `10.70.70.1`, MTU 1500 and IPv6 off on both bonds. VLAN70 has DHCP disabled. Before moving either device, check the static reservation and verify the target address is free from a VLAN70 access port. Confirm the existing uplinks already carry VLAN70. Record the current DSM addresses, bond modes, interface memberships, routes, switch profiles and ACLs privately. Test a local switch console and a direct DSM recovery path that survive loss of the current routed session before changing the LAG.
+
+## Staged UniFi policies and preflight
+
+The four enabled IPv4 allows precede their zone defaults. Controller readback showed their generated established/related return policies and all existing rules preserved. The NFS rules use the same Kubernetes node address group and protocol-specific RPC ports as the live legacy rules. Recheck registrations after changing an address or restarting NFS. Review any port drift before mounting.
+
+| From | To | Protocol and destination ports |
 | --- | --- | --- |
-| RackStation, `/volume1/emby_media` | `pv-emby-media` → `media/emby-media` | Jellyfin playback. Read-only NFS mount. |
-| RackStation, same export | `nfs-emby-media` → `media/nfs-emby-media` | Radarr movie library and import. RW mount with `nolock`. |
-| DiskStation, `/volume1/Plex Media` | `pv-plex-media` → `media/plex-media` | Jellyfin playback. Read-only NFS mount. |
-| DiskStation, same export | `nfs-plex-media` → `media/nfs-plex-media` | Radarr download input, Sonarr shows/downloads and SABnzbd downloads. RW mount with `nolock`. |
-| DiskStation, `images` beneath the Plex export | `nfs-immich-uploads` → `immich/nfs-immich-uploads` | Immich server RW at `/data`, plus the scheduled Restic job's read-only mount at `/data`. Preserve application mount paths, ownership and markers. |
-| DiskStation, `Games/ChromieCraft` beneath the Plex export | `nfs-wow-wotlk-client` → `wotlk/wotlk-client-files` | Bound claim. No current workload reference was found in GitOps. Confirm live and manual consumers before the move, and verify representative client files plus existing WotLK connectivity afterward. |
+| Kubernetes node group | RackStation `10.70.70.10` | TCP `111,892,2049,44272,56187` |
+| Kubernetes node group | RackStation `10.70.70.10` | UDP `111,892,2049,42824,57761` |
+| Kubernetes node group | DiskStation `10.70.70.11` | TCP and UDP `111,662,892,2049,4045` |
+| Legacy DiskStation `192.168.1.154` | RackStation `10.70.70.10` | TCP `445` during the split-VLAN window |
 
-All six manifest sources specify NFSv3 and both live and desired PVs use `Retain`. Each NAS advertised one parent export to the Kubernetes and legacy LAN subnets. Check DSM's complete per-share permissions for access mode, squash, security flavor and subdirectory access. Neither the advertised lists nor the Bound status prove those properties. The NAS links are reported bonded. Confirm the model, bond mode, all member interfaces, switch LAG and trunk/access settings, MAC mapping and standby management path before choosing switch commands.
+Storage → Gateway and Storage → External are already allowed in the current zone policy. The existing Administration recovery rule is in place. From Administration, `10.70.70.1` answered the `www.synology.com` query over UDP and TCP. Before the physical move, use an authorised VLAN70 access port and an unused, reserved test IP to run the following checks against the actual gateway and the configured egress endpoints. Repeat source-specific checks from each NAS after its move. Check NTP with the configured DSM time server if configured, and verify any enabled DSM update, backup or sync destination that the device actually uses. Review failed paths before proceeding.
 
-UniFi reports Storage VLAN70 enabled with a static /28 and DHCP disabled. The private address ledger reserves two addresses. Verify reservations against the ledger, controller and a same-VLAN neighbour check. Empty controller client history is one input to that check. Confirm the gateway, DNS and any required time service on the NAS. The Administration resolver returned NXDOMAIN for the two short NAS names and legacy PTR lookups. The GitOps NFS sources use literal addresses, and no matching NAS records were found in the repository's internal DNS configuration. Check the existing private DNS and UniFi local-record inventory for aliases or static references used by manual clients and NAS jobs. If records exist, capture values and TTLs, update only the migrating host's records after address validation, and keep a rollback copy. Keep DSM recovery reachable directly by IP.
+```sh
+dig @10.70.70.1 www.synology.com A
+dig +tcp @10.70.70.1 www.synology.com A
+curl -I --connect-timeout 5 https://www.synology.com/
+```
 
-The firewall has three enabled Kubernetes-to-legacy NAS policies with automatic replies. The RackStation has separate TCP and UDP lists. The DiskStation has one shared TCP/UDP list. Current `rpcinfo -p` results match those lists. The private review must carry the exact source node group, per-host destination and protocol/port lists from the live readback, with Storage as the target zone. Validate current V2 precedence and established/related return handling. Keep legacy permits intact through acceptance and defer retirement to [#2834](https://github.com/RovxBot/homelab-infra/issues/2834). Preserve the existing Administration recovery path. Add other Storage paths only for confirmed consumers, with each source, destination, port and direction recorded. Check approved SMB/manual clients, DSM backup or sync peers, monitoring and gateway DNS/NTP. The Kubernetes Restic B2 flow originates from its backup workload. Confirm any independent NAS-to-B2 dependency in DSM before proposing NAS egress.
+The HTTPS probe checks general egress. Use the actual configured HTTPS hostname for any required DSM service. For a configured NTP dependency, query the existing server with a read-only NTP client or use DSM's time-server test. The photo backup's B2 client runs in Kubernetes. Any separately configured NAS-originated B2 flow needs to be identified in DSM before adding an exception. Record NAS-source outcomes during cutover.
 
-## Backup gate
+## GitOps staging and consumer switch
 
-The [deployed CronJob source](https://github.com/RovxBot/homelab-infra/blob/main/infra/backups/restic-immich-photos.yaml) schedules `restic-immich-photos` for Fridays at 04:45 Australia/Adelaide. This takes precedence over the older Wiki schedule for planning a window. Live readback showed the same cron expression and an unsuspended job. The diagnostics readback reported a last scheduled timestamp but returned no retained Immich Job. Establish the latest successful scheduled run and matching B2 snapshot from retained logs or existing repository metadata before approving the DiskStation window.
+All six replacement pairs use the suffix `-vlan70` on both object names. Each PV reserves its exact namespaced claim and each claim names its PV. The replacements use `Retain` and per-object Flux prune protection. Paths, capacities, access modes, storage classes and NFSv3 mount options match the legacy pairs. The legacy objects remain declared and bound. The existing `apps-media` and `apps-wotlk` Flux Kustomizations own the new pairs alongside the legacy pairs.
 
-Preserve the CronJob's schedule, timezone, suspend state, B2 target, snapshot host/tag/path and retention behavior. Change only its claim reference if using the replacement method below. Confirm a known-good pre-cutover snapshot and representative recoverability into a separately approved isolated target. Use existing evidence where available. Confirm DSM's own scheduled backup/sync targets, last success and next run for each unit. Schedule the move away from active jobs and their next start. Keep backup schedules live and use the next ordinary run for end-to-end acceptance. A wrong or empty export must block resuming Immich and handing the new claim to Restic, which retains the newest matching snapshot after a successful capture.
+| NAS and export or subdirectory | Legacy PV → namespaced PVC | Consumers for the later claim switch |
+| --- | --- | --- |
+| RackStation `/volume1/emby_media` | `pv-emby-media` → `media/emby-media` | Jellyfin, read-only |
+| RackStation `/volume1/emby_media` | `nfs-emby-media` → `media/nfs-emby-media` | Radarr movies and imports |
+| DiskStation `/volume1/Plex Media` | `pv-plex-media` → `media/plex-media` | Jellyfin, read-only |
+| DiskStation `/volume1/Plex Media` | `nfs-plex-media` → `media/nfs-plex-media` | Radarr download input, Sonarr, SABnzbd |
+| DiskStation `/volume1/Plex Media/images` | `nfs-immich-uploads` → `immich/nfs-immich-uploads` | Immich server and `infra/backups/restic-immich-photos.yaml`, which mounts the claim read-only |
+| DiskStation `/volume1/Plex Media/Games/ChromieCraft` | `nfs-wow-wotlk-client` → `wotlk/wotlk-client-files` | No current GitOps workload reference. Check live and manual use. |
 
-## Prepare the two GitOps changes
+After separate approval and merge of the staging PR, verify Flux has reconciled and every replacement claim is `Bound` to its exact PV. Binding can occur before the new IP is reachable and is only an object check. Prepare reviewed per-device GitOps changes to quiesce, switch and resume consumers. For each device, confirm pods and jobs using its old claims have stopped before moving it. Jellyfin and Radarr use both NAS devices, so quiescing those workloads affects both libraries. Switch only the listed claim references, retaining container paths and mount flags. On DiskStation, update the Restic template with Immich's claim switch. Preserve both sets of PV/PVC definitions through rollback and acceptance. [Kubernetes PV binding](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reserving-a-persistentvolume) · [Flux prune protection](https://fluxcd.io/flux/components/kustomize/kustomizations/#prune)
 
-The NFS PV source is immutable. For each NAS, prepare a reviewed PR to add a distinct replacement PV and a new PVC for each existing pair. Copy capacity, storage class, access modes, mount options, export path and `Retain` policy. Change only the server address in the NFS source. Reserve the new PV with `claimRef` for the new claim and prebind the PVC with `volumeName`. Keep the old pairs declared and bound as rollback targets. Use the existing Flux owners and verify rendering includes all replacement pairs exactly once. Confirm binding before switching workloads. [Kubernetes PV reservation and binding](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reserving-a-persistentvolume)
+The owner accepts the existing Backblaze photo backup for this migration. Keep photos on the DiskStation and retain the existing Restic B2 backup. The schedule is Fridays at 04:45 Australia/Adelaide. Choose a DiskStation window without an active photo-backup job and finish or roll back before the next scheduled start. Keep the schedule, B2 target, credentials, snapshot identity and retention settings. Preserve the separate Longhorn B2 protection for Immich PostgreSQL. Confirm that the new claim contains the expected photo tree before resuming Immich or letting Restic use that claim. Observe the next normal scheduled run as operational follow-up.
 
-Prepare a separate reviewed consumer switch and its inverse. Quiesce the affected writers and readers for remount through GitOps, verify that no active pod or job still uses the old claim for that NAS, and keep unrelated workloads and schedules active. Jellyfin and Radarr each use claims from both NAS devices, so their quiesce and restart affect both sets of mounts. On the DiskStation, include the Restic template reference in the same consumer switch and finish before its next scheduled start. Switch only claim references and preserve container paths. Verify Flux reconciles the reviewed commits before starting consumers. Leave the legacy claims and PVs under GitOps until a later approved retirement. Kubernetes object deletion, PV force replacement, data movement and forced backup runs are outside this procedure.
+## Owner cutover
 
-## Approved cutover sequence
+### RackStation and interim SMB
 
-1. Capture the exact DSM and switch before-state and identify the corresponding rollback action for each affected bond and logical port. Validate the unchanged trunks carrying Storage plus direct Administration access and a local recovery path independent of routed DSM or SSH. Prefer a proven spare or tagged interface with unchanged legacy access if DSM and the switch support it. Ensure there is a single intended default route and verify symmetric return and service binding. If a parallel interface is unavailable, agree the quiesced downtime sequence and physical recovery before switching the logical LAG. Keep every member consistent.
-2. After explicit approval for the first NAS, stage the exact Kubernetes-to-Storage NFS rules for that NAS only. Retain the matching legacy rules. Verify the rule order, allowed source identities, required return state and denial from unauthorized client zones. Read RPC registrations again before the first mount and after any NFS service or NAS restart. Any port drift needs review before proceeding.
-3. With parallel access, configure and verify the Storage interface before initiating the consumer switch. With a direct move, quiesce the affected consumers first, then move the verified logical bond/port profile and set the static Storage address through DSM using the agreed console recovery path. Verify gateway, intended DNS, management and services before switching clients. Preserve the original config and the other NAS.
-4. From an approved node path, check `rpcinfo -p` and `showmount -e` against the new address. Test NFSv3 mounts with the original options, from actual eligible node identities. Verify expected files/markers, UID/GID, read-only enforcement and the authorized write workflow. For DiskStation, verify the known photo library and Restic's read-only mount and B2 reachability without starting a backup. Record the source node, endpoint and result. Before starting consumers, verify exact PVC bindings and that no mount resolves to an empty or wrong export.
-5. Apply the reviewed claim-reference changes through Flux. Observe fresh mounts and actual application paths. Check Jellyfin playback and Radarr import for RackStation. For DiskStation check Jellyfin playback, Sonarr/Radarr imports, SABnzbd queue and paths, representative Immich media and an ordinary upload, WotLK client files and existing WotLK connectivity, and each identified backup/SMB or manual-client dependency. Record failed unauthorized probes only with a known-listening positive control.
-6. Accept the RackStation and verify its rollback path before approving the DiskStation window. For each unit, capture successful scheduled backup evidence where applicable. Keep the per-device migration record open until its checks pass. Preserve old firewall objects for #2834 and record final DNS and backup evidence before Wiki qualification.
+1. Once the staging claims bind and the RackStation consumers are quiesced, also pause use of the DiskStation SMB mount. Record its current UNC, account, mount and reconnect settings, plus any dependent tasks. Capture the existing RackStation SMB share ACL and DSM firewall scope.
+2. In UniFi Network, open **Devices → USW Pro 24 PoE → Port Manager**. Edit the existing logical aggregate for ports **4 and 6**. Keep **Operation → Aggregation** with the same members. Set **Native VLAN / Network → Storage (70)** and **Tagged VLAN Management → Block All** on the aggregate. Save and confirm both members are up under the same LAG. Use the preflight local path for the DSM change. [UniFi switch settings](https://help.ui.com/hc/en-us/articles/33402927617047-UniFi-Switch-Settings) · [UniFi access-port VLANs](https://help.ui.com/hc/en-us/articles/26136855808919-Switch-Port-VLAN-Assignment-Trunk-Access-Ports)
+3. In DSM **Control Panel → Network → Network Interface**, edit the existing IEEE 802.3ad bond. Set the IPv4 address to `10.70.70.10` using the common settings above and apply. Validate direct DSM access, gateway/DNS and the media export per the checks below.
+4. On the still-legacy DiskStation, use **File Station → Tools → Mount Remote Folder → CIFS Shared Folder** to remount `\\10.70.70.10\emby_media` at the existing local folder `/volume1/Mount/emby_media`. In File Station browse to the existing `Mount/emby_media` under the appropriate share. Unmount the old remote folder first using the same interface and confirm the mountpoint is empty. Preserve the existing account, reconnect and access settings. Confirm the RackStation permits SMB TCP 445 from the old DiskStation address during this phase and from `10.70.70.11` after its move, using the existing DSM share permissions. Test representative files and the dependent task. [Synology remote folder mounts](https://kb.synology.com/en-me/DSM/help/FileStation/mountremotevolume?version=6)
+5. Switch the two RackStation claims via GitOps and verify Jellyfin playback and Radarr import. Accept the RackStation before scheduling DiskStation.
+
+### DiskStation and Dell Po2
+
+1. Quiesce DiskStation consumers and verify the photo backup window. Open the Dell console and capture this output before editing. Verify VLAN70 is present and tagged on the existing uplink, and Po2 is unused or contains only the two confirmed DiskStation links. Stop if Po2 contains any other port or carries another service.
+
+   ```text
+   show running-config interface gi1/0/20
+   show running-config interface gi1/0/22
+   show running-config interface port-channel 2
+   show interfaces port-channel
+   show vlan id 70
+   show interfaces trunk
+   ```
+
+2. Shut both NAS-facing ports while correcting the LAG. Run `no channel-group` on each member only if its captured configuration shows existing membership. Preserve the captured standalone port settings for rollback. Configure Po2 as an untagged access port and add both members in active mode. If old member-specific VLAN or security settings conflict with aggregation, reconcile only the conflicting settings on these two ports using the saved configuration.
+
+   ```text
+   configure
+   interface gi1/0/20
+   shutdown
+   no channel-group
+   exit
+   interface gi1/0/22
+   shutdown
+   no channel-group
+   exit
+   interface port-channel 2
+   switchport mode access
+   switchport access vlan 70
+   no shutdown
+   exit
+   interface gi1/0/20
+   channel-group 2 mode active
+   no shutdown
+   exit
+   interface gi1/0/22
+   channel-group 2 mode active
+   no shutdown
+   exit
+   end
+   show interfaces port-channel 2
+   show interfaces switchport port-channel 2
+   ```
+
+   [Dell N-Series LACP CLI reference](https://dl.dell.com/manuals/common/n-series-v663_cli_en-us.pdf#page=675) · [Dell N-Series VLAN configuration](https://dl.dell.com/manuals/all-products/esuprt_ser_stor_net/esuprt_networking/esuprt_net_fxd_prt_swtchs/networking-n1500-series_administrator-guide10_en-us.pdf#page=793)
+
+3. On the DS918+, edit the existing bond to **IEEE 802.3ad Dynamic Link Aggregation**, or use **Create → Create Bond** for the two mapped NICs if there is no bond. If Open vSwitch is already enabled, DSM labels its dynamic LACP mode **Balance-TCP**. Apply `10.70.70.11` and the common settings. Use the tested local management path while establishing the bond. Verify both members are active in Po2 and Po2 reports access VLAN70. Save the Dell running configuration with `copy running-config startup-config` after acceptance.
+4. Reconnect the same DiskStation SMB mount to `10.70.70.10` and verify its files and dependent task. Both NAS are now in the same VLAN, so check the DSM SMB firewall and any switch port isolation if this path fails. SMB between these hosts at this stage stays at Layer 2. Keep the temporary inter-VLAN rule for rollback and retire it via [#2834](https://github.com/RovxBot/homelab-infra/issues/2834).
+5. Validate the new NFS endpoint, switch the DiskStation claims and the Restic template through GitOps, and verify fresh mounts. Check Jellyfin playback, Sonarr and Radarr imports, SABnzbd paths and queue, representative Immich photos and an ordinary upload, and the WotLK client files and existing WotLK connectivity.
+
+### Common DSM and NFS checks
+
+On each DSM bond select manual IPv4, enter the assigned address, mask `255.255.255.240` and gateway `10.70.70.1`, and select the bond as the intended default route. Enter `10.70.70.1` as manual DNS in the IPv4 dialog or **Control Panel → Network → General**, depending on DSM version. Clear VLAN tagging and jumbo frames, confirm MTU 1500, and set the IPv6 configuration to **Off**. [Synology bond configuration](https://kb.synology.com/index.php/en-global/DSM/help/DSM/AdminCenter/connection_network_linkaggr?version=7) · [Synology LAN settings](https://kb.synology.com/en-us/DSM/help/DSM/AdminCenter/connection_network_lan?version=7)
+
+In DSM, confirm NFS is enabled and review **Control Panel → Shared Folder → Edit → NFS Permissions** for the target share. Preserve the current eligible client scope, access mode, squash, security flavour and subdirectory policy. From an approved Kubernetes node path, run `rpcinfo -p <new-ip>` and `showmount -e <new-ip>`. Mount the expected path with the corresponding manifest options (`nfsvers=3,ro` or `nfsvers=3,nolock`) and check known files, UID/GID and the intended read or write behaviour before workload resume. Include the DiskStation's photo-tree and WotLK subdirectory mounts. Use a known-listening NFS or SMB endpoint for a denied-source check. Check existing private DNS aliases and static clients and update only confirmed references to the moving NAS. Keep a record of the previous values.
 
 ## Rollback
 
-Stop the current unit on lost management access, changed/missing RPC listeners or exports, unexpected open paths, stale or incorrect mounts, failed application checks, or unverified backup safety. Leave the other unit alone. Quiesce the affected consumers, restore the old DNS values if changed, and restore the original DSM IP, gateway, DNS, bond/tag and switch logical port profile through the tested recovery path. If an independent legacy interface remains usable, take that route. Confirm legacy management, RPC, exports and expected files before reverting consumer and Restic claim references through GitOps. Wait for reconciliation and fresh mounts, then rerun the application checks. If a scheduled job starts during a fault or the old endpoint cannot be restored, stop and escalate with the captured state. Retain both PV/PVC sets, the NAS data and all existing recovery points.
+Stop the current unit for lost management, LACP, DNS or required egress, incorrect RPC ports or exports, wrong mount contents, SMB failure or failed application checks.
+
+1. Quiesce consumers of the affected NAS through GitOps. If DiskStation is affected, keep its photo job away from the failing claim and restore its old template before the next scheduled start.
+2. Through the local recovery path, restore the captured DSM bond/member settings, IPv4, default route, DNS and IPv6/MTU settings. For RackStation, restore the captured native VLAN and tagged VLAN settings on the existing aggregate. For DiskStation, shut Gi1/0/20 and Gi1/0/22, remove their Po2 membership, restore their captured configuration and original membership, and restore or remove Po2 according to its saved prior state. Re-enable only the ports that were enabled previously. Restore any changed DNS records and verify the old endpoint's management, RPC and expected export contents before remounting.
+3. If rolling back RackStation, restore the DiskStation's captured old SMB UNC at `/volume1/Mount/emby_media` and verify the mount. If rolling back DiskStation alone, keep the RackStation at `10.70.70.10` and reconnect that UNC from the restored DiskStation legacy address using the staged SMB rule.
+4. Revert only the current unit's consumer claim references, including the Restic template for DiskStation, through GitOps. Verify fresh mounts and rerun the relevant workload checks. Retain all legacy and replacement objects, data and recovery points. If the old endpoint cannot be recovered or Restic reaches a faulty mount, stop and record the state for recovery.
+
+Restore a rule's prior state if the firewall staging itself causes a problem by disabling the four new `VLAN70 -` policies in UniFi and verifying their generated reply rules are inactive. Keep legacy firewall retirement under [#2834](https://github.com/RovxBot/homelab-infra/issues/2834).

@@ -14,6 +14,7 @@ resources:
   # same Flux reconciliation as their workloads.
   - ../../secrets/immich.enc.yaml
   - nfs-pv-uploads.yaml
+  - nfs-vlan70.yaml
   - pvc.yaml
   - configmap.yaml
   - postgres.yaml
