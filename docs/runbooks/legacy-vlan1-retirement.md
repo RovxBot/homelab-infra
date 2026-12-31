@@ -1,6 +1,6 @@
 # Retire legacy VLAN1 paths
 
-**Status** Draft. The legacy storage objects are still declared. This change proposes per-object Flux prune protection ahead of any retirement.
+**Status** Prune protection implemented and verified. GitOps de-adoption is staged for review, pending disposition of legacy kubelet mounts and manual clients.
 
 **Tracking issue** [#2834](https://github.com/RovxBot/homelab-infra/issues/2834), under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828).
 
@@ -30,6 +30,35 @@ The audit followed the [accepted Storage VLAN70 cutover](https://github.com/Rovx
 | `apps-media` | `nfs-plex-media` | `media/nfs-plex-media` |
 | `apps-media` | `nfs-immich-uploads` | `immich/nfs-immich-uploads` |
 | `apps-wotlk` | `nfs-wow-wotlk-client` | `wotlk/wotlk-client-files` |
+
+## De-adoption checkpoint
+
+The owner accepted the twelve prune annotations after [#2870](https://github.com/RovxBot/homelab-infra/pull/2870) and [#2871](https://github.com/RovxBot/homelab-infra/pull/2871). Direct readback showed `apps-media` and `apps-wotlk` Ready at the #2871 merge, `298556f578063945d0194eeb33dba89b98ec28c3`. All six legacy and six replacement pairs were Bound to the expected claims by UID. All twelve PVs use Retain. Both PV and PVC objects in all twelve pairs have prune disabled. The enabled Immich photo backup template uses the replacement claim.
+
+The built-in workload scan found no nonterminal Pod, active workload template or inline NFS volume using a legacy NAS address or claim. Three terminal Pods and ten scaled-down ReplicaSets carry old references. Talos host mountinfo on all eight nodes found five remaining mounts to the legacy DiskStation endpoint:
+
+| Node | Legacy PV | Mount owner |
+| --- | --- | --- |
+| metal2 | `nfs-immich-uploads` | Failed Immich Pod |
+| metal4 | `pv-plex-media` | Pod UID absent from the API |
+| metal5 | `nfs-plex-media` | Succeeded Sonarr Pod and a separate Pod UID absent from the API |
+| metal8 | `nfs-plex-media` | Failed SABnzbd Pod |
+
+Hold merge until the owner has reviewed and resolved these mounts and the host mountinfo check is clear. Inspect mount tables without traversing the old NFS paths. For rollback of an application change, reconcile the last known-good Git revision that uses VLAN70 claims. Identify the affected historical ReplicaSets by their claim references and exclude them from emergency Deployment rollback. The old WotLK client claim had no Kubernetes consumer or host mount. Confirm manual use of the ChromieCraft client directory and direct NFS mounts with the owner.
+
+For de-adoption, capture each legacy PV/PVC UID, binding and live prune annotation again before the approved merge. Reconcile the two owners with kubectl and require Ready at the reviewed revision. Compare their inventories and the pre/post live UIDs, bindings, Retain policies and prune annotations. The reviewed render should remove exactly ten media objects and two WotLK objects. A Git revert restores the declarations and cannot restore an object that was independently deleted.
+
+### Independent batches
+
+| Classification | Batch and evidence gate |
+| --- | --- |
+| Ready for separate review | UniFi MCP VLAN99 endpoint and scoped egress. Retire the VLAN1 egress entry in a separate follow-up after the private Portal accepts the new path. |
+| Storage retirement candidates | De-adopt the retained declarations after the mount and manual-client checks. Qualify RackStation TCP/UDP rules as their own batch. DiskStation's rule is held by the stale mounts and manual-client check. Stage each DSM export ACL change separately after private readback of client use and ACL fields. |
+| Live policy and recovery references | Gitea HTTP/SSH, dashboard access, WotLK auth/world and Mosquitto contain VLAN1 source CIDRs. Review each policy independently against current translated identities and recovery clients. OCI/WireGuard legacy peer destinations and forwarding defaults require their own route and rollback review alongside #2836. |
+| Live shared network references | Keep VLAN1 DHCP, IPv6 RA, mDNS membership, temporary Admin and Kubernetes transit, active legacy rule objects and tagged/native switch dependencies until client and management readback. Offline records, external kubeconfigs, static devices and DNS overrides require owner inventory. |
+| Historical records and migration inputs | Keep accepted records and test fixtures. The HA proxy migration recognises old inputs for conversion. The old Tuppr activation script still probes the retired API VIP and should be reviewed for retirement with its owning workflow before any reuse. |
+
+[#2812](https://github.com/RovxBot/homelab-infra/issues/2812) supplies accepted LAN/private HTTPS evidence. [#2350](https://github.com/RovxBot/homelab-infra/issues/2350) supplies accepted scoped Cilium behavior. Reuse both for baseline and keep service tests limited to the specific policies or routes changed here.
 
 ## Change sequence
 
