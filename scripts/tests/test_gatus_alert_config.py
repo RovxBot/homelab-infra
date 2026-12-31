@@ -65,7 +65,10 @@ class GatusAlertConfigTests(unittest.TestCase):
                     self.assertEqual(endpoint['conditions'], ['[STATUS] == 200', '[BODY].status == healthy'])
                     self.assertEqual(endpoint['alerts'], [{'type': 'github', 'failure-threshold': 3,
                                                          'success-threshold': 20, 'send-on-resolved': True}])
-                elif endpoint['name'] in ('security-collector-process', 'security-collector-sources', 'kyverno-policy-assurance'):
+                elif endpoint['name'] in (
+                    'security-collector-process', 'security-collector-sources',
+                    'kyverno-policy-assurance', 'memos', 'birdnet-go',
+                ):
                     self.assertEqual(endpoint['alerts'], [])
                 else:
                     self.assertEqual(endpoint['alerts'], [{'type': 'github'}])

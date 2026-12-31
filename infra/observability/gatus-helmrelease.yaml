@@ -191,6 +191,26 @@ spec:
             - "[STATUS] == 200"
           alerts:
             - type: github
+        - name: memos
+          group: internal
+          url: http://memos-web.memos.svc.cluster.local:80/healthz
+          interval: 1m
+          client:
+            ignore-redirect: true
+          conditions:
+            - "[STATUS] == 200"
+            - "[BODY] == Service ready."
+          alerts: []
+        - name: birdnet-go
+          group: internal
+          url: http://birdnet-go.birdnet-go.svc.cluster.local:8080/health
+          interval: 1m
+          client:
+            ignore-redirect: true
+          conditions:
+            - "[STATUS] == 200"
+            - "[BODY].status == healthy"
+          alerts: []
         - name: private-dns-kubernetes
           group: cluster
           url: "10.96.0.53"
