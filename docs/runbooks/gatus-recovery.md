@@ -2,7 +2,7 @@
 
 **Wiki destination** [Monitoring and Alerts](https://github.com/RovxBot/homelab-infra/wiki/Monitoring-and-Alerts)
 
-**Tracking** [#2830](https://github.com/RovxBot/homelab-infra/issues/2830) and [#2347](https://github.com/RovxBot/homelab-infra/issues/2347) under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828)
+**Tracking** [#2830](https://github.com/RovxBot/homelab-infra/issues/2830), [#2347](https://github.com/RovxBot/homelab-infra/issues/2347) and [#2147](https://github.com/RovxBot/homelab-infra/issues/2147) under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828)
 
 **Status** Implemented in the retirement PR. Production pruning and independent acceptance are pending.
 
@@ -78,6 +78,24 @@ backup probe failed at 09:02 UTC and cluster health and registration failed at
 3. A rollback requires a reviewed GitOps revert. Keep the CronJob explicitly
    suspended in any restored manifest pending approval to execute it. Historical
    GitHub issue text and alert state are independent of the manifest rollback.
+
+## Application availability coverage
+
+[Issue #2147](https://github.com/RovxBot/homelab-infra/issues/2147) tracks
+Homepage directory completeness and availability. After a Homepage change,
+confirm Flux applied the reviewed revision and open each new link from the
+authenticated dashboard. Memos, Invoice Ninja and Gitea use their existing
+application URLs. Access Music Assistant through the existing Home Assistant
+integration and use the [playback checks](music-assistant.md) for that path.
+
+Gatus already probes Invoice Ninja and Gitea origins. Memos and BirdNET-Go
+need application-level monitoring qualification. Zabbix Kubernetes discovery
+for either deployment only establishes Kubernetes workload state. A Cloudflare
+Access redirect establishes gate reachability. For each protected application,
+record an origin check and the expected response from its client path before
+counting it as covered. Compare public paths against the independent
+[Upptime configuration](https://github.com/RovxBot/homelab-uptime/blob/main/.upptimerc.yml)
+and its latest successful samples. Keep private origins inside the network.
 
 ## Offline regression validation
 
