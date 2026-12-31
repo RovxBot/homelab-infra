@@ -5,6 +5,8 @@ apiVersion: v1
 kind: PersistentVolume
 metadata:
   name: nfs-emby-media
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   capacity:
     storage: 10Ti
@@ -23,6 +25,8 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: nfs-emby-media
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
   namespace: media
 spec:
   accessModes:
