@@ -16,6 +16,26 @@ workflow continue to support this lifecycle. External Upptime provides outage
 detection independently of the cluster. Native Zabbix problem handling,
 acknowledgement and escalation qualification is tracked in [#2134](https://github.com/RovxBot/homelab-infra/issues/2134).
 
+## Memos and BirdNET-Go origin health
+
+[Tracking issue #2147](https://github.com/RovxBot/homelab-infra/issues/2147).
+The Gatus definitions are implemented in Git and await rollout qualification.
+Memos checks the database-aware `/healthz` response for HTTP 200 and the
+`Service ready.` body. BirdNET-Go checks HTTP 200 and JSON status `healthy`
+on `/health` at the web origin on port 8080. The Home Assistant dashboard on
+port 8090 is a separate path. These probes collect status without opening
+GitHub issues. The existing external Upptime checks remain independent.
+
+After an approved merge, verify the observability and BirdNET-Go Flux owners
+applied the reviewed revision. Require three consecutive fresh successful
+samples for both internal Gatus endpoints and confirm the existing Invoice
+Ninja and Gitea samples continue. Confirm the scoped Gatus identity reaches
+the BirdNET-Go web origin while its access to port 8090 and unrelated sources'
+access to port 8080 remain denied. Use approved existing clients and policy
+verdicts for the negative checks. Verify the Cloudflare user route and Home
+Assistant dashboard still work. If either probe or an existing path regresses,
+revert the reviewed GitOps change and verify the previous samples and access.
+
 ## Issue sync retirement
 
 On 30 December 2026 at 09:05 UTC the issue-sync CronJob was suspended. Its last
