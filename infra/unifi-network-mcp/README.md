@@ -8,7 +8,7 @@
 
 On 31 December 2026, ChatGPT retrieved all seven adopted devices with `unifi_list_devices` through the shared Cloudflare MCP Portal following deployment of [PR #2860](https://github.com/RovxBot/homelab-infra/pull/2860) and [PR #2861](https://github.com/RovxBot/homelab-infra/pull/2861). The successful read followed a Geo Block policy correction scoped to MCP Portal traffic for `unifi-network-mcp.internal.cooked.beer` and the exact `/mcp` path. This records the reported positive owner path. Effective authorization evidence belongs in [#2388](https://github.com/RovxBot/homelab-infra/issues/2388).
 
-The Portal reaches `https://unifi-network-mcp.internal.cooked.beer/mcp` through the existing private `cloudflared-mcp` connector. Connector CoreDNS rewrites the name to the ClusterIP Service. nginx terminates TLS and forwards to the bearer-authenticated loopback listener. The pod reaches the controller at `192.168.1.1:443` with a separate pinned certificate and has no DNS egress.
+The Portal reaches `https://unifi-network-mcp.internal.cooked.beer/mcp` through the existing private `cloudflared-mcp` connector. Connector CoreDNS rewrites the name to the ClusterIP Service. nginx terminates TLS and forwards to the bearer-authenticated loopback listener. The pod reaches the controller at the Management VLAN99 gateway, `10.70.99.1:443` with a separate pinned certificate and has no DNS egress.
 
 ## Management tool scope and controller permissions
 
@@ -70,6 +70,14 @@ Run after the rollout gate and merge. Set `management_sha` to the full reviewed 
 )
 ```
 
+## Accept the VLAN99 controller endpoint
+
+The gateway serves the [local UniFi Network API](https://help.ui.com/hc/en-us/articles/30076656117655-Getting-Started-with-the-Official-UniFi-API) over HTTPS on Management VLAN99. From Admin VLAN, the enrolled TLS pin matched before credentials were sent. The Integration sites endpoint returned HTTP 401 without a key and HTTP 200 with the enrolled key. The dedicated local account logged in and read its sites over the same pinned endpoint. A read-only request from the node hosting the MCP pod also reached the endpoint and returned HTTP 401 without credentials.
+
+After the reviewed merge, reconcile the UniFi owner using the procedure above. Confirm the Deployment is Ready at the reviewed revision and that the owner can list devices through the existing private Portal. Confirm a read that uses the Integration API as well if exposed under the approved Portal mapping. The workstation and node checks do not cover pod policy or the Portal route.
+
+If rollout or either API path fails, revert the endpoint change through GitOps and reconcile. The existing VLAN1 gateway and TCP 443 egress are available for rollback until the owner accepts the VLAN99 endpoint in [#2834](https://github.com/RovxBot/homelab-infra/issues/2834). Retire the VLAN1 egress allowance separately after acceptance.
+
 ## Credential enrollment
 
 Enrollment is complete. The committed `secrets/unifi-network-mcp.enc.yaml` contains the enrolled credentials and the original 256-bit Portal bearer. The commands below document the enrollment procedure for reference. Run them only when enrollment is separately authorized, from the repo root on a trusted machine with the repo age key.
@@ -79,7 +87,7 @@ python3 infra/unifi-network-mcp/complete-secret.py
 sops decrypt secrets/unifi-network-mcp.enc.yaml >/dev/null
 ```
 
-Obtain the controller fingerprint from an independently trusted source, such as a previously verified console certificate. For a trusted certificate file, run `openssl x509 -in /path/to/trusted-console.pem -noout -fingerprint -sha256`. The enrollment command verifies the expected fingerprint against the certificate presented at `192.168.1.1:443` before asking for credentials. The LAN connection on 31 December 2026 returned a self-signed `unifi.local` leaf with SHA-256 fingerprint `AA:64:0C:91:8B:AE:6C:8F:25:28:2C:E2:BB:84:1C:95:BC:EA:7B:74:C2:D8:61:72:21:36:50:6B:BF:7C:AE:2C`. This is the observed value. Use the independently trusted source for the comparison.
+Obtain the controller fingerprint from an independently trusted source, such as a previously verified console certificate. For a trusted certificate file, run `openssl x509 -in /path/to/trusted-console.pem -noout -fingerprint -sha256`. The enrollment command verifies the expected fingerprint against the certificate presented at `10.70.99.1:443` before asking for credentials. The VLAN99 and legacy gateway connections returned a self-signed `unifi.local` leaf with SHA-256 fingerprint `AA:64:0C:91:8B:AE:6C:8F:25:28:2C:E2:BB:84:1C:95:BC:EA:7B:74:C2:D8:61:72:21:36:50:6B:BF:7C:AE:2C`. This is the observed value. Use the independently trusted source for the comparison.
 
 The terminal prompts hide input. The script keeps plaintext in process memory and on the stdin pipe to SOPS. It preserves the existing bearer and replaces the file with ciphertext only after a successful encryption. Use the approved secret workflow for any future bearer transfer to Cloudflare.
 

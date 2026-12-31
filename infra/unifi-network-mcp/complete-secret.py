@@ -14,7 +14,7 @@ import tempfile
 import warnings
 
 SECRET = Path("secrets/unifi-network-mcp.enc.yaml")
-CONTROLLER = "192.168.1.1"
+CONTROLLER = "10.70.99.1"
 
 
 def controller_fingerprint():

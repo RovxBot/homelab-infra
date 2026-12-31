@@ -59,7 +59,7 @@ spec:
           image: ghcr.io/sirkirby/unifi-network-mcp:0.64.2@sha256:cc77e88752ba3ddda9bcda7a3eed21bf31fb335c723c8f317bf7b681cac61bb7
           command: [python, /etc/unifi-mcp/runtime.py, start]
           env:
-            - {name: UNIFI_NETWORK_HOST, value: "192.168.1.1"}
+            - {name: UNIFI_NETWORK_HOST, value: "10.70.99.1"}
             - name: UNIFI_NETWORK_USERNAME
               valueFrom:
                 secretKeyRef:
