@@ -96,11 +96,11 @@ spec:
               mountPath: /config
             - name: run
               mountPath: /run
-            # Movies on NAS #1 (192.168.1.153) - /volume1/emby_media
+            # Movies on RackStation on Storage VLAN70 - /volume1/emby_media
             # Inside Radarr use /movies/Movies
             - name: movies
               mountPath: /movies
-            # Downloads on NAS #2 (192.168.1.154) - /volume1/Plex Media
+            # Downloads on DiskStation on Storage VLAN70 - /volume1/Plex Media
             # Inside Radarr use /downloads/Downloads[/Done]
             - name: downloads
               mountPath: /downloads

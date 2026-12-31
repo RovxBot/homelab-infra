@@ -110,7 +110,7 @@ spec:
               mountPath: /config
             - name: run
               mountPath: /run
-            # Downloads on NAS #2 (192.168.1.154) - /volume1/Plex Media
+            # Downloads on DiskStation on Storage VLAN70 - /volume1/Plex Media
             # Downloads go to /downloads/Downloads (in-progress and complete)
             - name: downloads
               mountPath: /downloads
