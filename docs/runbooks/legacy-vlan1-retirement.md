@@ -31,6 +31,12 @@ The audit followed the [accepted Storage VLAN70 cutover](https://github.com/Rovx
 | `apps-media` | `nfs-immich-uploads` | `immich/nfs-immich-uploads` |
 | `apps-wotlk` | `nfs-wow-wotlk-client` | `wotlk/wotlk-client-files` |
 
+## GitOps de-adoption acceptance
+
+The [post-reboot checks](https://github.com/RovxBot/homelab-infra/issues/2834) verified zero legacy NAS mounts in all eight host and four affected kubelet namespaces. The owner reported no known manual or offline clients. The earlier workload scan found legacy claim references only in terminal Pods and zero-replica rollback ReplicaSets. For application rollback, reconcile a known-good Git revision that uses VLAN70 claims.
+
+Before the approved merge of [#2873](https://github.com/RovxBot/homelab-infra/pull/2873), record the live UIDs, bindings, Retain policies and prune annotations for the six legacy PV/PVC pairs. Reconcile the source and the `apps-media` and `apps-wotlk` Kustomizations with kubectl at the approved revision. Verify Ready, confirm that ten media and two WotLK objects have left Flux inventories, and compare their live UIDs and bindings with the pre-merge record. Confirm that all six replacement pairs are still Bound and the scheduled Immich CronJob still uses the VLAN70 claim. A Git revert can restore the declarations. Independently deleted objects require separate recovery.
+
 ## Change sequence
 
 1. **Protect legacy PVs and claims.** After PR review and approved merge, use the [kubectl source reconciliation procedure](nas-storage-vlan70.md#historical-consumer-reconciliation-procedure-after-approved-merge). Wait for the source to contain the approved merge. For the child reconciliation substitute `apps-media apps-wotlk` for the owner list. Verify both owners are Ready at the approved revision and all six legacy PVs and six claims have `kustomize.toolkit.fluxcd.io/prune: disabled`. Compare PV/PVC UIDs and bindings with pre-change readback. Confirm all replacement pairs are Bound and the scheduled Immich CronJob still points to its VLAN70 claim.
