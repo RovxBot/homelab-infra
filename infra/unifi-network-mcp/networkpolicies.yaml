@@ -17,7 +17,8 @@ spec:
       toPorts:
         - ports: [{port: '8443', protocol: TCP}]
   egress:
-    - toCIDR: [192.168.1.1/32]
+    # Retain the VLAN1 destination until the VLAN99 rollout is accepted in #2834.
+    - toCIDR: [10.70.99.1/32, 192.168.1.1/32]
       toPorts:
         - ports: [{port: '443', protocol: TCP}]
 ---
