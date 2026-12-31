@@ -1,10 +1,18 @@
 # Serial NAS migration to Storage VLAN70
 
-**Status** Implemented for the physical move and replacement storage staging on 31 December 2026. The consumer switch is pending merge and live application acceptance.
+**Status** Qualified and published. The owner accepted the physical migration and consumer cutover on 31 December 2026.
 
 **Tracking issue** [#2832](https://github.com/RovxBot/homelab-infra/issues/2832)
 
-**Intended Wiki destination** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture), after acceptance and publication approval.
+**Published Wiki** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture#storage-vlan70-migration) at Wiki commit `c91896edff3434dc5e73eee7f6e695038b2cbe83`. The Wiki is the operational summary. This runbook retains the cutover and rollback procedure.
+
+## Acceptance record
+
+The owner confirmed both NAS devices on their Storage VLAN70 addresses, both LACP bonds with two active 1 Gbps members, and the Dell startup configuration saved. All six replacement PV/PVC pairs were Bound. [PR #2868](https://github.com/RovxBot/homelab-infra/pull/2868) merged at `9418d1eb4673983986a7fbdbcbd9d2b5d8246ea3`; kubectl readback showed the affected Flux owners at that revision. The stuck legacy Jellyfin and Radarr Pods were removed. The owner functionally tested Jellyfin, Radarr, Sonarr, SABnzbd and Immich.
+
+The live Restic CronJob uses `nfs-immich-uploads-vlan70` and remains enabled on the ordinary Friday 04:45 Australia/Adelaide schedule. Photos remain on the NAS and Backblaze protection continues through the existing jobs. Observe the next ordinary run as operational follow-up.
+
+Persistent RackStation NTP and NAS bond IPv6 verification are tracked in [#2869](https://github.com/RovxBot/homelab-infra/issues/2869). Legacy claims, NFS exceptions and export ACLs are tracked in [#2834](https://github.com/RovxBot/homelab-infra/issues/2834).
 
 ## Confirmed physical mapping
 
@@ -13,7 +21,7 @@
 | RackStation RS812+ | UniFi USW Pro 24 PoE, ports 4 and 6 | Existing aggregate, two active members | `10.70.70.10/28` |
 | DiskStation DS918+ | Dell N1524, Gi1/0/20 and Gi1/0/22 | Corrected to dynamic Po2, access VLAN70, two active members | `10.70.70.11/28` |
 
-The owner confirmed both bonds have two active 1 Gbps full-duplex links, MTU 1500, and gateway and DNS `10.70.70.1`. SSH, gateway access, DNS and outbound HTTPS passed from both NAS devices. NFS RPC ports and export permissions for Kubernetes `10.70.60.0/27` were preserved. The RackStation clock was corrected with `ntpdate` against `0.au.pool.ntp.org`. Correct persistent DSM NTP settings and verify that scheduled synchronization works.
+The owner confirmed both bonds have two active 1 Gbps full-duplex links, MTU 1500, and gateway and DNS `10.70.70.1`. SSH, gateway access, DNS and outbound HTTPS passed from both NAS devices. NFS RPC ports and export permissions for Kubernetes `10.70.60.0/27` were preserved. The RackStation clock was corrected with `ntpdate` against `0.au.pool.ntp.org`. Persistent DSM synchronization is a follow-up under #2869.
 
 The owner removed the experimental inter-NAS SMB mount. The split-VLAN TCP 445 allowance was removed in UniFi and readback confirmed its absence.
 
@@ -43,7 +51,7 @@ The HTTPS probe checks general egress. Use the actual configured HTTPS hostname 
 
 All six replacement pairs use the suffix `-vlan70` on both object names. Each PV reserves its exact namespaced claim and each claim names its PV. The replacements use `Retain` and per-object Flux prune protection. Paths, capacities, access modes, storage classes and NFSv3 mount options match the legacy pairs. The legacy objects remain declared and bound. The existing `apps-media` and `apps-wotlk` Flux Kustomizations own the new pairs alongside the legacy pairs.
 
-| NAS and export or subdirectory | Legacy PV → namespaced PVC | Consumers for the later claim switch |
+| NAS and export or subdirectory | Legacy PV → namespaced PVC | Consumers moved to the replacement claim |
 | --- | --- | --- |
 | RackStation `/volume1/emby_media` | `pv-emby-media` → `media/emby-media` | Jellyfin, read-only |
 | RackStation `/volume1/emby_media` | `nfs-emby-media` → `media/nfs-emby-media` | Radarr movies and imports |
@@ -52,7 +60,7 @@ All six replacement pairs use the suffix `-vlan70` on both object names. Each PV
 | DiskStation `/volume1/Plex Media/images` | `nfs-immich-uploads` → `immich/nfs-immich-uploads` | Immich server and `infra/backups/restic-immich-photos.yaml`, which mounts the claim read-only |
 | DiskStation `/volume1/Plex Media/Games/ChromieCraft` | `nfs-wow-wotlk-client` → `wotlk/wotlk-client-files` | No current GitOps workload reference. Check live and manual use. |
 
-[PR #2863](https://github.com/RovxBot/homelab-infra/pull/2863) merged and Kubernetes showed all six replacements Bound to their expected PVs. The consumer change switches eight claim references across five Deployments and the Immich Restic CronJob. The GitOps and live workload inventory found no additional consumers or WotLK claim references. A temporary probe on Kubernetes node `metal5` mounted `media/emby-media-vlan70` and `media/plex-media-vlan70` over NFSv3 from `10.70.70.10` and `10.70.70.11`. Both read-only directory reads passed. The probe Pod was deleted and its absence verified. Application read/write and content checks remain pending.
+[PR #2863](https://github.com/RovxBot/homelab-infra/pull/2863) merged and Kubernetes showed all six replacements Bound to their expected PVs. The consumer change switches eight claim references across five Deployments and the Immich Restic CronJob. The GitOps and live workload inventory found no additional consumers or WotLK claim references. A temporary probe on Kubernetes node `metal5` mounted `media/emby-media-vlan70` and `media/plex-media-vlan70` over NFSv3 from `10.70.70.10` and `10.70.70.11`. Both read-only directory reads passed. The probe Pod was deleted and its absence verified. The owner subsequently accepted application behavior after the consumer cutover.
 
 The owner accepts the existing Backblaze photo backup for this migration. Keep photos on the DiskStation and retain the existing Restic B2 backup. The schedule is Fridays at 04:45 Australia/Adelaide. Choose a DiskStation window without an active photo-backup job and finish or roll back before the next scheduled start. Keep the schedule, B2 target, credentials, snapshot identity and retention settings. Preserve the separate Longhorn B2 protection for Immich PostgreSQL. Confirm that the new claim contains the expected photo tree before resuming Immich or letting Restic use that claim. Observe the next normal scheduled run as operational follow-up.
 
@@ -115,7 +123,7 @@ On each DSM bond select manual IPv4, enter the assigned address, mask `255.255.2
 
 In DSM, confirm NFS is enabled and review **Control Panel → Shared Folder → Edit → NFS Permissions** for the target share. Preserve the current eligible client scope, access mode, squash, security flavour and subdirectory policy. From an approved Kubernetes node path, run `rpcinfo -p <new-ip>` and `showmount -e <new-ip>`. Mount the expected path with the corresponding manifest options (`nfsvers=3,ro` or `nfsvers=3,nolock`) and check known files, UID/GID and the intended read or write behaviour before workload resume. Include the DiskStation's photo-tree and WotLK subdirectory mounts. Use a known-listening NFS endpoint for a denied-source check. Check existing private DNS aliases and static clients and update only confirmed references to the moving NAS. Keep a record of the previous values.
 
-## Consumer reconciliation after approved merge
+## Historical consumer reconciliation procedure after approved merge
 
 Live readback on 31 December showed `flux-system`, `apps-media`, `apps-arr` and `infrastructure` active. The root `flux-system` Kustomization owns the three children and can overwrite a suspension patched only onto a child. Active children can also undo manual Deployment scaling and CronJob suspension. Jellyfin and Radarr were pending with one desired replica each. Sonarr, SABnzbd and Immich server were running with their legacy claim references. The Restic CronJob was enabled with zero active Jobs.
 
