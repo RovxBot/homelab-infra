@@ -73,6 +73,100 @@ it does, permit TCP/22 only on `wg0`, remove the OCI SSH ingress rule, and
 retain public UDP/51820 for WireGuard. This leaves the intended public
 Immich/Jellyfin routes and WotLK forwarding unchanged.
 
+## Ubuntu 20.04 ESM bridge
+
+**Status:** Draft. [Tracking issue #2836](https://github.com/RovxBot/homelab-infra/issues/2836).
+Intended publication is the OCI edge section of the
+[Network Architecture Wiki](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture).
+
+### Recovery before attachment
+
+1. From the authorized administration peer, verify WireGuard SSH with the
+   existing pinned host key. Baseline the public Immich and Jellyfin HTTPS
+   paths, both WotLK listeners, a real external WotLK login and world session,
+   and the two WireGuard peer paths.
+2. In the existing OCI tenancy, identify the running gateway and prove the
+   [OCI serial console](https://docs.oracle.com/en-us/iaas/Content/Compute/References/serialconsole.htm)
+   works independently of guest SSH, WireGuard and routing. Use the owner's
+   existing OCI Console permissions and an independent management connection.
+   Reach the running guest's console, sign in with the approved recovery
+   identity and verify administrative access with a read-only command such as
+   `sudo -n id -u`. An active console connection or a login prompt alone leaves
+   recovery unproven. Stop if login requires a reboot or a credential, IAM or
+   guest configuration change. Record the result privately and end any
+   temporary console connection created for the drill.
+
+### Eligibility and cost
+
+1. In the owner's Ubuntu Pro dashboard, confirm the account's personal
+   subscription is free, the gateway's use meets the terms, and the account has
+   capacity for this VM. Record the subscription type and eligibility without
+   recording the token. Canonical offers
+   [personal subscriptions](https://canonical.com/legal/ubuntu-pro/personal)
+   and [Ubuntu 20.04 ESM](https://ubuntu.com/20-04).
+2. In OCI, confirm the gateway's existing image and subscription, compute
+   shape, boot storage and public IP billing metadata. Check
+   [Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)
+   and usage reports for the resource and associated SKUs, including
+   Marketplace or license charges. Check metered usage and gross cost before
+   credits as well as the net amount. The candidate path attaches the
+   confirmed free Canonical account to the existing guest. It requires no
+   Marketplace subscription, new image or OCI resource. Compare the same
+   billing scope after attachment once the reporting interval is complete.
+   Record eligibility and any expenditure or metering privately. Stop if the
+   account or billing evidence is unavailable or shows a new paid service.
+
+### Approved attachment and ESM enablement
+
+From the authorized peer, first read the installed client version, local help,
+current entitlement, security status and automatic update configuration.
+
+```sh
+cat /etc/os-release
+pro version
+pro attach --help
+pro status --all
+pro security-status
+apt-config dump | grep -E 'APT::Periodic|Unattended-Upgrade::(Allowed-Origins|Origins-Pattern|Automatic-Reboot)'
+systemctl list-timers apt-daily.timer apt-daily-upgrade.timer
+```
+
+Proceed with a separate owner approval only after recovery and cost preflight.
+If the installed client lacks the required options or an existing updater
+could install ESM packages or reboot when the sources appear, stop for an
+approved maintenance plan. Check both system timers and any other configured
+update automation. Keep the serial recovery path available during the change.
+
+Use the [Canonical attach flow](https://documentation.ubuntu.com/pro-client/en/docs/howtoguides/how_to_attach/)
+to select the verified free personal subscription in the owner's browser.
+
+```sh
+sudo pro attach --no-auto-enable
+pro status --all
+```
+
+Verify the subscription and check that attach left the services disabled.
+When explicitly approved to enable the ESM sources, enable only the two
+security feeds and inspect coverage and the simulated package transaction.
+
+```sh
+sudo pro enable esm-infra esm-apps
+pro status --all
+pro security-status
+apt-get -s upgrade
+```
+
+Record ESM entitlements, enabled feeds, package candidates and the existing
+reboot-required state. Repeat the baseline service and peer checks. Check the
+OCI billing interval after it appears. Across this bridge phase, package
+installation, reboot and network or security configuration changes require
+their own approval. Track supported-LTS migration separately in #2836.
+
+If approved rollback is needed after attachment, disable the ESM feeds and
+detach the subscription using [the Pro client](https://ubuntu.com/pro-client/docs/en/docs/references/commands/).
+Recheck status and service paths. Detach removes entitlement and feed access.
+Any later installed package requires its own rollback and recovery plan.
+
 ## Oracle setup order
 
 1. Install and configure WireGuard on the VPS so `wg0` can reach the required home backend IPs, currently `10.70.60.17/32` and `10.70.60.14/32` on the cluster peer `10.77.0.2/32`. Retain the old `192.168.1.197/32` and `192.168.1.47/32` routes during acceptance.
