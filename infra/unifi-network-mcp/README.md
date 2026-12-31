@@ -8,64 +8,35 @@ The shared Cloudflare MCP Portal will use `https://unifi-network-mcp.internal.co
 
 The initial workload exposes only `unifi_list_devices`. Use a dedicated local UniFi Network account with read-only rights on the intended site. The MCP allowlist, disabled meta-tools and read-only controller account apply even if the Portal is misconfigured. Confirm mode and mandatory preview tokens are configured for any later review of write access. A preview token confirms parameters. Human authorization is a separate requirement for every write, disruptive or erase operation.
 
-## Prepare the encrypted input
+## Controller authentication in 0.64.2
 
-1. Verify independent controller management access from a trusted LAN client. Obtain the controller certificate fingerprint through an independently trusted console or certificate source. Compare it with the certificate presented over the intended LAN path. Stop on a mismatch.
+The tool manifest inside the pinned image specifies these credential requirements. Check the account permissions and firmware separately during live qualification.
 
-   ```sh
-   openssl s_client -connect 192.168.1.1:443 </dev/null 2>/dev/null |
-     openssl x509 -noout -fingerprint -sha256
-   ```
+| Network operation | Authentication |
+| --- | --- |
+| List firewall policies and zones, or read policy details | Either an API key or a local UniFi Network session, subject to controller support |
+| Create, update, toggle or delete a firewall policy, or read and set V2 policy order | Dedicated local username and password |
+| Create, update or delete a zone, or read and change Integration API policy ordering | Both the Integration API key and a dedicated local username and password |
 
-2. From the repo root on the operator's trusted machine, produce `secrets/unifi-network-mcp.enc.yaml` with the repo SOPS age recipient. Enter the independently verified fingerprint and read-only account credentials at the prompts. The snippet generates an independent 256-bit MCP bearer and sends plaintext to SOPS via stdin. Start with a new output path for initial onboarding. Keep the bearer in the approved secret workflow for Portal registration and disable shell tracing for all credential operations.
+For read-only onboarding use a dedicated local account scoped to the intended site, with a password-based login supported by the controller. Any later management role must also grant the intended site permissions and requires a separately approved change. The read-only workload receives the local session credentials. The API key stays in SOPS ciphertext at rest and has no container binding in this stage. Preserve independent controller management access.
 
-   ```sh
-   umask 077
-   python3 - <<'PY'
-   import getpass
-   import json
-   import pathlib
-   import re
-   import secrets
-   import subprocess
+## Complete the encrypted input
 
-   target = pathlib.Path("secrets/unifi-network-mcp.enc.yaml")
-   if target.exists():
-       raise SystemExit("Encrypted Secret already exists")
-   username = getpass.getpass("Read-only UniFi username: ")
-   password = getpass.getpass("UniFi password: ")
-   fingerprint = getpass.getpass("Verified SHA-256 fingerprint (hex): ").replace(":", "")
-   if not username.strip() or not password.strip() or not re.fullmatch(r"[0-9a-fA-F]{64}", fingerprint):
-       raise SystemExit("Missing credentials or invalid SHA-256 fingerprint format")
-   document = {
-       "apiVersion": "v1",
-       "kind": "Secret",
-       "metadata": {"name": "unifi-network-mcp", "namespace": "unifi-network-mcp"},
-       "type": "Opaque",
-       "stringData": {
-           "controller-username": username,
-           "controller-password": password,
-           "controller-tls-fingerprint": fingerprint.lower(),
-           "portal-bearer-token": secrets.token_hex(32),
-       },
-   }
-   encrypted = subprocess.run(
-       ["sops", "encrypt", "--filename-override", str(target),
-        "--input-type", "json", "--output-type", "yaml"],
-       input=json.dumps(document).encode(), stdout=subprocess.PIPE, check=True,
-   )
-   with target.open("xb") as output:
-       output.write(encrypted.stdout)
-   PY
-   sops decrypt secrets/unifi-network-mcp.enc.yaml >/dev/null
-   ```
+The staged `secrets/unifi-network-mcp.enc.yaml` contains the independent 256-bit Portal bearer generated during preparation. From the repo root on a trusted machine with the repo age key, run:
 
-   Add `../../secrets/unifi-network-mcp.enc.yaml` to `infra/unifi-network-mcp/kustomization.yaml` under `resources` in the activation PR. Use the operator's age key to verify the file decrypts and commit only the encrypted YAML. The app fails at startup if the pin or bearer format is invalid and Kubernetes blocks startup if a required Secret key is absent. Optional `controller-api-key` is unnecessary for this read-only smoke.
+```sh
+python3 infra/unifi-network-mcp/complete-secret.py
+sops decrypt secrets/unifi-network-mcp.enc.yaml >/dev/null
+```
+
+Obtain the controller fingerprint from an independently trusted source, such as a previously verified console certificate. For a trusted certificate file, run `openssl x509 -in /path/to/trusted-console.pem -noout -fingerprint -sha256`. The enrollment command verifies the expected fingerprint against the certificate presented at `192.168.1.1:443` before asking for credentials. The LAN connection on 31 December 2026 returned a self-signed `unifi.local` leaf with SHA-256 fingerprint `AA:64:0C:91:8B:AE:6C:8F:25:28:2C:E2:BB:84:1C:95:BC:EA:7B:74:C2:D8:61:72:21:36:50:6B:BF:7C:AE:2C`. This is the observed value. Use the independently trusted source for the comparison.
+
+The terminal prompts hide input. The script keeps plaintext in process memory and on the stdin pipe to SOPS. It preserves the existing bearer and replaces the file with ciphertext only after a successful encryption. Include only the encrypted file in the activation PR. Use the approved secret workflow to transfer the bearer to Cloudflare after approval.
 
 ## Activate the private origin after owner approval
 
 1. Have the Cloudflare DNS administrator create only the DNS-only ACME challenge CNAME `_acme-challenge.unifi-network-mcp.internal.cooked.beer` pointing to `unifi-network-mcp.samflix.win` in the existing validation zone. Verify the target is covered by the existing validation token. The issuer uses a namespace-local copy of that SOPS-managed token. Preserve private address resolution and leave public address records and public tunnel applications absent. The exact certificate SAN appears in Certificate Transparency.
-2. Use a reviewed activation PR with the encrypted input and both UniFi Flux owners changed to `suspend: false`. Before merge, render the workload, certificates, shared connector and production composition from the reviewed checkout.
+2. Use a reviewed activation PR with the completed encrypted input and both UniFi Flux owners changed to `suspend: false`. Before merge, render the workload, certificates, shared connector and production composition from the reviewed checkout.
 
    ```sh
    (
@@ -104,7 +75,7 @@ The 31 December 2026 read-only Cloudflare inventory found one Entra identity pro
 
 ## Local evidence
 
-On 31 December 2026, all four Kustomize paths rendered. Focused assertions checked Flux suspension, the private hostname and certificate, the connector identity and the controller port restriction. A disposable Secret passed SOPS encryption and decryption with the repository rule. The 0.64.2 Python package rejected unauthenticated HTTP, completed authenticated initialization and listed only `unifi_list_devices` with controller startup deferred for the fixture. The pinned nginx binary passed the TLS proxy readiness test with a local certificate and the probe rejected an untrusted certificate. The controller and Portal acceptance checks require the approved live activation above.
+On 31 December 2026, all four Kustomize paths rendered. Focused assertions checked Flux suspension, the private hostname and certificate, the connector identity and the controller port restriction. The staged Secret and a disposable enrollment fixture passed SOPS encryption and decryption with the repository rule. The 0.64.2 Python package rejected unauthenticated HTTP, completed authenticated initialization and listed only `unifi_list_devices` with controller startup deferred for the fixture. The pinned nginx binary passed the TLS proxy readiness test with a local certificate and the probe rejected an untrusted certificate. The controller and Portal acceptance checks require the approved live activation above.
 
 ## Diagnose or contain failures
 

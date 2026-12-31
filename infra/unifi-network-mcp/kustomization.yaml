@@ -7,7 +7,7 @@ labels:
 resources:
   - workload.yaml
   - networkpolicies.yaml
-  # Activation PR adds ../../secrets/unifi-network-mcp.enc.yaml here.
+  - ../../secrets/unifi-network-mcp.enc.yaml
 configMapGenerator:
   - name: unifi-network-mcp
     namespace: unifi-network-mcp

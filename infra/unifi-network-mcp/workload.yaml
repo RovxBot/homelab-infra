@@ -70,12 +70,6 @@ spec:
                 secretKeyRef:
                   name: unifi-network-mcp
                   key: controller-password
-            - name: UNIFI_NETWORK_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: unifi-network-mcp
-                  key: controller-api-key
-                  optional: true
             - name: UNIFI_NETWORK_SSL_FINGERPRINT
               valueFrom:
                 secretKeyRef:
