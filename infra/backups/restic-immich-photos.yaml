@@ -92,7 +92,7 @@ spec:
           volumes:
             - name: photos
               persistentVolumeClaim:
-                claimName: nfs-immich-uploads
+                claimName: nfs-immich-uploads-vlan70
             - name: cache
               emptyDir: {}
 ---

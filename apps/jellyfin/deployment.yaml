@@ -127,7 +127,7 @@ spec:
           emptyDir: {}
         - name: plex-media
           persistentVolumeClaim:
-            claimName: plex-media
+            claimName: plex-media-vlan70
         - name: emby-media
           persistentVolumeClaim:
-            claimName: emby-media
+            claimName: emby-media-vlan70

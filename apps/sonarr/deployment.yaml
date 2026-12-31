@@ -114,4 +114,4 @@ spec:
           emptyDir: {}
         - name: plex-media
           persistentVolumeClaim:
-            claimName: nfs-plex-media
+            claimName: nfs-plex-media-vlan70
