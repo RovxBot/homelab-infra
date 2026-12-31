@@ -2,7 +2,7 @@
 
 - Intended Wiki page — UniFi Network MCP
 - Tracking — [UniFi Network management #2833](https://github.com/RovxBot/homelab-infra/issues/2833), [MCP identity and access #2388](https://github.com/RovxBot/homelab-infra/issues/2388) and [PR #2860](https://github.com/RovxBot/homelab-infra/pull/2860)
-- Status — implemented for review, with activation and live authorization qualification pending
+- Status — staging merged in PR #2860, with activation and live authorization qualification pending
 
 The shared Cloudflare MCP Portal will use `https://unifi-network-mcp.internal.cooked.beer/mcp` through the existing private `cloudflared-mcp` connector. That connector's CoreDNS rewrites the name to the ClusterIP Service, which forwards TCP 443 to nginx on TCP 8443. nginx terminates TLS and proxies to the bearer-authenticated MCP listener on loopback. The pod reaches the controller at `192.168.1.1:443` using a separate pinned certificate. It has no DNS egress. Both UniFi Flux owners are suspended.
 
@@ -31,12 +31,12 @@ sops decrypt secrets/unifi-network-mcp.enc.yaml >/dev/null
 
 Obtain the controller fingerprint from an independently trusted source, such as a previously verified console certificate. For a trusted certificate file, run `openssl x509 -in /path/to/trusted-console.pem -noout -fingerprint -sha256`. The enrollment command verifies the expected fingerprint against the certificate presented at `192.168.1.1:443` before asking for credentials. The LAN connection on 31 December 2026 returned a self-signed `unifi.local` leaf with SHA-256 fingerprint `AA:64:0C:91:8B:AE:6C:8F:25:28:2C:E2:BB:84:1C:95:BC:EA:7B:74:C2:D8:61:72:21:36:50:6B:BF:7C:AE:2C`. This is the observed value. Use the independently trusted source for the comparison.
 
-The terminal prompts hide input. The script keeps plaintext in process memory and on the stdin pipe to SOPS. It preserves the existing bearer and replaces the file with ciphertext only after a successful encryption. Include only the encrypted file in the activation PR. Use the approved secret workflow to transfer the bearer to Cloudflare after approval.
+The terminal prompts hide input. The script keeps plaintext in process memory and on the stdin pipe to SOPS. It preserves the existing bearer and replaces the file with ciphertext only after a successful encryption. Reuse the enrolled ciphertext from PR #2860 for activation. Use the approved secret workflow to transfer the bearer to Cloudflare after approval.
 
 ## Activate the private origin after owner approval
 
 1. Have the Cloudflare DNS administrator create only the DNS-only ACME challenge CNAME `_acme-challenge.unifi-network-mcp.internal.cooked.beer` pointing to `unifi-network-mcp.samflix.win` in the existing validation zone. Verify the target is covered by the existing validation token. The issuer uses a namespace-local copy of that SOPS-managed token. Preserve private address resolution and leave public address records and public tunnel applications absent. The exact certificate SAN appears in Certificate Transparency.
-2. Use a reviewed activation PR with the completed encrypted input and both UniFi Flux owners changed to `suspend: false`. Before merge, render the workload, certificates, shared connector and production composition from the reviewed checkout.
+2. Use a reviewed activation PR that sets both UniFi Flux owners to `suspend: false` and uses the existing encrypted input. Before merge, render the workload, certificates, shared connector and production composition from the reviewed checkout.
 
    ```sh
    (
@@ -90,7 +90,7 @@ The terminal prompts hide input. The script keeps plaintext in process memory an
    ```
 
 4. Verify on both existing connector replicas that the rewritten name resolves to the UniFi ClusterIP and the origin's trusted HTTPS certificate matches the hostname. Use the approved diagnostic path and observed Cilium flow identities. Through the permitted connector path, a credential-free `GET /mcp` must return 401. With the stored upstream bearer supplied through a protected MCP client, initialize and verify the single allowed tool. Check the legitimate controller read at TCP 443, and verify that unrelated workload ingress, other controller ports and other egress destinations are denied. Confirm the existing private MCP routes still work. Preserve the independent controller management path.
-5. In Cloudflare **Networking → Routes**, add an exact Tunnel Hostname route for `unifi-network-mcp.internal.cooked.beer` on the existing private MCP connector. Use the private HTTPS URL on port 443 with TLS verification. Review Gateway rules and demonstrate that direct public, LAN and ordinary WARP clients cannot reach the service before relying on the Portal's server policy. If the account cannot restrict the direct path to the approved Portal flow, leave UniFi unregistered and remove the route. A server-level MCP Access policy only governs the Portal path. [Cloudflare private hostname routing](https://developers.cloudflare.com/cloudflare-one/networks/routes/add-routes/#add-a-hostname-route) · [Private MCP servers](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#connect-a-private-mcp-server)
+5. After the origin checks pass, add an exact Tunnel Hostname route in Cloudflare **Networking → Routes** for `unifi-network-mcp.internal.cooked.beer` on the existing private MCP connector. Use `https://unifi-network-mcp.internal.cooked.beer/mcp` on port 443 with TLS verification and server-level Gateway routing. Review Gateway rules and demonstrate that direct public, LAN and ordinary WARP clients cannot reach the service before relying on the Portal's server policy. If the account cannot restrict the direct path to the approved Portal flow, leave UniFi unregistered and remove the route. A server-level MCP Access policy only governs the Portal path. [Cloudflare private hostname routing](https://developers.cloudflare.com/cloudflare-one/networks/routes/add-routes/#add-a-hostname-route) · [Private MCP servers](https://developers.cloudflare.com/cloudflare-one/access-controls/ai-controls/mcp-portals/#connect-a-private-mcp-server)
 
 ## Qualify effective owner-only Portal access
 
