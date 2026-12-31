@@ -1,7 +1,7 @@
 # UniFi Network MCP
 
 - Intended Wiki page — UniFi Network MCP
-- Tracking — [MCP identity and access #2388](https://github.com/RovxBot/homelab-infra/issues/2388) and [draft PR #2860](https://github.com/RovxBot/homelab-infra/pull/2860)
+- Tracking — [UniFi Network management #2833](https://github.com/RovxBot/homelab-infra/issues/2833), [MCP identity and access #2388](https://github.com/RovxBot/homelab-infra/issues/2388) and [PR #2860](https://github.com/RovxBot/homelab-infra/pull/2860)
 - Status — implemented for review, with activation and live authorization qualification pending
 
 The shared Cloudflare MCP Portal will use `https://unifi-network-mcp.internal.cooked.beer/mcp` through the existing private `cloudflared-mcp` connector. That connector's CoreDNS rewrites the name to the ClusterIP Service, which forwards TCP 443 to nginx on TCP 8443. nginx terminates TLS and proxies to the bearer-authenticated MCP listener on loopback. The pod reaches the controller at `192.168.1.1:443` using a separate pinned certificate. It has no DNS egress. Both UniFi Flux owners are suspended.
@@ -20,9 +20,9 @@ The tool manifest inside the pinned image specifies these credential requirement
 
 For read-only onboarding use a dedicated local account scoped to the intended site, with a password-based login supported by the controller. Any later management role must also grant the intended site permissions and requires a separately approved change. The read-only workload receives the local session credentials. The API key stays in SOPS ciphertext at rest and has no container binding in this stage. Preserve independent controller management access.
 
-## Complete the encrypted input
+## Credential enrollment
 
-The staged `secrets/unifi-network-mcp.enc.yaml` contains the independent 256-bit Portal bearer generated during preparation. From the repo root on a trusted machine with the repo age key, run:
+Enrollment is complete. The committed `secrets/unifi-network-mcp.enc.yaml` contains the enrolled credentials and the original 256-bit Portal bearer. Use that file for activation. The commands below document the enrollment procedure for reference. Run them only when enrollment is separately authorized, from the repo root on a trusted machine with the repo age key.
 
 ```sh
 python3 infra/unifi-network-mcp/complete-secret.py
@@ -47,17 +47,46 @@ The terminal prompts hide input. The script keeps plaintext in process memory an
    )
    ```
 
-3. After the approved activation commit reaches `main`, reconcile and check the exact revision and conditions. Both workloads need the intended conditions before Portal onboarding.
+3. After the approved activation commit reaches `main`, set `activation_sha` in your shell to its full commit SHA. Use the sequence below to reconcile the Git source and each Flux owner, waiting for the exact revision and Ready condition before continuing. If `main` has advanced, use a reviewed descendant SHA that retains the activation. [Flux GitRepository reconciliation](https://fluxcd.io/flux/components/source/gitrepositories/#triggering-a-reconcile) · [Flux Kustomization reconciliation](https://fluxcd.io/flux/components/kustomize/kustomizations/#triggering-a-reconcile)
 
    ```sh
-   flux reconcile kustomization flux-system -n flux-system --with-source
-   flux reconcile kustomization cloudflared-mcp -n flux-system
-   flux reconcile kustomization unifi-network-mcp-certificates -n flux-system
-   kubectl -n unifi-network-mcp wait --for=condition=Ready \
-     issuer/unifi-network-mcp-acme certificate/unifi-network-mcp-origin-tls --timeout=10m
-   flux reconcile kustomization unifi-network-mcp -n flux-system
-   kubectl -n cloudflared-mcp rollout status deployment/cloudflared-mcp --timeout=10m
-   kubectl -n unifi-network-mcp rollout status deployment/unifi-network-mcp --timeout=5m
+   (
+     set -e
+     revision="main@sha1:${activation_sha:?Set activation_sha to the reviewed main commit SHA}"
+
+     request_reconcile() {
+       request="$(date +%s)"
+       kubectl -n flux-system annotate "$1" --overwrite \
+         reconcile.fluxcd.io/requestedAt="$request"
+       kubectl -n flux-system wait "$1" \
+         --for="jsonpath={.status.lastHandledReconcileAt}=$request" --timeout="$2"
+     }
+
+     reconcile_owner() {
+       owner="kustomization.kustomize.toolkit.fluxcd.io/$1"
+       request_reconcile "$owner" 15m
+       kubectl -n flux-system wait "$owner" \
+         --for="jsonpath={.status.lastAppliedRevision}=$revision" --timeout=15m
+       kubectl -n flux-system wait "$owner" --for=condition=Ready --timeout=15m
+       kubectl -n flux-system get "$owner"
+     }
+
+     source=gitrepository/flux-system
+     request_reconcile "$source" 2m
+     kubectl -n flux-system wait "$source" \
+       --for="jsonpath={.status.artifact.revision}=$revision" --timeout=2m
+     kubectl -n flux-system wait "$source" --for=condition=Ready --timeout=2m
+     kubectl -n flux-system get "$source"
+
+     reconcile_owner flux-system
+     reconcile_owner cloudflared-mcp
+     reconcile_owner unifi-network-mcp-certificates
+     kubectl -n unifi-network-mcp wait --for=condition=Ready \
+       issuer/unifi-network-mcp-acme certificate/unifi-network-mcp-origin-tls --timeout=10m
+     reconcile_owner unifi-network-mcp
+     kubectl -n cloudflared-mcp rollout status deployment/cloudflared-mcp --timeout=10m
+     kubectl -n unifi-network-mcp rollout status deployment/unifi-network-mcp --timeout=5m
+   )
    ```
 
 4. Verify on both existing connector replicas that the rewritten name resolves to the UniFi ClusterIP and the origin's trusted HTTPS certificate matches the hostname. Use the approved diagnostic path and observed Cilium flow identities. Through the permitted connector path, a credential-free `GET /mcp` must return 401. With the stored upstream bearer supplied through a protected MCP client, initialize and verify the single allowed tool. Check the legitimate controller read at TCP 443, and verify that unrelated workload ingress, other controller ports and other egress destinations are denied. Confirm the existing private MCP routes still work. Preserve the independent controller management path.
