@@ -9,5 +9,6 @@ resources:
   - pvc-config.yaml
   - media-pv.yaml
   - media-pvc.yaml
+  - nfs-vlan70.yaml
   - deployment.yaml
   - service.yaml

@@ -35,6 +35,7 @@ configMapGenerator:
 resources:
   - namespace.yaml
   - client-files-pv.yaml
+  - nfs-vlan70.yaml
   - mariadb-config-configmap.yaml
   - mariadb-networkpolicy.yaml
   - mariadb-service.yaml
