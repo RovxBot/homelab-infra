@@ -10,6 +10,8 @@
 
     rewrite stop name exact zabbix-mcp.internal.cooked.beer. zabbix-mcp.zabbix.svc.cluster.local.
 
+    rewrite stop name exact unifi-network-mcp.internal.cooked.beer. unifi-network-mcp.unifi-network-mcp.svc.cluster.local.
+
     forward . 10.96.0.10
     loop
 }

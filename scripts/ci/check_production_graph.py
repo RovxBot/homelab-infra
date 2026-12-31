@@ -329,9 +329,9 @@ def validate(entries):
     if WOTLK not in occurrences:
         errors.append('Missing Namespace/wotlk and its reviewed owners')
     # Certificate.spec.secretName is controller-generated, not a rendered Secret.
-    # Require a unique same-namespace producer, an active distinct Flux owner
-    # waiting for readiness, and an explicit consumer dependency. Do not add a
-    # name-only exception or treat an Issuer account key as a workload output.
+    # Require a unique same-namespace producer, a distinct Flux owner waiting
+    # for readiness, and an explicit consumer dependency. Allow a suspended
+    # producer only when its consumer is also suspended for staging.
     for ref, producers in sorted(certificate_outputs.items()):
         if len(producers) != 1 or ref in declared:
             errors.append(f'Conflicting Certificate Secret producers: {ref}')
@@ -343,12 +343,16 @@ def validate(entries):
         if len(producers) == 1:
             producer, certificate = producers[0]
             spec = owner_specs[producer]
+            consumer_spec = owner_specs[owner]
+            producer_available = spec.get('suspend') in (None, False) or (
+                spec.get('suspend') is True and consumer_spec.get('suspend') is True
+            )
             direct_dependencies = {
                 (dep.get('namespace', owner[0]), dep['name'])
-                for dep in owner_specs[owner].get('dependsOn', [])
+                for dep in consumer_spec.get('dependsOn', [])
             }
             if (producer != owner and producer in direct_dependencies
-                    and spec.get('suspend') in (None, False) and spec.get('wait') is True):
+                    and producer_available and spec.get('wait') is True):
                 generated_references.append({'owner': owner, 'resource': identity, 'namespace': ns,
                                              'name': name, 'producer': producer, 'certificate': certificate})
                 continue

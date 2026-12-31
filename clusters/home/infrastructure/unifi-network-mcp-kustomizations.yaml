@@ -1,0 +1,54 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: unifi-network-mcp-certificates
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  timeout: 10m
+  wait: true
+  path: ./infra/unifi-network-mcp/certificates
+  prune: true
+  deletionPolicy: Orphan
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: cert-manager
+    - name: kyverno-policies
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age
+  healthCheckExprs:
+    - apiVersion: cert-manager.io/v1
+      kind: Issuer
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)
+    - apiVersion: cert-manager.io/v1
+      kind: Certificate
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True' && c.observedGeneration == metadata.generation)
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: unifi-network-mcp
+  namespace: flux-system
+spec:
+  suspend: true
+  interval: 10m
+  timeout: 10m
+  wait: true
+  path: ./infra/unifi-network-mcp
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: unifi-network-mcp-certificates
+    - name: cloudflared-mcp
+    - name: cilium
+  decryption:
+    provider: sops
+    secretRef:
+      name: sops-age

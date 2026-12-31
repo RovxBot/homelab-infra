@@ -447,6 +447,23 @@ class CombinedGraphTests(unittest.TestCase):
         self.assertIn('Conflicting Certificate Secret producers',
                       str(self.errors([provider, workload, owner('static', [resource(name='credentials')])])))
 
+    def test_suspended_certificate_output_requires_suspended_consumer(self):
+        cert = resource('Certificate', 'tls', 'app', 'cert-manager.io/v1',
+                        spec={'secretName': 'credentials'})
+        provider = owner('certificate', [cert], wait=True, suspend=True)
+        workload = owner('consumer', [consumer()], suspend=True, dependsOn=[{'name': 'certificate'}])
+        errors, receipt = graph.validate(wotlk() + [provider, workload])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(receipt['certificateGeneratedReferences']), 1)
+        for entries in (
+            [provider, owner('consumer', [consumer()], suspend=True)],
+            [owner('certificate', [cert], suspend=True, wait=False), workload],
+            [owner('certificate', [cert], suspend=True, wait=True, targetNamespace='other'), workload],
+            [provider, owner('consumer', [consumer()], suspend=False, dependsOn=[{'name': 'certificate'}])],
+        ):
+            with self.subTest(entries=entries):
+                self.assertIn('Unresolved Secret app/credentials', str(self.errors(entries)))
+
     @staticmethod
     def deployment_reference(shape, explicit_namespace=None):
         ref = {'name': 'credentials'}
