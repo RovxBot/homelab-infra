@@ -141,6 +141,11 @@ spec:
               command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
             periodSeconds: 20
             timeoutSeconds: 3
+          readinessProbe:
+            exec:
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 10
+            timeoutSeconds: 3
           securityContext:
             runAsUser: 101
             runAsGroup: 101

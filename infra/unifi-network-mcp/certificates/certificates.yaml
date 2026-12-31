@@ -3,7 +3,13 @@ kind: Namespace
 metadata:
   name: unifi-network-mcp
   labels:
+    homelab.cooked.beer/owner: sam
     pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
