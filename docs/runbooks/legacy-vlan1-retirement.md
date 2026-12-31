@@ -4,7 +4,7 @@
 
 **Tracking issue** [#2834](https://github.com/RovxBot/homelab-infra/issues/2834), under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828).
 
-**Intended Wiki destination** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture) after retirement and publication approval.
+**Intended Wiki destination** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture) for completed batches. The 31 December checkpoint was published at Wiki commit `f900e6d4990922175f58739daf65f217318c2d59`. Full VLAN1 retirement remains open.
 
 ## Pre-retirement inventory
 
