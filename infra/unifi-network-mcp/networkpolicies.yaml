@@ -1,0 +1,51 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: unifi-network-mcp
+  namespace: unifi-network-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: unifi-network-mcp
+      io.cilium.k8s.policy.serviceaccount: unifi-network-mcp
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cloudflared-mcp
+            k8s:app: cloudflared-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+      toPorts:
+        - ports: [{port: '8443', protocol: TCP}]
+  egress:
+    - toCIDR: [192.168.1.1/32]
+      toPorts:
+        - ports: [{port: '443', protocol: TCP}]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cloudflared-mcp-unifi-egress
+  namespace: cloudflared-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cloudflared-mcp
+      io.cilium.k8s.policy.serviceaccount: cloudflared-mcp
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+            k8s:io.cilium.k8s.policy.serviceaccount: coredns
+      toPorts:
+        - ports: [{port: '53', protocol: ANY}]
+          rules:
+            dns:
+              - matchName: unifi-network-mcp.unifi-network-mcp.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: unifi-network-mcp
+            k8s:app: unifi-network-mcp
+            k8s:io.cilium.k8s.policy.serviceaccount: unifi-network-mcp
+      toPorts:
+        - ports: [{port: '8443', protocol: TCP}]

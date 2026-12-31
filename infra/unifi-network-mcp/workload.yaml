@@ -1,20 +1,15 @@
 apiVersion: v1
-kind: Namespace
-metadata:
-  name: unifi-network-mcp
-  labels:
-    pod-security.kubernetes.io/enforce: restricted
----
-apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: unifi-network-mcp
+  namespace: unifi-network-mcp
 automountServiceAccountToken: false
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
+  namespace: unifi-network-mcp
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -23,6 +18,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: unifi-network-mcp
+  namespace: unifi-network-mcp
 spec:
   type: ClusterIP
   selector:
@@ -36,6 +32,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: unifi-network-mcp
+  namespace: unifi-network-mcp
 spec:
   replicas: 1
   revisionHistoryLimit: 2
@@ -60,12 +57,9 @@ spec:
       containers:
         - name: mcp
           image: ghcr.io/sirkirby/unifi-network-mcp:0.64.2@sha256:cc77e88752ba3ddda9bcda7a3eed21bf31fb335c723c8f317bf7b681cac61bb7
+          command: [python, /etc/unifi-mcp/runtime.py, start]
           env:
-            - name: UNIFI_NETWORK_HOST
-              valueFrom:
-                secretKeyRef:
-                  name: unifi-network-mcp
-                  key: controller-host
+            - {name: UNIFI_NETWORK_HOST, value: "192.168.1.1"}
             - name: UNIFI_NETWORK_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -100,18 +94,29 @@ spec:
             - {name: UNIFI_MCP_PORT, value: "3000"}
             - {name: UNIFI_NETWORK_TOOL_PERMISSION_MODE, value: confirm}
             - {name: UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN, value: "true"}
-            - {name: UNIFI_POLICY_NETWORK_DESTRUCTIVE, value: "true"}
+            - {name: UNIFI_POLICY_NETWORK_DESTRUCTIVE, value: "false"}
+            - {name: UNIFI_TOOL_REGISTRATION_MODE, value: eager}
+            - {name: UNIFI_META_TOOLS_ENABLED, value: "false"}
+            - {name: UNIFI_ENABLED_TOOLS, value: unifi_list_devices}
+            - {name: UNIFI_NETWORK_WEBSOCKET_ENABLED, value: "false"}
+            - {name: UNIFI_MCP_DIAGNOSTICS, value: "false"}
+          startupProbe:
+            exec:
+              command: [python, /etc/unifi-mcp/runtime.py, http]
+            periodSeconds: 5
+            failureThreshold: 30
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [python, /etc/unifi-mcp/runtime.py, http]
+            periodSeconds: 20
+            failureThreshold: 3
+            timeoutSeconds: 3
           readinessProbe:
             exec:
-              command:
-                - python
-                - -c
-                - |
-                  import http.client
-                  connection = http.client.HTTPConnection("127.0.0.1", 3000, timeout=2)
-                  connection.request("GET", "/mcp")
-                  raise SystemExit(connection.getresponse().status != 401)
-            timeoutSeconds: 3
+              command: [python, /etc/unifi-mcp/runtime.py, https]
+            periodSeconds: 10
+            timeoutSeconds: 5
           securityContext:
             runAsUser: 65532
             runAsGroup: 65532
@@ -124,15 +129,23 @@ spec:
             limits: {cpu: 500m, memory: 384Mi}
           volumeMounts:
             - {name: mcp-tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/unifi-mcp, readOnly: true}
         - name: tls
           image: nginx/nginx-unprivileged:1.31-alpine@sha256:91ef99031c8597c197829080207d8c44cf057ec0f9bbd3b1bfe5824281b4900c
           command: [/usr/sbin/nginx]
           args: [-c, /etc/unifi-mcp/nginx.conf, -g, 'daemon off;']
           ports:
             - {name: https, containerPort: 8443}
-          readinessProbe:
+          startupProbe:
             exec:
-              command: [/usr/bin/nc, -z, -w, "2", "127.0.0.1", "8443"]
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 20
             timeoutSeconds: 3
           securityContext:
             runAsUser: 101

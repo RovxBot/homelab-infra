@@ -35,6 +35,7 @@ resources:
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml
   - infrastructure/cloudflared-mcp-kustomization.yaml
+  - infrastructure/unifi-network-mcp-kustomizations.yaml
   - infrastructure/kubernetes-mcp-portal-kustomization.yaml
   - infrastructure/gitea-mcp-certificate-kustomizations.yaml
   - infrastructure/gitea-mcp-readonly-kustomizations.yaml
