@@ -1,12 +1,12 @@
 # Retire legacy VLAN1 paths
 
-**Status** Prune protection implemented and verified. GitOps de-adoption is staged for review, pending disposition of legacy kubelet mounts and manual clients.
+**Status** Legacy NAS mount recovery and firewall disablement verified. GitOps de-adoption awaits owner merge approval.
 
 **Tracking issue** [#2834](https://github.com/RovxBot/homelab-infra/issues/2834), under [#2828](https://github.com/RovxBot/homelab-infra/issues/2828).
 
 **Intended Wiki destination** [Network Architecture](https://github.com/RovxBot/homelab-infra/wiki/Network-Architecture) after retirement and publication approval.
 
-## Read-only inventory
+## Pre-retirement inventory
 
 The audit followed the [accepted Storage VLAN70 cutover](https://github.com/RovxBot/homelab-infra/issues/2832) and used the #2868 Git revision, kubectl, UniFi Diagnostics, and NFS export advertisements. Keep tenant-specific client details, controller IDs, rule exports and switch configurations in the private network record.
 
@@ -42,34 +42,17 @@ The audit followed the [accepted Storage VLAN70 cutover](https://github.com/Rovx
 ## 2026-12-31 independent batches
 
 - **UniFi Network MCP.** [PR #2872](https://github.com/RovxBot/homelab-infra/pull/2872) is deployed. Flux readback showed Ready at merge `13f4cb82cb0d94ce9c30456c78d96ccf6b6980ed`. The running pod reached VLAN99, matched the enrolled TLS pin and received HTTP 401 anonymously, HTTP 200 using the Integration API key, and HTTP 200 on the authenticated local account sites read. The private Portal returned all seven adopted devices. Keep the old gateway and TCP 443 egress for GitOps rollback using the [UniFi MCP rollout procedure](../../infra/unifi-network-mcp/README.md#reconcile-the-reviewed-workload-revision).
-- **RackStation.** The [VLAN70 cutover](nas-storage-vlan70.md#confirmed-physical-mapping) moved both members of the RackStation bond. The [#2834 evidence](https://github.com/RovxBot/homelab-infra/issues/2834) records zero legacy RackStation mounts across all eight nodes and no known manual clients. The two old policies matched only the current Kubernetes node IP group, the old RackStation address, and the specified TCP or UDP NFS ports. Both are now disabled. UniFi readback showed the forward and return policy order preserved, the three VLAN70 NFS policies enabled, and the legacy DiskStation policy enabled. From Administration, NFSv3 answered over TCP and UDP at the VLAN70 RackStation endpoint after the change. The old address returned `No route to host` from Administration before the change, so a live deny test was unavailable. On regression, enable the same two policies in place and verify their previous order and settings against the private export. Keep DSM export permissions for separate qualification.
+- **RackStation.** The [VLAN70 cutover](nas-storage-vlan70.md#confirmed-physical-mapping) moved both members of the RackStation bond. The [#2834 evidence](https://github.com/RovxBot/homelab-infra/issues/2834) records zero legacy RackStation mounts across all eight nodes and no known manual clients. The two old policies matched only the current Kubernetes node IP group, the old RackStation address, and the specified TCP or UDP NFS ports. Both are now disabled. UniFi readback showed the forward and return policy order preserved, the three VLAN70 NFS policies enabled, and the legacy DiskStation policy still enabled at that checkpoint. From Administration, NFSv3 answered over TCP and UDP at the VLAN70 RackStation endpoint after the change. The old address returned `No route to host` from Administration before the change, so a live deny test was unavailable. On regression, enable the same two policies in place and verify their previous order and settings against the private export. Keep DSM export permissions for separate qualification.
 - **Other VLAN1 policies.** The temporary Kubernetes-to-legacy-node rule still targets addresses named in the OCI/WireGuard rollback configuration. Resolve that dependency under [#2836](https://github.com/RovxBot/homelab-infra/issues/2836). The temporary Administration rule matches the whole Internal zone, which includes current destinations. Qualify its replacements before changing it. The existing household source CIDRs, switch, DHCP, RA, and mDNS configuration still require their own client and recovery evidence.
 
-## Recover the five stale DiskStation mounts
+## 2026-12-31 DiskStation mount recovery
 
-**Execution deferred.** Use this procedure in a separately approved window. Keep [#2873](https://github.com/RovxBot/homelab-infra/pull/2873) in draft and keep the existing DiskStation firewall rule enabled. The [mount disposition in #2834](https://github.com/RovxBot/homelab-infra/issues/2834) identifies the five Pod UIDs and shows kubelet already trying to unmount them while NFSv3 RPCs wait on the old address. The affected mounts are one on metal2, one on metal4, two on metal5 and one on metal8. They reference `/volume1/Plex Media` or its `images` subdirectory on the same DiskStation now serving VLAN70.
+The five residual mounts on metal2, metal4, metal5 and metal8 were blocking kubelet teardown while NFSv3 RPCs waited on the old endpoint. The [mount disposition and recovery evidence](https://github.com/RovxBot/homelab-infra/issues/2834) records the affected workloads and former Pod UIDs.
 
-1. **Confirm the recovery can preserve VLAN70.** The storage operator checks the existing exports, file systems, NFSv3 settings and live RPC registrations on the VLAN70 DiskStation with authorized DSM access. Use the existing export and file handles. The network operator verifies that the four node IPs still match the affected mounts, that their route to the old address goes through UniFi, and that no other device owns the old address. Record the VLAN70 bond, routes, NFS rule order, existing mounts and workload readiness. Choose a time limit and a window clear of the ordinary Immich backup.
-2. **Review a temporary, source-preserving DNAT on the Kubernetes VLAN ingress.** Match only the four affected node IPs and `192.168.1.154/32`. Translate the destination to the existing DiskStation at `10.70.70.11`, preserving the client IP and destination ports. Use the transports and NFS/RPC ports confirmed from the mount options and live registrations. Confirm that the installed UniFi version permits that ingress interface and exact match, that the zone policy permits only the intended translated traffic, and that replies traverse the same gateway and come back to the nodes from the old address. Inspect generated firewall rules before activation. The current VLAN70 destination, bond, switch port-channel, exports, permissions, and firewall policies stay in service. If the installed platform cannot meet those conditions or recovery requires opening extra RPC callbacks, stop for review. [UniFi destination NAT](https://help.ui.com/hc/en-us/articles/16437942532759-DNAT-SNAT-and-Masquerading-in-UniFi)
-3. **Canary on one affected node.** Limit the temporary rule initially to metal2. Use a scoped capture or gateway flow evidence to verify that RPC reaches the existing DiskStation and replies return with the expected source address. Check the VLAN70 path and workload readiness against the baseline. Inspect the exact UID in host and current kubelet mountinfo and watch kubelet complete normal teardown. Expand the same rule to the other three affected nodes only after the canary mount disappears. Roll back promptly on a VLAN70 regression, incorrect source or destination, stale file handle, or failure to clear within the agreed window.
-4. **Verify cleanup and remove the temporary path.** Read host mountinfo on all eight nodes and the current kubelet mount namespace on the four affected nodes. Check the five recorded UIDs for blocked NFS tasks and teardown progress. Read procfs mount tables directly, without traversing the stale paths. Verify both the absence of old mounts and the continued presence of the expected VLAN70 mounts. Remove the temporary DNAT and any policy created for it, then read back the resulting order and confirm the VLAN70 baseline. Record the results and any remaining entries in #2834 before reviewing #2873 or the original DiskStation rule.
+1. The operator cordoned metal2, rebooted it with Talos, verified it returned Ready, verified etcd recovery and uncordoned it. Longhorn recovered fully before the next node.
+2. The operator repeated the cordon, Talos reboot, Ready check and uncordon for metal4, metal5 and metal8 in that order, one node at a time. Longhorn recovered fully between nodes and again after metal8.
+3. Jellyfin, Radarr and Sonarr rollouts succeeded. A fresh Talos read of `/proc/1/mountinfo` on all eight nodes and `/proc/<current-kubelet-pid>/mountinfo` on the four affected nodes found zero legacy NAS mounts. Seven VLAN70 mounts were visible on metal2, metal4 and metal5, including the replacement DiskStation mount on metal5.
+4. All eight nodes were Ready and schedulable. All three etcd members agreed on the leader and applied index and reported no errors. Longhorn had 38 healthy attached volumes and the expected detached Linux build cache. Active Deployments and StatefulSets had their desired replicas Ready, including databases. All six replacement PV/PVC pairs were Bound with matching claim UIDs. The enabled Immich backup CronJob still used `nfs-immich-uploads-vlan70`.
+5. The owner-approved legacy DiskStation policy was disabled in place after mount and application validation. UniFi readback confirmed the rule settings apart from the enabled flag, both zone-pair orders and all three enabled VLAN70 NFS policies. All three legacy NAS NFS policies are now disabled. Jellyfin and Immich still returned NFS on their live mounts after the toggle, and the affected application Deployments remained Ready.
 
-For the mount check, run from an authorized Talos client. Review the raw output privately. Repeat the kubelet check for each affected node using its **current** PID from the Talos process list.
-
-```sh
-for node in 10.70.60.10 10.70.60.12 10.70.60.13 10.70.60.14 \
-            10.70.60.15 10.70.60.16 10.70.60.17 10.70.60.18; do
-  if ! mountinfo=$(talosctl --nodes "$node" read /proc/1/mountinfo); then
-    exit 1
-  fi
-  printf '%s\n' "$node"
-  printf '%s\n' "$mountinfo" |
-    grep -E '192[.]168[.]1[.]154:|10[.]70[.]70[.]11:' || test "$?" -eq 1 || exit 1
-done
-
-talosctl --nodes "$affected_node" processes
-talosctl --nodes "$affected_node" read "/proc/$kubelet_pid/mountinfo"
-talosctl --nodes "$affected_node" logs kubelet
-```
-
-Rollback removes the recovery DNAT and any companion policy, then checks the preserved VLAN70 path. A failed recovery leaves de-adoption held. Keep node and NFS service restarts, manual unmounts, storage mutations and forced backups outside this procedure.
+For firewall rollback, re-enable the same DiskStation policy in place, verify both zone-pair orders and compare the matching settings with the private baseline. Retain all legacy PV/PVC objects through Flux prune protection. Review [#2873](https://github.com/RovxBot/homelab-infra/pull/2873) for de-adoption and use a known-good VLAN70 Git revision for workload rollback.
