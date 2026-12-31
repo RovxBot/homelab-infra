@@ -112,7 +112,7 @@ spec:
           emptyDir: {}
         - name: movies
           persistentVolumeClaim:
-            claimName: nfs-emby-media
+            claimName: nfs-emby-media-vlan70
         - name: downloads
           persistentVolumeClaim:
-            claimName: nfs-plex-media
+            claimName: nfs-plex-media-vlan70
