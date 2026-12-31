@@ -560,7 +560,7 @@ class WotLKMySQLStagingTests(unittest.TestCase):
         self.assertIs(photo["spec"]["suspend"], False)
         pod = photo["spec"]["jobTemplate"]["spec"]["template"]["spec"]
         self.assertEqual({v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"]
-                          if "persistentVolumeClaim" in v}, {"nfs-immich-uploads"})
+                          if "persistentVolumeClaim" in v}, {"nfs-immich-uploads-vlan70"})
         self.assertTrue(next(v for v in pod["containers"][0]["volumeMounts"]
                              if v["name"] == "photos")["readOnly"])
 
