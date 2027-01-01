@@ -255,9 +255,19 @@ specs:
         toPorts:
           - ports: [{port: "8443", protocol: TCP}]
   - endpointSelector:
-      matchLabels: {app: admission-control}
+      matchLabels:
+        app: admission-control
+        io.cilium.k8s.policy.serviceaccount: admission-control
     ingress:
       - fromEntities: [host, kube-apiserver]
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+      # Cross-node API traffic can arrive from the control plane's Cilium
+      # router address. Select control planes by role on the backend port.
+      - fromNodes:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
         toPorts:
           - ports: [{port: "8443", protocol: TCP}]
   # First-consumer health path. Keep this rule in place so a Git revert
