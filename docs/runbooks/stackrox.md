@@ -401,7 +401,7 @@ kubectl get validatingwebhookconfiguration stackrox -o json |
 
 Reject policy evaluation on CREATE/UPDATE, unexpected mutating hooks, blocking failure behaviour or runtime kill/scale/network remediation grants. Confirm Kyverno and PSA denials still work and normal admitted operations and CONNECT remain unaffected during an approved outage check. Never edit operator-managed hooks. Use existing workload evidence and approved read-only diagnostics. Keep sensitive findings private.
 
-The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforcement and L7 proxy enabled. Verify both directions using observed identities after translation, including local host and remote control planes on 6443, admission 8443 and Sensor 9443. If traffic appears as remote-node, stop and qualify the precise control-plane source under [#2350](https://github.com/RovxBot/homelab-infra/issues/2350). Central discovers OIDC metadata over verified TLS at the Kubernetes service-account issuer `https://10.70.60.5:6443`. The VLAN60 API VIP is separate from the Kubernetes API EndpointSlice addresses. Keep the Central app and `central` service account's exact `10.70.60.5/32` egress allowance on TCP 6443 aligned with the issuer. On 28 December 2026 the operator updated the existing Central `KUBE_SERVICE_ACCOUNT` integration in place and reported nine Ready deployments and eight Ready collectors after the policy and issuer corrections. Preserve audience `central.stackrox.io`, expiration one hour, subject `system:serviceaccount:stackrox:config-controller`, and the Configuration Controller role. Central persists the integration. Verify issuer discovery, CA validation, and config-controller authentication without logging tokens or recreating the integration. If connectivity regresses, inspect VIP ownership and translated Cilium identities before changing policy. Check DNS TCP/UDP 53, Central 443 to 8443, Sensor 443 to 8443, scanner 8443, PostgreSQL 5432, kubelet probes and TLS refresh. Require fresh definitions via Central, successful authenticated private and public image scans, and denials for unrelated clients, databases, API consumers and HTTPS destinations. Review any missing token or redirect hostname individually. Do not allow unrestricted web egress.
+The CRs disable upstream additive NetworkPolicies. Keep Cilium default enforcement and L7 proxy enabled. Verify both directions using observed identities after translation, including local host and remote control planes on 6443, admission 8443 and Sensor 9443. Qualify the webhook path below under [#2350](https://github.com/RovxBot/homelab-infra/issues/2350). Central discovers OIDC metadata over verified TLS at the Kubernetes service-account issuer `https://10.70.60.5:6443`. The VLAN60 API VIP is separate from the Kubernetes API EndpointSlice addresses. Keep the Central app and `central` service account's exact `10.70.60.5/32` egress allowance on TCP 6443 aligned with the issuer. On 28 December 2026 the operator updated the existing Central `KUBE_SERVICE_ACCOUNT` integration in place and reported nine Ready deployments and eight Ready collectors after the policy and issuer corrections. Preserve audience `central.stackrox.io`, expiration one hour, subject `system:serviceaccount:stackrox:config-controller`, and the Configuration Controller role. Central persists the integration. Verify issuer discovery, CA validation, and config-controller authentication without logging tokens or recreating the integration. If connectivity regresses, inspect VIP ownership and translated Cilium identities before changing policy. Check DNS TCP/UDP 53, Central 443 to 8443, Sensor 443 to 8443, scanner 8443, PostgreSQL 5432, kubelet probes and TLS refresh. Require fresh definitions via Central, successful authenticated private and public image scans, and denials for unrelated clients, databases, API consumers and HTTPS destinations. Review any missing token or redirect hostname individually. Do not allow unrestricted web egress.
 
 * **Console** — `stackrox.cooked.beer` behind Cloudflare Access, restricted to the owner operator group with Entra MFA, no bypass. On 14 December 2026 the owner configured Central's separate tenant-specific OIDC provider, and Entra registration and assignment were independently verified. Cloudflare policy simulation allowed one and denied one; an authenticated browser reached the tunnel's intentional 404 at 10:12 UTC. PR #2550 activated the verified-TLS route before the final 404, with scoped Cloudflared egress and Central ingress at translated TCP 8443. Origin SNI remains `stackrox.internal.cooked.beer`; no direct origin DNS record or external Service. The ingress rule is part of the existing foundation policy rather than a separate non-pruned object. The owner confirmed native OIDC login. Role mapping, unauthenticated challenge, direct-origin denial, certificate validation, logout and renewal remain acceptance gates. Retain break-glass local admin. To roll back, remove the public console DNS record first (retain Access protection), then revert this GitOps change and verify the route and both network allows are absent; foundation has pruning disabled, so removing a standalone policy from composition alone would not revoke access. Preserve the existing MCP connector and tiers. No runtime/Collector or storage gate change.
 * **Gatus** — after both listeners are healthy, append the patch below to `infra/observability/kustomization.yaml`. Confirm healthy TCP checks and the existing failure/recovery routing. Keep diagnostics and scan contents out of alerts. TCP does not prove freshness.
@@ -416,6 +416,45 @@ patches:
       name: gatus
       namespace: monitoring
 ```
+
+### Control-plane access to the exec event webhook
+
+**Draft correction, 2027-01-02.** From the live core runner, a synthetic
+WebSocket v5 probe used the controller service account, the normal API
+service and a restricted disposable job pod. Pinning one connection at a
+time to each API backend kept the request URL and TLS verification the same.
+Nine of fifteen API Service samples took about 12 seconds to upgrade. The
+two cross-node backends took 12.01–12.07 seconds for the first response
+byte after the HTTP request was written. The backend local to the webhook
+took 14–36 milliseconds. The API
+servers reported `k8sevents.stackrox.io` timeouts. Cilium recorded denied
+TCP SYNs to the webhook backend on 8443 from the cross-node control planes'
+Cilium router addresses with the `remote-node` identity. Shell stdin and
+tar input finished in under 12 ms after sending started. Exit status
+arrived within 208 ms of upgrade and WebSocket close took under 0.1 ms. The fixture and temporary controller probe
+were removed.
+
+The Cilium chart enables label-based node identities and retains only the
+control-plane role label for classification. The StackRox rule uses that
+label to admit TCP 8443 on the admission-controller workload and service
+account. The local and standard API identities retain their existing path.
+The webhook remains registered for CONNECT events with its existing
+failure policy and timeout.
+[Cilium node policies](https://docs.cilium.io/en/stable/security/policy/layer3/#node-based)
+
+Qualify during a reviewed Cilium maintenance window. Wait for the Cilium
+DaemonSet rollout and health checks, then verify that the remote control
+planes' router addresses resolve to node identities with the control-plane
+label. Repeat the restricted controller-side probe against every API
+backend and the API Service. Require the upgrade to complete within one
+second for the no-stdin, shell-stdin and archive cases, correct stdout and
+exit codes, and no new event webhook timeouts during the sample. Verify a
+CONNECT event reaches StackRox and that an unrelated worker host is denied
+on the webhook port. Verify existing Cilium connectivity canaries across
+the rolling restart. Revert the paired Git changes to restore the previous
+policy and agent configuration if qualification fails. Wait for both Flux
+reconciliations and the agent rollout, then repeat the policy and
+connectivity checks.
 
 ### Registry CDN redirect qualification
 
