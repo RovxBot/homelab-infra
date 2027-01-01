@@ -1,9 +1,15 @@
 # Actions runners
 
-The Linux controllers use Gitea runner **5.4.1** with its native Kubernetes
-backend, verified against its release documentation and example manifests. Kubernetes 1.34.1 satisfies its
-1.30 minimum. This deployment uses job pods; there is no host Docker daemon,
-Docker socket, privileged container or Docker-in-Docker service.
+Wiki destination [Gitea Runners](https://github.com/RovxBot/homelab-infra/wiki/Gitea-Runners)
+
+Upgrade reference [#2382](https://github.com/RovxBot/homelab-infra/pull/2382)
+
+Status **Draft** for the task-fetch change and latency investigation.
+
+The Linux controllers use Gitea Runner **6.2.1** with its native Kubernetes
+backend. The previous qualified version was 5.4.1. This deployment uses job
+pods without a host Docker daemon, Docker socket, privileged container or
+Docker-in-Docker service.
 
 The core controller runs in `gitea-runners`, creates/executes/removes job pods
 and temporary Secrets only in `gitea-jobs`, and is registered to the
@@ -71,6 +77,48 @@ Rollback through Git after draining jobs. Restore the previous controller
 config and quota together; for the full-client pool, restore its `metal4` pin,
 named PVC mount and the previous policy's cache-volume allowance together.
 Preserve both runner-state PVCs and the detached cache throughout rollback.
+
+## Task pickup and step latency
+
+Core Linux sets `runner.fetch_timeout` to 20 seconds. Gitea 29.0.0 may
+claim a job before assembling its payload. The runner's default five-second
+deadline can expire before Gitea delivers the task. An empty response or a
+timeout backs off before another poll. A lost registration, a disk guard or
+four occupied job slots can also stop new picks. Check the daemon log,
+`/readyz` body, and `gitea_runner_job_running` on `/metrics` before
+recreating the controller. A timeout is recorded as an empty fetch in 6.2.1,
+so correlate the counter with the daemon's fetch-timeout warning.
+
+On 2027-01-02 a loopback Connect test delayed `FetchTask` by 5.5 seconds.
+Runner 6.2.1 returned no task at the five-second deadline and received the
+task in 5.5 seconds with the proposed configuration. This covers a slow
+assignment RPC. The cause of intermittent production stalls is still open.
+[Gitea task assignment](https://github.com/go-gitea/gitea/blob/v29.0.0/services/actions/task.go)
+· [Runner polling](https://gitea.com/gitea/runner/src/tag/v6.2.1/internal/app/poll/poller.go)
+
+Each native runner step can open separate `pods/exec` sessions to copy
+scripts, run the command, and collect file commands and summaries. The
+runner uses WebSocket v5 and closes the connection immediately after it
+receives an exit status. API-mode transfers use this same path for archives.
+6.2.1 can also stage a pinned Node.js runtime for JavaScript actions.
+A loopback TLS test completed eight execs in approximately 12 ms on 5.4.1
+and 11 ms on 6.2.1. The peer sent the exit status and kept all eight sockets
+open. With 150 ms added before each status frame, both runs took about
+1.22 seconds. This exercise did not reproduce the cluster delay.
+[Runner exec client](https://gitea.com/gitea/runner/src/tag/v6.2.1/act/container/kubernetes_client.go)
+· [Runner file transfer](https://gitea.com/gitea/runner/src/tag/v6.2.1/act/container/kubernetes.go)
+
+After an approved Flux rollout, record queue-to-task-start time for an idle
+runner, verify that four jobs run concurrently, and verify that a queued
+fifth job starts after a slot opens. Retain the fetch-timeout warnings and
+runner readiness reason if assignment stalls again. If step gaps recur,
+run the same short shell-only workflow and a pinned checkout workflow on
+each candidate. Measure the WebSocket upgrade, stdin EOF, first output,
+exit-status frame and close separately from the controller's network path.
+A host-side `kubectl exec` is a useful control. Use the same API endpoint
+and stdin mode for transport comparisons. Keep job details and traces in
+private operational records. Roll back the fetch change by reverting the core
+ConfigMap edit in Git after draining jobs.
 
 ## Full-client toolchain image
 
