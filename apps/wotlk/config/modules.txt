@@ -12,7 +12,7 @@ https://github.com/azerothcore/mod-progression-system.git@main
 # Keep this explicit so image builds and runtime source clones both include the
 # headers, SQL, and config assets expected by Playerbots-dependent modules.
 https://github.com/RovxBot/mod-playerbots.git@master
-https://github.com/NathanHandley/mod-ah-bot-plus@master
+https://github.com/RovxBot/mod-ah-bot-plus.git@master
 https://github.com/RovxBot/mod-weekend-xp.git@master
 https://github.com/RovxBot/mod-customnpcs.git@master
 https://github.com/RovxBot/mod-grimtokendailies.git@master
