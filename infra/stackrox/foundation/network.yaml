@@ -67,7 +67,7 @@ specs:
         app: central
         io.cilium.k8s.policy.serviceaccount: central
     egress:
-      - toCIDR: [192.168.1.199/32]
+      - toCIDR: [10.70.60.5/32]
         toPorts:
           - ports: [{port: "6443", protocol: TCP}]
   # Keep this console allow inside the existing Flux-owned policy so a
@@ -208,6 +208,7 @@ specs:
           - matchName: registry-1.docker.io
           - matchName: index.docker.io
           - matchName: container-registry.oracle.com
+          - matchName: objectstorage.ap-melbourne-1.oraclecloud.com
           - matchName: docker.gitea.com
           - matchName: nvcr.io
           - matchName: layers.nvcr.io
@@ -225,7 +226,8 @@ specs:
           - ports: [{port: "443", protocol: TCP}]
             serverNames: [git.cooked.beer, ghcr.io, pkg-containers.githubusercontent.com, quay.io,
                           cdn01.quay.io, cdn02.quay.io, cdn03.quay.io, registry-1.docker.io, index.docker.io,
-                          container-registry.oracle.com, docker.gitea.com, nvcr.io, layers.nvcr.io, lscr.io,
+                          container-registry.oracle.com, objectstorage.ap-melbourne-1.oraclecloud.com,
+                          docker.gitea.com, nvcr.io, layers.nvcr.io, lscr.io,
                           auth.docker.io, production.cloudflare.docker.com, production.cloudfront.docker.com,
                           registry.k8s.io, cdn.registry.k8s.io,
                           us-west1-docker.pkg.dev, us-central1-docker.pkg.dev, asia-southeast1-docker.pkg.dev,
@@ -253,9 +255,19 @@ specs:
         toPorts:
           - ports: [{port: "8443", protocol: TCP}]
   - endpointSelector:
-      matchLabels: {app: admission-control}
+      matchLabels:
+        app: admission-control
+        io.cilium.k8s.policy.serviceaccount: admission-control
     ingress:
       - fromEntities: [host, kube-apiserver]
+        toPorts:
+          - ports: [{port: "8443", protocol: TCP}]
+      # Cross-node API traffic can arrive from the control plane's Cilium
+      # router address. Select control planes by role on the backend port.
+      - fromNodes:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
         toPorts:
           - ports: [{port: "8443", protocol: TCP}]
   # First-consumer health path. Keep this rule in place so a Git revert

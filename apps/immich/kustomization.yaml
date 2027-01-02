@@ -13,11 +13,10 @@ resources:
   # Keep the credentials consumed by server.yaml and postgres.yaml under the
   # same Flux reconciliation as their workloads.
   - ../../secrets/immich.enc.yaml
-  - nfs-pv-uploads.yaml
+  - nfs-vlan70.yaml
   - pvc.yaml
   - configmap.yaml
   - postgres.yaml
   - redis.yaml
   - server.yaml
   - machine-learning.yaml
-  - networkpolicies.yaml

@@ -3,5 +3,4 @@ kind: Kustomization
 
 resources:
   - namespace.yaml
-  - nfs-pv-emby-media.yaml
-  - nfs-pv-plex-media.yaml
+  - nfs-vlan70.yaml

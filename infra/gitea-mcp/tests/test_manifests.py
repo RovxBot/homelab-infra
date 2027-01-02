@@ -63,7 +63,7 @@ class ManifestTests(unittest.TestCase):
                 self.assertEqual(set(config), {"GITEA_READONLY", "GITEA_TOOLS", "MCP_HOST"})
                 mcp, tls = resource(docs, "Deployment")["spec"]["template"]["spec"]["containers"]
                 self.assertEqual(mcp["image"], public_image)
-                self.assertRegex(tls["image"], r"^nginxinc/nginx-unprivileged:[^@]+@sha256:[a-f0-9]{64}$")
+                self.assertRegex(tls["image"], r"^nginx/nginx-unprivileged:[^@]+@sha256:[a-f0-9]{64}$")
                 self.assertEqual(mcp["args"], [
                     "-t", "http", "-b", "127.0.0.1", "-p", "8080", "-oauth",
                     "-oauth-public-url", "https://$(MCP_HOST)",

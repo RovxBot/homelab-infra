@@ -75,7 +75,7 @@ spec:
       volumes:
         - name: uploads
           persistentVolumeClaim:
-            claimName: nfs-immich-uploads
+            claimName: nfs-immich-uploads-vlan70
 ---
 apiVersion: v1
 kind: Service

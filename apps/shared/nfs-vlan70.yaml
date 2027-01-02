@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nfs-emby-media-vlan70
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  claimRef:
+    namespace: media
+    name: nfs-emby-media-vlan70
+  capacity:
+    storage: 10Ti
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: nfs
+  mountOptions:
+    - nfsvers=3
+    - nolock
+  nfs:
+    server: 10.70.70.10
+    path: /volume1/emby_media
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nfs-emby-media-vlan70
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: nfs
+  volumeName: nfs-emby-media-vlan70
+  resources:
+    requests:
+      storage: 10Ti
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: nfs-plex-media-vlan70
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  claimRef:
+    namespace: media
+    name: nfs-plex-media-vlan70
+  capacity:
+    storage: 10Ti
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: nfs
+  mountOptions:
+    - nfsvers=3
+    - nolock
+  nfs:
+    server: 10.70.70.11
+    path: "/volume1/Plex Media"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nfs-plex-media-vlan70
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+  namespace: media
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: nfs
+  volumeName: nfs-plex-media-vlan70
+  resources:
+    requests:
+      storage: 10Ti

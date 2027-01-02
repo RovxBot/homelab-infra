@@ -135,8 +135,6 @@ class CombinedGraphTests(unittest.TestCase):
         pilot = resource('Deployment', 'kubernetes-mcp-pilot', 'diagnostics-pilot', 'apps/v1')
         pilot_policy = resource('CiliumNetworkPolicy', 'kubernetes-mcp-pilot-apiserver',
                                 'diagnostics-pilot', 'cilium.io/v2')
-        media_root = 'clusters/home/apps/media/policies'
-        media_policy = resource('NetworkPolicy', 'jellyfin', 'media', 'networking.k8s.io/v1')
         home_root = 'clusters/home/apps/home-automation/policies'
         home_policy = resource('CiliumNetworkPolicy', 'mosquitto-ingress-candidate', 'mqtt', 'cilium.io/v2')
         wotlk_root = 'clusters/home/apps/wotlk/policies'
@@ -168,7 +166,7 @@ class CombinedGraphTests(unittest.TestCase):
         backup_policy = resource('CiliumNetworkPolicy', 'longhorn-backup-egress-candidate',
                                  'longhorn-system', 'cilium.io/v2')
         rendered = {backup_root: [backup_policy], root: [canary], pilot_root: [pilot, pilot_policy], flux_root: [flux_policy],
-                    media_root: [media_policy], home_root: [home_policy],
+                    home_root: [home_policy],
                     wotlk_root: [wotlk_policy], dashboard_root: [dashboard_policy],
                     zabbix_root: [zabbix_policy], gatus_root: [gatus_policy],
                     kyverno_root: [kyverno_policy], coredns_root: [coredns_policy],
@@ -227,8 +225,6 @@ class CombinedGraphTests(unittest.TestCase):
                       owner('other', [pilot_policy]),
                       owner('kubernetes-mcp-portal', [], path='./' + portal_root),
                       owner('infrastructure', [portal]),
-                      owner('media-policies', [], path='./' + media_root),
-                      owner('apps-media', [media_policy]),
                       owner('home-automation-policies', [], path='./' + home_root),
                       owner('infrastructure-mosquitto', [home_policy]),
                       owner('wotlk-policies', [], path='./' + wotlk_root),
@@ -451,6 +447,23 @@ class CombinedGraphTests(unittest.TestCase):
         self.assertIn('Conflicting Certificate Secret producers',
                       str(self.errors([provider, workload, owner('static', [resource(name='credentials')])])))
 
+    def test_suspended_certificate_output_requires_suspended_consumer(self):
+        cert = resource('Certificate', 'tls', 'app', 'cert-manager.io/v1',
+                        spec={'secretName': 'credentials'})
+        provider = owner('certificate', [cert], wait=True, suspend=True)
+        workload = owner('consumer', [consumer()], suspend=True, dependsOn=[{'name': 'certificate'}])
+        errors, receipt = graph.validate(wotlk() + [provider, workload])
+        self.assertEqual(errors, [])
+        self.assertEqual(len(receipt['certificateGeneratedReferences']), 1)
+        for entries in (
+            [provider, owner('consumer', [consumer()], suspend=True)],
+            [owner('certificate', [cert], suspend=True, wait=False), workload],
+            [owner('certificate', [cert], suspend=True, wait=True, targetNamespace='other'), workload],
+            [provider, owner('consumer', [consumer()], suspend=False, dependsOn=[{'name': 'certificate'}])],
+        ):
+            with self.subTest(entries=entries):
+                self.assertIn('Unresolved Secret app/credentials', str(self.errors(entries)))
+
     @staticmethod
     def deployment_reference(shape, explicit_namespace=None):
         ref = {'name': 'credentials'}
@@ -612,6 +625,21 @@ class CombinedGraphTests(unittest.TestCase):
         for scope in ['invalid', 'Namespaced']:
             with self.assertRaisesRegex(ValueError, 'conflicting resource scope'):
                 self.errors([owner('a', [self.crd('', 'Namespace', scope)])])
+
+    def test_metallb_reviewed_crds_keep_namespace_and_owner_identity(self):
+        for kind in ('IPAddressPool', 'L2Advertisement'):
+            with self.subTest(kind=kind):
+                a = resource(kind, 'vlan60-jellyfin', 'metallb-system', 'metallb.io/v1beta1')
+                b = resource(kind, 'vlan60-jellyfin', 'other', 'metallb.io/v1beta1')
+                self.assertEqual(self.errors([owner('a', [a]), owner('b', [b])]), [])
+                self.assertIn('Unexpected multiple ownership',
+                              str(self.errors([owner('a', [a]), owner('b', [a])])))
+                self.assertIn('Unexpected multiple ownership',
+                              str(self.errors([owner('a', [a]), owner('b', [b], targetNamespace='metallb-system')])))
+                with self.assertRaisesRegex(ValueError, 'conflicting resource scope'):
+                    graph.scopes_for([self.crd('metallb.io', kind, 'Cluster')])
+        with self.assertRaisesRegex(ValueError, 'Unknown resource scope'):
+            self.errors([owner('unknown', [resource('Unreviewed', api='metallb.io/v1beta1')])])
 
     def test_collection_failure_is_nonzero_and_payload_is_suppressed(self):
         with patch.object(graph, 'render_roots', side_effect=ValueError('PRIVATE-SENTINEL')), patch.object(sys, 'argv', ['check']), contextlib.redirect_stderr(io.StringIO()) as out:

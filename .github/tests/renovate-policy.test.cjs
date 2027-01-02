@@ -78,10 +78,10 @@ const ordinary = [
   ['ghcr.io/home-assistant/home-assistant', 'apps/home-assistant/deployment.yaml'],
   ['alpine/git', 'apps/home-assistant/deployment.yaml'],
   ['invoiceninja/invoiceninja', 'apps/invoiceninja/deployment.yaml'], ['mysql', 'apps/invoiceninja/mysql.yaml'],
-  ['nginxinc/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml'],
-  ['docker.gitea.com/gitea', 'apps/gitea/helmrelease.yaml', 'regex'],
-  ['docker.gitea.com/gitea-mcp-server', 'apps/gitea/mcp.yaml'],
-  ['docker.gitea.com/runner', 'apps/gitea-runners/runner.yaml'],
+  ['nginx/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml'],
+  ['docker.io/gitea/gitea', 'apps/gitea/helmrelease.yaml', 'regex'],
+  ['docker.io/gitea/gitea-mcp-server', 'apps/gitea/mcp.yaml'],
+  ['docker.io/gitea/runner', 'apps/gitea-runners/runner.yaml'],
   ['postgres', 'apps/gitea/database.yaml'], ['restic/restic', 'ops/gitea/images/backup.Dockerfile', 'dockerfile'],
   ['wger/server', 'apps/wger/web.yaml'], ['wger/server', 'apps/wger/celery.yaml'],
   ['postgres', 'apps/wger/postgres.yaml'], ['journeyapps/powersync-service', 'apps/wger/powersync.yaml'],
@@ -136,7 +136,7 @@ test('unrelated application majors form separate release branches, with coupled 
     update('ghcr.io/immich-app/immich-machine-learning', 'apps/immich/machine-learning.yaml', 'major'),
     update('jellyfin/jellyfin', 'apps/jellyfin/deployment.yaml', 'major'),
     update('invoiceninja/invoiceninja', 'apps/invoiceninja/deployment.yaml', 'major'),
-    update('nginxinc/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml', 'major'),
+    update('nginx/nginx-unprivileged', 'apps/invoiceninja/deployment.yaml', 'major'),
     update('wger/server', 'apps/wger/web.yaml', 'major'), update('wger/server', 'apps/wger/celery.yaml', 'major'),
   ]);
   assert.equal(result.length, 4);
@@ -148,11 +148,17 @@ test('unrelated application majors form separate release branches, with coupled 
 
 test('runner majors update both deployments in one gated branch; runner minors remain maintenance', async () => {
   const files = ['apps/gitea-runners/runner.yaml', 'apps/gitea-runners/wowdecomp/resources.yaml'];
-  const [major] = await branches(files.map(file => update('docker.gitea.com/runner', file, 'major')));
+  const runners = files.map(file => {
+    const { deps } = extractKubernetes(readFileSync(join(root, file), 'utf8'), file, {});
+    const runner = deps.find(dep => dep.depName === 'docker.io/gitea/runner');
+    assert.ok(runner, file);
+    return { file, name: runner.packageName ?? runner.depName };
+  });
+  const [major] = await branches(runners.map(({ file, name }) => update(name, file, 'major')));
   assert.equal(major.upgrades.length, 2);
   assert.equal(major.branchName, 'renovate/gitea-runners');
   assert.equal(major.dependencyDashboardApproval, true);
-  const [minor] = await branches(files.map(file => update('docker.gitea.com/runner', file, 'minor')));
+  const [minor] = await branches(runners.map(({ file, name }) => update(name, file, 'minor')));
   assert.equal(minor.branchName, 'renovate/weekly-maintenance');
 });
 
@@ -244,7 +250,7 @@ test('pipeline-owned references and all database majors stay disabled after ever
     }
   }
   assert.equal((await branches([update('cilium', 'infra/cilium/ocirepository.yaml', 'digest', { manager: 'flux' })])).length, 0);
-  assert.equal((await branches([update('docker.gitea.com/gitea', 'apps/gitea/helmrelease.yaml', 'patch', { manager: 'flux' })])).length, 0);
+  assert.equal((await branches([update('docker.io/gitea/gitea', 'apps/gitea/helmrelease.yaml', 'patch', { manager: 'flux' })])).length, 0);
   assert.ok(config.ignorePaths.includes('clusters/home/flux-system/gotk-components.yaml'));
 });
 
@@ -266,10 +272,11 @@ test('custom Gitea extraction keeps the rootless tag and digest atomic; Terrafor
   const giteaFile = 'apps/gitea/helmrelease.yaml';
   const extracted = extractRegex(readFileSync(join(root, giteaFile), 'utf8'), giteaFile, gitea);
   assert.equal(extracted.deps.length, 1);
+  assert.equal(extracted.deps[0].depName, 'docker.io/gitea/gitea');
   assert.match(extracted.deps[0].currentValue, /^\d+\.\d+\.\d+-rootless$/);
   assert.match(extracted.deps[0].currentDigest, /^sha256:[a-f0-9]{64}$/);
   const replaced = compile(gitea.autoReplaceStringTemplate, { newValue: '1.28.0-rootless', newDigest: 'sha256:' + 'c'.repeat(64) });
-  assert.match(replaced, /tag: 1\.28\.0\n      digest: sha256:c{64}\n      rootless: true/);
+  assert.match(replaced, /registry: docker\.io\n      repository: gitea\/gitea\n      tag: 1\.28\.0\n      digest: sha256:c{64}\n      rootless: true/);
   const file = 'terraform/oci-matrix-free-tier/variables.tf';
   const images = extractRegex(readFileSync(join(root, file), 'utf8'), file, terraform).deps;
   assert.deepEqual(images.map(d => d.depName).sort(), ['ghcr.io/element-hq/synapse', 'postgres', 'vectorim/element-web']);
@@ -286,7 +293,8 @@ test('versioning exceptions and compatibility caps survive classification', asyn
   assert.equal(wger.ignoreUnstable, false);
   assert.ok(getVersioning(wger.versioning).isVersion('2.7.0-beta1'));
   const linux = await effective(update('linuxserver/sonarr', 'apps/sonarr/deployment.yaml'));
-  assert.ok(getVersioning(linux.versioning).isVersion('4.0.20.3014-ls329'));
+  assert.ok(getVersioning(linux.versioning).isVersion('4.0.20.3014-ls11'));
+  assert.equal(linux.allowedVersions, '!/^4\\.0\\.20\\.3014-ls32[5-9]$/');
   const jelly = await effective(update('jellyfin/jellyfin', 'apps/jellyfin/deployment.yaml'));
   assert.ok(getVersioning(jelly.versioning).isGreaterThan('12.4', '10.11.0'));
   const [bird] = await branches([update('ghcr.io/tphakala/birdnet-go', 'apps/birdnet-go/deployment.yaml', 'major', { currentValue: '20261031', newValue: '20261114' })]);

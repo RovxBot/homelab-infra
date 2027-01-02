@@ -1,0 +1,36 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-server-frontend-ingress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-server}
+  # NodePort SNAT can erase the client identity. Deny only identifiable Pods.
+  enableDefaultDeny: {ingress: false}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - {key: io.kubernetes.pod.namespace, operator: Exists}
+            - key: io.kubernetes.pod.namespace
+              operator: NotIn
+              values: [homepage, monitoring, wireguard]
+        - matchLabels:
+            io.kubernetes.pod.namespace: homepage
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [homepage]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/instance, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: NotIn, values: [gatus]}
+        - matchLabels:
+            io.kubernetes.pod.namespace: wireguard
+          matchExpressions:
+            - {key: app, operator: NotIn, values: [wireguard-client]}
+      toPorts:
+        - ports:
+            - {port: '2283', protocol: TCP}

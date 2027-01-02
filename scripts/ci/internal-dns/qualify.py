@@ -122,7 +122,11 @@ def contract():
     }
     dns_rule, metrics_rule, probes_rule = policy["ingress"]
     assert set(dns_rule) == set(metrics_rule) == {"fromEndpoints", "toPorts"}
-    zabbix, gatus = dns_rule["fromEndpoints"]
+    zabbix, gatus, *media = dns_rule["fromEndpoints"]
+    assert media == [{"matchLabels": {
+        "io.kubernetes.pod.namespace": "media", "app": app,
+        "io.cilium.k8s.policy.serviceaccount": "default",
+    }} for app in ("jellyseerr", "radarr", "sonarr", "prowlarr")]
     assert set(zabbix["matchLabels"].values()) == {"zabbix", "zabbix-server", "zabbix-api-reader"}
     assert gatus["matchLabels"]["io.kubernetes.pod.namespace"] == "monitoring"
     assert gatus["matchLabels"]["app.kubernetes.io/name"] == "gatus"

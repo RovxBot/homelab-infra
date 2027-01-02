@@ -23,6 +23,7 @@ spec:
         solo-collections.rovxbot.io/source-ref: "main"
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
       # Preserve the OCI edge's fixed game listener while keeping the Pod in
       # the Cilium network. SOAP deliberately remains ClusterIP-only below.
       nodeSelector:
@@ -257,7 +258,7 @@ spec:
             - name: world
               containerPort: 8085
               hostPort: 8085
-              hostIP: 192.168.1.47
+              hostIP: 10.70.60.14
               protocol: TCP
             - name: soap
               # No hostPort: this administrative interface is service-only.
@@ -268,7 +269,7 @@ spec:
               port: world
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 60
+            failureThreshold: 180
           readinessProbe:
             tcpSocket:
               port: world

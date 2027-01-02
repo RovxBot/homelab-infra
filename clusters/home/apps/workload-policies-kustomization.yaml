@@ -1,0 +1,23 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: app-workload-policies
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./clusters/home/apps/workload-policies
+  prune: true
+  wait: true
+  healthCheckExprs:
+    - apiVersion: cilium.io/v2
+      kind: CiliumNetworkPolicy
+      current: status.conditions.exists(c, c.type == 'Valid' && c.status == 'True')
+  dependsOn:
+    - name: app-backend-ingress
+    - name: cilium
+    - name: immich-policies
+    - name: internal-dns
+    - name: media-frontend-ingress
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

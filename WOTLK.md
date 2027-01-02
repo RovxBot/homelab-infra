@@ -7,7 +7,7 @@ This repo contains my WotLK (AzerothCore + Playerbots) deployment and related to
 - Auth server, world server, and MariaDB statefulset
 - Deterministic `db-import` init containers that apply schema/data updates before the servers start
 - World/auth configuration templates
-- CronJobs for realm updates, bot maintenance, and custom content
+- A weekly worldserver restart CronJob
 - Optional account management portal assets
 
 Key manifests live under:
@@ -17,7 +17,7 @@ Key manifests live under:
 - `apps/wotlk/mariadb-statefulset.yaml`
 - `apps/wotlk/kustomization.yaml` (ConfigMap generator for worldserver config)
 - `apps/wotlk/authserver-config.yaml`
-- `apps/wotlk/db-bootstrap-cronjob.yaml`
+- `apps/wotlk/restart-cronjob.yaml`
 - `apps/wotlk/CLUSTERING.md` (staged ToCloud9 cluster cutover)
 - `apps/wotlk/SOLO_COLLECTIONS.md` (SoloCollections deployment and client rollout)
 
@@ -34,7 +34,6 @@ Tags vary by build and component. The deployments in `apps/wotlk/` reference the
    - `apps/wotlk/worldserver-deployment.yaml`
    - `apps/wotlk/authserver-deployment.yaml`
    - `db-import` initContainer tags inside those deployment manifests
-   - `apps/wotlk/db-bootstrap-cronjob.yaml` (if used)
 3. Commit + push to `main` so Flux applies the changes.
 
 Important:
@@ -42,6 +41,48 @@ Important:
 - Clustering is a deliberate cutover, not a replica-count change. Build a
   libsidecar-enabled image and follow `apps/wotlk/CLUSTERING.md`; clustered
   worldservers must only accept traffic from the ToCloud9 gateway.
+
+## Scheduled worldserver restart
+
+**Implemented in Git · Scheduled runtime acceptance pending** · [Tracking issue](https://github.com/RovxBot/homelab-infra/issues/2830) · [Intended Wiki page](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
+
+The CronJob starts Wednesday at 04:30 Australia/Adelaide. It announces the
+05:00 worldserver restart through the internal SOAP endpoint, then warns again
+at 15, 5 and 1 minute before the restart. A late start uses the time remaining
+until 05:00 and skips elapsed warnings. Reconcile activation outside Wednesday
+04:30–04:45 local time to avoid starting a catch-up Job. The controller skips
+starts more than 15 minutes late and forbids overlapping Jobs. The helper skips
+the rollout if a warning fails or the 05:00 restart window has passed.
+
+The helper uses the existing SOAP Secret and can patch only the worldserver
+Deployment through the Kubernetes API. It sets a dedicated Pod-template
+annotation to the Job name so repeat requests from that Job are idempotent.
+Flux preserves this annotation through the `flux-client-side-apply` field
+manager. The rollout sends SIGTERM to worldserver and gives the process 120
+seconds to save characters, playerbots and world state before Kubernetes can
+forcibly terminate it. Authserver and MySQL run independently.
+
+Adding the grace period changes the worldserver Pod template. Plan the first
+Flux reconciliation for an approved maintenance window because it rolls
+worldserver once. The outgoing Pod on that initial reconciliation still has its
+original 30-second grace period. Wait for the first ordinary scheduled run to
+qualify the replacement Pod's 120-second setting.
+
+For acceptance, confirm the warnings in a connected client and compare them
+with the scheduled Job logs. Capture the departing worldserver's shutdown and
+database-close logs and confirm that it exits before the grace period expires.
+Verify a Ready replacement, player login, character and playerbot state, and
+world progress. Compare MySQL and authserver Pod UIDs and restart counts to the
+baseline. Job completion records API acceptance of the restart request. If
+shutdown or game recovery fails, suspend future runs with a focused GitOps
+change setting `suspend: true`. An accepted rollout continues independently.
+
+The old client extract, mmap extract, database bootstrap, realm upsert and
+auction cleanup CronJobs are retired. Game startup uses the existing assets
+claim and deployment `db-import` init containers. Preserve the retained client
+source volume and the manual tools image for asset recovery. Realm settings
+remain in the production database. See the [MySQL B2 recovery runbook](https://github.com/RovxBot/homelab-infra/blob/main/docs/runbooks/wotlk-mysql-b2-restore.md)
+for isolated restore procedures, including the pinned MySQL 8.0 recovery image.
 
 ## Production MySQL image maintenance
 

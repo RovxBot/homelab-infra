@@ -20,6 +20,13 @@ spec:
         app: jellyseerr
     spec:
       automountServiceAccountToken: false
+      # Qualified private DNS opt-in for the Seerr canary only.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: [10.96.0.53]
+        searches: [media.svc.cluster.local, svc.cluster.local, cluster.local]
+        options:
+          - {name: ndots, value: "5"}
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch

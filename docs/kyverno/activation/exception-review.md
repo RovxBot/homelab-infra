@@ -24,8 +24,28 @@ reports `status: unknown` and exits 1.
 
 For production acceptance, verify that a completed assurance Job with only
 upcoming reviews exits 0 and logs both the warning status and the aggregate
-`exceptionDue` count. Verify review reminders through the independent private
-publisher.
+`exceptionDue` count. Verify review reminders through the dedicated Zabbix assurance host.
+
+## 30 December 2026 expiry review
+
+**Status** Proposed in the [#2830](https://github.com/RovxBot/homelab-infra/issues/2830)
+handback. The last Zabbix snapshot on 28 December at 05:25 UTC reported four
+expired exceptions and zero other findings. Renew these four active CEL
+exceptions through **31 January 2027 UTC**. The review window starts on
+17 January. The legacy migration sources remain the historical comparison baseline.
+
+| Exception | Renewal scope and next review |
+| --- | --- |
+| `chart-managed-workloads` | Retain the chart hooks and generated CSI/engine scope documented in the November audit below. Confirm supported owner, budget and probe settings before narrowing these recovery paths. Storage maintenance is tracked separately. |
+| `gpu-operator-workloads` | Retain the qualified GPU Operator and NFD namespace scope while generated operands and upgrade hooks still need review. The November audit documents hardware access, hardening, owner, budget and digest gaps. Qualify the generated hook and operand specs before dropping individual rule references. |
+| `mutable-image-tags` | Keep the previously qualified storage chart scope, and narrow WotLK to the two Deployments still using tagged build outputs, `wotlk-authserver` and `wotlk-worldserver`. The MySQL StatefulSet, WireGuard, cloudflared, registration, Homepage assets and Pod Report use digests. Migrate both workload builds to immutable digest references before removing the remaining WotLK match. |
+| `privileged-namespaces` | Retain the existing scope for generated storage operands, the privileged WireGuard container, and the WotLK templates covered by the November audit. Verify generated and recovery workloads against the runtime and host-network rules before reducing the existing exception. |
+
+The scope review is based on the [November audit](https://github.com/RovxBot/homelab-infra/blob/8be33323302ee524fdec1930c8f8b2abb9b4efcb/docs/kyverno/evidence/task18/exception-audit.json)
+and the current workload manifests. Confirm the first scheduled assurance run
+reports zero expired exceptions and use the next review window for any further
+renewal or remediation. An expiry count of zero records current exception
+metadata, while admission policy continues to evaluate requests.
 
 ## Historical exception decisions
 

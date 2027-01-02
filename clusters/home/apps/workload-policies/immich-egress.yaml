@@ -1,0 +1,60 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-server-egress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-server}
+  egress:
+    - toEndpoints:
+        - matchLabels: {app: immich-postgres}
+      toPorts:
+        - ports:
+            - {port: '5432', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: immich-redis}
+      toPorts:
+        - ports:
+            - {port: '6379', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {app: immich-machine-learning}
+      toPorts:
+        - ports:
+            - {port: '3003', protocol: TCP}
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-machine-learning-egress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-machine-learning}
+  egress:
+    - toEndpoints:
+        - matchLabels: {io.kubernetes.pod.namespace: kube-system, k8s-app: kube-dns}
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}

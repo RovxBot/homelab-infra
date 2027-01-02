@@ -1,0 +1,108 @@
+# Native PSA cannot exempt only hostNetwork. Restrict this namespace to
+# controller-owned Music Assistant Pods with its reviewed non-root shape.
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedValidatingPolicy
+metadata:
+  name: music-assistant-pods
+  namespace: music-assistant
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  failurePolicy: Fail
+  validationActions: [Deny]
+  evaluation:
+    admission:
+      enabled: true
+    background:
+      enabled: false
+  autogen:
+    podControllers:
+      controllers: []
+    validatingAdmissionPolicy:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: pod
+      expression: object.spec
+    - name: security
+      expression: object.spec.?securityContext.orValue({})
+    - name: owners
+      expression: object.metadata.?ownerReferences.orValue([])
+    - name: labels
+      expression: object.metadata.?labels.orValue({})
+    - name: annotations
+      expression: object.metadata.?annotations.orValue({})
+  validations:
+    - message: Music Assistant Pods must come from the approved ReplicaSet controller.
+      expression: >-
+        request.?subResource.orValue('') == '' &&
+        variables.labels.?app.orValue('') == 'music-assistant' &&
+        variables.owners.size() == 1 &&
+        variables.owners.all(o, o.apiVersion == 'apps/v1' && o.kind == 'ReplicaSet' &&
+          o.name.startsWith('music-assistant-') && o.uid != '' &&
+          o.?controller.orValue(false) && o.?blockOwnerDeletion.orValue(false)) &&
+        (request.operation == 'CREATE' ?
+          request.userInfo.username == 'system:serviceaccount:kube-system:replicaset-controller' :
+          oldObject != null && variables.owners == oldObject.metadata.?ownerReferences.orValue([]) &&
+          variables.labels.?app.orValue('') == oldObject.metadata.?labels.?app.orValue(''))
+    - message: Only host networking, not host PID, IPC, host files or credentials, is permitted.
+      expression: >-
+        variables.pod.?hostNetwork.orValue(false) &&
+        !variables.pod.?hostPID.orValue(false) && !variables.pod.?hostIPC.orValue(false) &&
+        !variables.pod.?shareProcessNamespace.orValue(false) &&
+        variables.pod.?os.?name.orValue('linux') == 'linux' &&
+        variables.pod.serviceAccountName == 'music-assistant' &&
+        variables.pod.?automountServiceAccountToken.orValue(true) == false &&
+        variables.pod.?initContainers.orValue([]).size() == 0 &&
+        variables.pod.?ephemeralContainers.orValue([]).size() == 0 &&
+        variables.pod.containers.size() == 1 &&
+        variables.pod.?volumes.orValue([]).size() == 1 &&
+        variables.pod.volumes.all(v, v.name == 'data' &&
+          v.all(k, k in ['name', 'persistentVolumeClaim']) &&
+          v.persistentVolumeClaim.claimName == 'music-assistant-data')
+    - message: Music Assistant must retain its non-root, no-capability runtime and digest-pinned image.
+      expression: >-
+        variables.security.?runAsNonRoot.orValue(false) &&
+        variables.security.?runAsUser.orValue(-1) == 1000 &&
+        variables.security.?runAsGroup.orValue(-1) == 1000 &&
+        variables.security.?fsGroup.orValue(-1) == 1000 &&
+        variables.security.?seccompProfile.?type.orValue('') == 'RuntimeDefault' &&
+        variables.security.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+        !has(variables.security.seLinuxOptions) && !has(variables.security.windowsOptions) &&
+        variables.security.?sysctls.orValue([]).size() == 0 &&
+        variables.annotations.all(k, !k.startsWith('container.apparmor.security.beta.kubernetes.io/') &&
+          !k.startsWith('container.seccomp.security.alpha.kubernetes.io/') && k != 'seccomp.security.alpha.kubernetes.io/pod') &&
+        variables.pod.containers.all(c,
+          c.name == 'music-assistant' &&
+          c.image.matches('^ghcr[.]io/music-assistant/server:[0-9]+[.][0-9]+[.][0-9]+@sha256:[0-9a-f]{64}$') &&
+          c.?command.orValue([]).size() == 0 && c.?args.orValue([]).size() == 0 &&
+          c.?envFrom.orValue([]).size() == 0 &&
+          c.?env.orValue([]).all(e, e.name in ['TZ', 'HOME', 'LOG_LEVEL'] && !has(e.valueFrom)) &&
+          !c.securityContext.?privileged.orValue(false) &&
+          c.securityContext.?allowPrivilegeEscalation.orValue(true) == false &&
+          c.securityContext.?runAsNonRoot.orValue(true) &&
+          c.securityContext.?runAsUser.orValue(1000) == 1000 &&
+          c.securityContext.?runAsGroup.orValue(1000) == 1000 &&
+          c.securityContext.?seccompProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          c.securityContext.?appArmorProfile.?type.orValue('RuntimeDefault') == 'RuntimeDefault' &&
+          c.securityContext.?procMount.orValue('Default') == 'Default' &&
+          !has(c.securityContext.seLinuxOptions) && !has(c.securityContext.windowsOptions) &&
+          'ALL' in c.securityContext.capabilities.drop &&
+          c.securityContext.capabilities.?add.orValue([]).size() == 0 &&
+          c.?ports.orValue([]).all(p, p.containerPort in [8095, 8097] &&
+            (p.?hostPort.orValue(0) == 0 || p.hostPort == p.containerPort) &&
+            p.?hostIP.orValue('') == '' && p.?protocol.orValue('TCP') == 'TCP') &&
+          c.?volumeDevices.orValue([]).size() == 0 &&
+          !has(c.lifecycle) &&
+          c.?volumeMounts.orValue([]).size() == 1 &&
+          c.volumeMounts.all(m, m.name == 'data' && m.mountPath == '/data' &&
+            m.?subPath.orValue('') == '' && m.?subPathExpr.orValue('') == '' &&
+            m.?mountPropagation.orValue('None') == 'None') &&
+          [c.?livenessProbe.orValue({}), c.?readinessProbe.orValue({}), c.?startupProbe.orValue({})].all(h,
+             !has(h.exec) && !has(h.httpGet) && !has(h.grpc) &&
+             h.?tcpSocket.?host.orValue('') == ''))

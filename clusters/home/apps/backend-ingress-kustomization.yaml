@@ -1,0 +1,16 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: app-backend-ingress
+  namespace: flux-system
+spec:
+  interval: 5m
+  path: ./clusters/home/apps/backend-ingress
+  prune: true
+  dependsOn:
+    - name: cilium
+    - name: apps-media
+    - name: apps-invoiceninja
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

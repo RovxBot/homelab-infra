@@ -15,6 +15,13 @@ on:
       - infra/kubernetes-mcp/Dockerfile
       - .github/workflows/kubernetes-mcp.yml
   workflow_dispatch:
+    inputs:
+      baseline_digest:
+        description: 'Optional reviewed baseline image digest (sha256:...)'
+        type: string
+      baseline_source_sha:
+        description: 'Source commit recorded in the baseline scan provenance'
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -92,6 +99,8 @@ jobs:
           SCAN_IMAGE_REPOSITORY: ghcr.io/rovxbot/kubernetes-mcp@
           SCANNED_DIGEST: ${{ needs.test-build.outputs.digest }}
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SCAN_BASELINE_DIGEST: ${{ inputs.baseline_digest }}
+          SCAN_BASELINE_SOURCE_SHA: ${{ inputs.baseline_source_sha }}
         run: python3 scripts/ci/scan_image.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

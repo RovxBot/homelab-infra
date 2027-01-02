@@ -23,17 +23,25 @@ def main(directory):
     policies = docs(directory / "policies.yaml")
     require(("ValidatingPolicy", "", "kubescape-runtime-boundary") not in set(map(ident, policies)),
             "Retired runtime boundary still rendered")
+    policy_resources = {ident(d): d for d in policies}
+    sync_resources = ("CronJob", "ConfigMap", "ServiceAccount", "ClusterRole", "ClusterRoleBinding")
+    require(not any(kind in sync_resources and name == "kyverno-github-issue-sync"
+                    for kind, _, name in policy_resources), "Retired Kyverno GitHub writer still managed")
+    assurance = policy_resources[("CronJob", "kyverno", "kyverno-policy-assurance")]["spec"]
+    require(assurance["schedule"] == "25 * * * *" and assurance["timeZone"] == "Etc/UTC"
+            and assurance.get("suspend") is False and assurance["concurrencyPolicy"] == "Forbid"
+            and 10 <= assurance.get("startingDeadlineSeconds", 0) < 3600,
+            "Assurance must run hourly with a bounded start delay")
     infra = docs(directory / "infra.yaml")
     by_id = {ident(d): d for d in infra}
     require(("CronJob", "monitoring", "security-incident-publisher") not in by_id, "Publisher still active")
     for name in ("security-policy-publisher", "security-admission-observer"):
-        require(("CronJob", "monitoring", name) in by_id, "Independent reporter missing")
+        require(("CronJob", "monitoring", name) not in by_id, "Retired reporter still active")
     require(("PersistentVolumeClaim", "monitoring", "security-incident-publisher-state") not in by_id,
             "Retired native publisher claim still managed")
     for name in ("security-policy-publisher-state", "security-admission-observer-state"):
-        claim = by_id[("PersistentVolumeClaim", "monitoring", name)]
-        require(claim["metadata"]["annotations"].get("kustomize.toolkit.fluxcd.io/prune") == "disabled",
-                "Publisher PVC lost retention")
+        require(("PersistentVolumeClaim", "monitoring", name) not in by_id,
+                "Retired publisher claim still managed")
     receipt = json.loads((directory / "graph.json").read_text())
     # check_production_graph.py already rejects all unreviewed duplicate owners.
     # The existing exact two-owner Namespace/wotlk contract is intentionally retained.
@@ -45,7 +53,7 @@ def main(directory):
                     for path in receipt["roots"]), "Retired scanner render root present")
     require(not any(x["path"].startswith("./infra/kubescape") for x in receipt["owners"]),
             "Retired scanner source path reachable")
-    print("Verified retired owners, source roots and boundary absent; independent reporter claims preserved.")
+    print("Verified retired owners, source roots and boundary absent; retired reporter claims absent.")
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))

@@ -29,6 +29,21 @@
         description: Workout, nutrition, and weight tracking
         icon: mdi-dumbbell
         target: _blank
+    - Memos:
+        href: https://memos.cooked.beer
+        description: Notes and personal knowledge base
+        icon: memos
+        target: _blank
+    - Invoice Ninja:
+        href: https://invoice.cooked.beer
+        description: Invoicing and billing
+        icon: invoice-ninja
+        target: _blank
+    - Gitea:
+        href: https://git.cooked.beer
+        description: Source repositories and automation
+        icon: gitea
+        target: _blank
     - Stirling PDF:
         href: https://stirling.cooked.beer
         siteMonitor: http://stirling-pdf.stirling-pdf.svc.cluster.local:80/api/v1/info/status
@@ -44,7 +59,7 @@
         icon: mdi-music-note
         target: _blank
     - Jellyfin (LAN):
-        href: http://192.168.1.190:32096
+        href: http://10.70.60.17:32096
         siteMonitor: http://jellyfin.media.svc.cluster.local:8096
         description: Local media playback
         icon: jellyfin
@@ -118,7 +133,7 @@
 
 - Storage:
     - Longhorn (LAN):
-        href: http://192.168.1.190:30080
+        href: http://10.70.60.10:30080
         siteMonitor: http://longhorn-frontend.longhorn-system.svc.cluster.local:80
         description: Persistent storage control plane
         icon: longhorn

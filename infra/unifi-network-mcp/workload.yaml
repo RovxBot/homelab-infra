@@ -1,0 +1,221 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: unifi-network-mcp
+  namespace: unifi-network-mcp
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: unifi-network-mcp
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unifi-network-mcp
+  namespace: unifi-network-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: unifi-network-mcp
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unifi-network-mcp
+  namespace: unifi-network-mcp
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: unifi-network-mcp
+  template:
+    metadata:
+      labels:
+        app: unifi-network-mcp
+    spec:
+      serviceAccountName: unifi-network-mcp
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp
+          image: ghcr.io/sirkirby/unifi-network-mcp:0.64.2@sha256:cc77e88752ba3ddda9bcda7a3eed21bf31fb335c723c8f317bf7b681cac61bb7
+          command: [python, /etc/unifi-mcp/runtime.py, start]
+          env:
+            - {name: UNIFI_NETWORK_HOST, value: "10.70.99.1"}
+            - name: UNIFI_NETWORK_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-username
+            - name: UNIFI_NETWORK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-password
+            - name: UNIFI_NETWORK_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-api-key
+            - name: UNIFI_NETWORK_SSL_FINGERPRINT
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: controller-tls-fingerprint
+            - name: UNIFI_NETWORK_MCP_HTTP_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: unifi-network-mcp
+                  key: portal-bearer-token
+            - {name: HOME, value: /tmp}
+            - {name: UNIFI_MCP_STDIO_ENABLED, value: "false"}
+            - {name: UNIFI_MCP_HTTP_ENABLED, value: "true"}
+            - {name: UNIFI_MCP_HTTP_FORCE, value: "true"}
+            - {name: UNIFI_MCP_HOST, value: "127.0.0.1"}
+            - {name: UNIFI_MCP_PORT, value: "3000"}
+            - {name: UNIFI_NETWORK_TOOL_PERMISSION_MODE, value: confirm}
+            - {name: UNIFI_NETWORK_REQUIRE_PREVIEW_TOKEN, value: "true"}
+            - {name: UNIFI_POLICY_NETWORK_DESTRUCTIVE, value: "false"}
+            - {name: UNIFI_TOOL_REGISTRATION_MODE, value: eager}
+            - {name: UNIFI_META_TOOLS_ENABLED, value: "false"}
+            # Match the reviewed Portal capabilities to these exact tool names.
+            # The final nine entries are the firewall policy and zone writes.
+            - name: UNIFI_ENABLED_TOOLS
+              value: >-
+                unifi_list_networks,
+                unifi_get_network_details,
+                unifi_list_firewall_zones,
+                unifi_list_firewall_policies,
+                unifi_get_firewall_policy_details,
+                unifi_get_firewall_policy_order,
+                unifi_get_firewall_policy_ordering,
+                unifi_list_firewall_groups,
+                unifi_get_firewall_group_details,
+                unifi_list_legacy_firewall_rules,
+                unifi_list_clients,
+                unifi_get_client_details,
+                unifi_get_client_wifi_details,
+                unifi_get_client_sessions,
+                unifi_list_devices,
+                unifi_get_device_details,
+                unifi_get_device_radio,
+                unifi_get_device_stats,
+                unifi_get_switch_ports,
+                unifi_get_switch_capabilities,
+                unifi_get_port_stats,
+                unifi_list_port_profiles,
+                unifi_get_port_profile_details,
+                unifi_get_lldp_neighbors,
+                unifi_get_network_health,
+                unifi_get_gateway_stats,
+                unifi_list_active_routes,
+                unifi_get_mdns_settings,
+                unifi_get_traffic_flows,
+                unifi_get_traffic_flow_statistics,
+                unifi_create_firewall_policy,
+                unifi_update_firewall_policy,
+                unifi_toggle_firewall_policy,
+                unifi_delete_firewall_policy,
+                unifi_set_firewall_policy_order,
+                unifi_reorder_firewall_policies,
+                unifi_create_firewall_zone,
+                unifi_update_firewall_zone,
+                unifi_delete_firewall_zone
+            - {name: UNIFI_NETWORK_WEBSOCKET_ENABLED, value: "false"}
+            - {name: UNIFI_MCP_DIAGNOSTICS, value: "false"}
+          startupProbe:
+            exec:
+              command: [python, /etc/unifi-mcp/runtime.py, http]
+            periodSeconds: 5
+            failureThreshold: 30
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [python, /etc/unifi-mcp/runtime.py, http]
+            periodSeconds: 20
+            failureThreshold: 3
+            timeoutSeconds: 3
+          readinessProbe:
+            exec:
+              command: [python, /etc/unifi-mcp/runtime.py, https]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          volumeMounts:
+            - {name: mcp-tmp, mountPath: /tmp}
+            - {name: config, mountPath: /etc/unifi-mcp, readOnly: true}
+        - name: tls
+          image: nginx/nginx-unprivileged:1.31-alpine@sha256:91ef99031c8597c197829080207d8c44cf057ec0f9bbd3b1bfe5824281b4900c
+          command: [/usr/sbin/nginx]
+          args: [-c, /etc/unifi-mcp/nginx.conf, -g, 'daemon off;']
+          ports:
+            - {name: https, containerPort: 8443}
+          startupProbe:
+            exec:
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 20
+            timeoutSeconds: 3
+          readinessProbe:
+            exec:
+              command: [/bin/busybox, nc, -z, -w, "2", "127.0.0.1", "8443"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 25m, memory: 24Mi}
+            limits: {cpu: 150m, memory: 64Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/unifi-mcp, readOnly: true}
+            - {name: origin-tls, mountPath: /etc/unifi-mcp-tls, readOnly: true}
+            - {name: tls-tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: unifi-network-mcp
+        - name: origin-tls
+          secret:
+            secretName: unifi-network-mcp-origin-tls
+            defaultMode: 0440
+        - name: mcp-tmp
+          emptyDir: {sizeLimit: 16Mi}
+        - name: tls-tmp
+          emptyDir: {sizeLimit: 8Mi}

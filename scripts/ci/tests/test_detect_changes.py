@@ -70,7 +70,7 @@ class CheckSelectionTests(unittest.TestCase):
                 self.assertEqual(json.loads(checks['script_tests']), patterns)
 
     def test_application_policy_contract_sources_select_its_test(self):
-        for path in ('apps/immich/server.yaml', 'apps/invoiceninja/networkpolicies.yaml',
+        for path in ('apps/immich/server.yaml', 'clusters/home/apps/workload-policies/invoiceninja.yaml',
                      'apps/koito/networkpolicies.yaml', 'apps/memos/networkpolicies.yaml',
                      'apps/stirling-pdf/networkpolicies.yaml', 'apps/wger/networkpolicies.yaml',
                      'infra/backups/restic-immich-photos.yaml',
@@ -84,9 +84,9 @@ class CheckSelectionTests(unittest.TestCase):
 
     def test_media_policy_contract_sources_select_application_policy_tests(self):
         for path in (
-                'clusters/home/apps/media/policies/networkpolicies.yaml',
-                'clusters/home/apps/media/policies/nodeport-forwarding.yaml',
-                'clusters/home/apps/media/policies/kustomization.yaml',
+                'clusters/home/apps/workload-policies/media-egress.yaml',
+                'clusters/home/apps/workload-policies-kustomization.yaml',
+                'clusters/home/apps/workload-policies/kustomization.yaml',
                 'clusters/home/apps/arr/kustomization.yaml',
                 'clusters/home/apps/arr-kustomization.yaml',
                 'apps/jellyfin/deployment.yaml', 'apps/jellyseerr/service.yaml',
@@ -399,7 +399,10 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
             'apps/grimguzzler-registration/deployment.yaml',
             'apps/wotlk/authserver-deployment.yaml',
             'apps/wotlk/worldserver-deployment.yaml',
+            'apps/wotlk/kustomization.yaml',
             'apps/wotlk/restart-cronjob.yaml',
+            'apps/wotlk/restart-rbac.yaml',
+            'apps/wotlk/scripts/weekly_restart.py',
             'scripts/tests/test_wotlk_maintenance.py',
         }
         self.assertEqual(detect.COMPONENT_SCRIPT_PATHS, expected)
@@ -476,7 +479,7 @@ print(json.dumps({p: sorted(t.id() for t in test_cases(discover_suite('scripts/t
         self.assert_ids(checks, self.owner_ids['koito'] | self.owner_ids['longhorn'] | shared_ids)
 
     def test_longhorn_manifests_and_runtime_qualification_remain_selected(self):
-        for path in ('infra/longhorn/weekly-backup-retention.yaml',
+        for path in ('infra/longhorn/weekly-system-backup.yaml',
                      'infra/longhorn/kustomization.yaml', 'infra/longhorn/longhorn-helmrelease.yaml',
                      'infra/longhorn-node-disks/kustomization.yaml',
                      'ops/longhorn/reviewed-backup-retention-job.yaml'):

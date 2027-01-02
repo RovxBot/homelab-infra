@@ -10,15 +10,19 @@ resources:
   - infrastructure/cilium-kustomization.yaml
   - apps/apps-kustomization.yaml
   - apps/arr-kustomization.yaml
+  - apps/media-frontend-ingress-kustomization.yaml
+  - apps/immich-policies-kustomization.yaml
   - apps/homepage-kustomization.yaml
   - apps/grimguzzler-registration-kustomization.yaml
   - apps/invoiceninja-kustomization.yaml
+  - apps/backend-ingress-kustomization.yaml
+  - apps/workload-policies-kustomization.yaml
   - apps/wotlk-kustomization.yaml
-  - apps/wotlk-mysql-staging-kustomization.yaml
   - infrastructure/longhorn-node-disks-kustomization.yaml
   - apps/memos-kustomization.yaml
   - apps/wger-kustomization.yaml
   - apps/home-assistant-kustomization.yaml
+  - apps/music-assistant-kustomization.yaml
   - apps/koito-kustomization.yaml
   - apps/stirling-pdf-kustomization.yaml
   - infrastructure/mosquitto-kustomization.yaml
@@ -31,6 +35,7 @@ resources:
   - apps/gitea-kustomization.yaml
   - apps/gitea-runners-kustomization.yaml
   - infrastructure/cloudflared-mcp-kustomization.yaml
+  - infrastructure/unifi-network-mcp-kustomizations.yaml
   - infrastructure/kubernetes-mcp-portal-kustomization.yaml
   - infrastructure/gitea-mcp-certificate-kustomizations.yaml
   - infrastructure/gitea-mcp-readonly-kustomizations.yaml
@@ -40,6 +45,12 @@ resources:
   - ../../infra/stackrox/flux/central.yaml
   - ../../infra/stackrox/flux/secured-cluster.yaml
   - ../../infra/internal-dns/flux
+  - ../../infra/media-internal/flux
+  - infrastructure/metallb-controller-kustomization.yaml
+  - ../../infra/metallb/flux/pool-kustomization.yaml
+  - ../../infra/metallb/flux
+  - infrastructure/tuppr-source.yaml
+  - infrastructure/tuppr-kustomization.yaml
 
 patches:
   # #2350: stage these exact policies before the first default-mode rollout.

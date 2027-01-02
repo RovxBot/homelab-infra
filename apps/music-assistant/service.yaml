@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: music-assistant
+  namespace: music-assistant
+spec:
+  # Stable internal API for Home Assistant and monitoring, not a public or
+  # NodePort exposure. Players use the server's reachable LAN stream address.
+  type: ClusterIP
+  selector:
+    app: music-assistant
+  ports:
+    - name: http
+      port: 8095
+      targetPort: http

@@ -45,6 +45,9 @@ SCOPE_GROUPS = {
     ('policies.kyverno.io', 'Namespaced'): 'NamespacedValidatingPolicy PolicyException',
     # Cilium v1.19.6 chart CRDs, installed by its HelmRelease.
     ('cilium.io', 'Namespaced'): 'CiliumNetworkPolicy',
+    # MetalLB v0.16.1 charts/metallb/charts/crds/templates/crds.yaml.
+    # Only the reviewed pool and staged L2 advertisement types are registered.
+    ('metallb.io', 'Namespaced'): 'IPAddressPool L2Advertisement',
 }
 WOTLK = ('', 'Namespace', '', 'wotlk')
 WOTLK_OWNERS = {('flux-system', 'infrastructure'), ('flux-system', 'apps-wotlk')}
@@ -56,7 +59,6 @@ RETIRED_MCP_POLICIES = {
 ISOLATED_ROOTS = {
     'clusters/home/apps/dashboard-security/policies',
     'clusters/home/apps/home-automation/policies',
-    'clusters/home/apps/media/policies',
     'clusters/home/apps/wotlk/policies',
     'clusters/home/flux-system/policies',
     'infra/backups/connectivity',
@@ -327,9 +329,9 @@ def validate(entries):
     if WOTLK not in occurrences:
         errors.append('Missing Namespace/wotlk and its reviewed owners')
     # Certificate.spec.secretName is controller-generated, not a rendered Secret.
-    # Require a unique same-namespace producer, an active distinct Flux owner
-    # waiting for readiness, and an explicit consumer dependency. Do not add a
-    # name-only exception or treat an Issuer account key as a workload output.
+    # Require a unique same-namespace producer, a distinct Flux owner waiting
+    # for readiness, and an explicit consumer dependency. Allow a suspended
+    # producer only when its consumer is also suspended for staging.
     for ref, producers in sorted(certificate_outputs.items()):
         if len(producers) != 1 or ref in declared:
             errors.append(f'Conflicting Certificate Secret producers: {ref}')
@@ -341,12 +343,16 @@ def validate(entries):
         if len(producers) == 1:
             producer, certificate = producers[0]
             spec = owner_specs[producer]
+            consumer_spec = owner_specs[owner]
+            producer_available = spec.get('suspend') in (None, False) or (
+                spec.get('suspend') is True and consumer_spec.get('suspend') is True
+            )
             direct_dependencies = {
                 (dep.get('namespace', owner[0]), dep['name'])
-                for dep in owner_specs[owner].get('dependsOn', [])
+                for dep in consumer_spec.get('dependsOn', [])
             }
             if (producer != owner and producer in direct_dependencies
-                    and spec.get('suspend') in (None, False) and spec.get('wait') is True):
+                    and producer_available and spec.get('wait') is True):
                 generated_references.append({'owner': owner, 'resource': identity, 'namespace': ns,
                                              'name': name, 'producer': producer, 'certificate': certificate})
                 continue

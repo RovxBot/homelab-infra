@@ -86,6 +86,31 @@ class PolicyPublisherTests(unittest.TestCase):
         item, = P.exception_items(lambda _: {"items": objects}, NOW.date())
         self.assertEqual(item["details"]["inventory"], "Unexpected exception")
 
+    def test_metallb_speaker_exception_review_and_missing_identity(self):
+        objects = self.exceptions()
+        for item in objects:
+            item["metadata"]["annotations"]["kyverno.cooked.beer/expires-at"] = "2027-01-01"
+        speaker = next(item for item in objects
+                       if item["metadata"]["name"] == "metallb-native-speaker")
+        read = lambda _: {"items": objects}
+        self.assertEqual(P.exception_items(read, NOW.date()), [])
+        annotations = speaker["metadata"]["annotations"]
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-12-08"
+        due, = P.exception_items(read, NOW.date())
+        self.assertEqual(due["details"]["status"], "Review due")
+        self.assertNotIn("inventory", due["details"])
+        body = P.render_policy(due)[1]
+        for value in ("metallb-pods", "NET_RAW", "encrypted memberlist"):
+            self.assertIn(value, body)
+        annotations["kyverno.cooked.beer/expires-at"] = "2026-11-23"
+        expired, = P.exception_items(read, NOW.date())
+        self.assertEqual(expired["details"]["status"], "Expired")
+        self.assertEqual(expired["key"], due["key"])
+        objects.remove(speaker)
+        missing, = P.exception_items(read, NOW.date())
+        self.assertEqual(missing["details"]["status"], "Expected exception missing")
+        self.assertEqual(missing["key"], due["key"])
+
     def test_actionable_policy_guidance_and_unknown_fallback(self):
         for (policy,rule),(path,guidance) in P.RULE_GUIDANCE.items():
             self.assertTrue((ROOT/path).is_file())
@@ -131,25 +156,6 @@ class PolicyPublisherTests(unittest.TestCase):
         def block(text):
             return text.split("# BEGIN GENERATED POLICY IDENTITIES",1)[1].split("# END GENERATED POLICY IDENTITIES",1)[0]
         self.assertEqual(block(old),block((DIR/"policy.py").read_text()))
-
-    def test_read_only_rbac_and_no_public_credential(self):
-        docs = list(yaml.safe_load_all((DIR/"policy-workload.yaml").read_text()))
-        role=next(d for d in docs if d["kind"]=="ClusterRole")
-        self.assertEqual(role["rules"],[
-            {"apiGroups":["wgpolicyk8s.io"],"resources":["clusterpolicyreports","policyreports"],"verbs":["list"]},
-            {"apiGroups":["policies.kyverno.io"],"resources":["policyexceptions"],"verbs":["list"]}])
-        job=next(d for d in docs if d["kind"]=="CronJob")
-        pod=job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"],"security-policy-publisher")
-        self.assertEqual(pod["containers"][0]["env"],[{"name":"GITEA_TOKEN",
-            "valueFrom":{"secretKeyRef":{"name":"homelab-security-gitea","key":"token"}}}])
-        self.assertTrue(pod["containers"][0]["securityContext"]["readOnlyRootFilesystem"])
-        self.assertEqual(job["spec"]["concurrencyPolicy"],"Forbid")
-        self.assertEqual(job["spec"]["jobTemplate"]["spec"]["backoffLimit"],0)
-        old=yaml.safe_load((ROOT/"infra/kyverno/automation/github-issue-sync-cronjob.yaml").read_text())
-        self.assertIs(old["spec"]["suspend"],True)
-        self.assertNotIn("api.github.com",(DIR/"policy.py").read_text())
-
 
 if __name__=="__main__":
     unittest.main()

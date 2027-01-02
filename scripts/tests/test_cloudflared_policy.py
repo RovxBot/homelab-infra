@@ -106,6 +106,9 @@ class CloudflaredPolicyTests(unittest.TestCase):
             ['stop', 'name', 'exact',
              'zabbix-mcp.internal.cooked.beer.',
              'zabbix-mcp.zabbix.svc.cluster.local.'],
+            ['stop', 'name', 'exact',
+             'unifi-network-mcp.internal.cooked.beer.',
+             'unifi-network-mcp.unifi-network-mcp.svc.cluster.local.'],
         ])
 
 

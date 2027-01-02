@@ -66,13 +66,13 @@
         "/^apps\\/gitea\\/helmrelease\\.yaml$/"
       ],
       "datasourceTemplate": "docker",
-      "depNameTemplate": "docker.gitea.com/gitea",
+      "depNameTemplate": "docker.io/gitea/gitea",
       "versioningTemplate": "docker",
       "currentValueTemplate": "{{{tag}}}-rootless",
       "matchStrings": [
-        "    image:\\n      registry: docker\\.gitea\\.com\\n      repository: gitea\\n      tag: (?<tag>\\d+\\.\\d+\\.\\d+)\\n      digest: (?<currentDigest>sha256:[a-f0-9]{64})\\n      rootless: true"
+        "    image:\\n      registry: docker\\.io\\n      repository: gitea/gitea\\n      tag: (?<tag>\\d+\\.\\d+\\.\\d+)\\n      digest: (?<currentDigest>sha256:[a-f0-9]{64})\\n      rootless: true"
       ],
-      "autoReplaceStringTemplate": "    image:\n      registry: docker.gitea.com\n      repository: gitea\n      tag: {{replace '-rootless' '' newValue}}\n      digest: {{{newDigest}}}\n      rootless: true"
+      "autoReplaceStringTemplate": "    image:\n      registry: docker.io\n      repository: gitea/gitea\n      tag: {{replace '-rootless' '' newValue}}\n      digest: {{{newDigest}}}\n      rootless: true"
     },
     {
       "customType": "regex",
@@ -103,6 +103,16 @@
       "datasourceTemplate": "docker",
       "matchStrings": [
         "repository: (?<depName>quay\\.io/jetstack/cert-manager-[a-z]+)\\n[ ]+tag: (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n[ ]+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^infra\\/tuppr\\/ocirepository\\.yaml$/"
+      ],
+      "datasourceTemplate": "docker",
+      "matchStrings": [
+        "# renovate: datasource=docker depName=(?<depName>\\S+)\\s+tag: \"(?<currentValue>[^\"]+)\"\\s+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
       ]
     }
   ],
@@ -173,12 +183,12 @@
         "alpine",
         "alpine/git",
         "busybox",
-        "nginxinc/nginx-unprivileged",
+        "nginx/nginx-unprivileged",
         "docker/dockerfile",
         "composer",
-        "docker.gitea.com/gitea",
-        "docker.gitea.com/gitea-mcp-server",
-        "docker.gitea.com/runner",
+        "docker.io/gitea/gitea",
+        "docker.io/gitea/gitea-mcp-server",
+        "docker.io/gitea/runner",
         "ghcr.io/raylabshq/gitea-mirror",
         "gitea",
         "ghcr.io/gethomepage/homepage",
@@ -278,7 +288,7 @@
     {
       "description": "Both Gitea runner deployments move together for a major upgrade, independently of the Gitea application.",
       "matchPackageNames": [
-        "docker.gitea.com/runner"
+        "docker.io/gitea/runner"
       ],
       "matchUpdateTypes": [
         "major"
@@ -435,8 +445,7 @@
       ],
       "matchFileNames": [
         "infra/kyverno/automation/github-issue-sync-cronjob.yaml",
-        "infra/longhorn/weekly-backup-retention.yaml",
-        "infra/observability/gatus-github-issue-sync-cronjob.yaml",
+        "infra/longhorn/weekly-system-backup.yaml",
         "ops/longhorn/reviewed-backup-retention-job.yaml",
         "apps/birdnet-go/deployment.yaml"
       ],
@@ -489,6 +498,12 @@
         "linuxserver/sonarr"
       ],
       "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?-ls(?<revision>\\d+)$"
+    },
+    {
+      "description": "LinuxServer reset Sonarr build revisions for 4.0.20.3014. Exclude the superseded ls325 through ls329 builds so Renovate follows the new sequence.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["linuxserver/sonarr"],
+      "allowedVersions": "!/^4\\.0\\.20\\.3014-ls32[5-9]$/"
     },
     {
       "description": "Jellyfin 12 uses a two-component stable Docker tag (12.0), while the 10.x tags use three components. Normalize the optional patch component so Renovate can detect the major upgrade.",
@@ -593,7 +608,7 @@
         "docker"
       ],
       "matchPackageNames": [
-        "docker.gitea.com/gitea"
+        "docker.io/gitea/gitea"
       ],
       "matchFileNames": [
         "apps/gitea/helmrelease.yaml"
@@ -674,6 +689,34 @@
       ],
       "matchDepNames": [
         "registry.k8s.io/kube-state-metrics/kube-state-metrics"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Tuppr chart and digest require separate approval; never update staged plans automatically.",
+      "matchFileNames": [
+        "infra/tuppr/**"
+      ],
+      "groupName": "tuppr controller",
+      "groupSlug": "tuppr-controller",
+      "dependencyDashboardApproval": true,
+      "automerge": false,
+      "separateMajorMinor": false
+    },
+    {
+      "description": "Scoped regex manager owns Tuppr OCI tag and digest together.",
+      "matchManagers": [
+        "flux"
+      ],
+      "matchFileNames": [
+        "infra/tuppr/ocirepository.yaml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Upgrade plans are explicitly approved maintenance inputs, never Renovate targets.",
+      "matchFileNames": [
+        "ops/tuppr/stage2/**"
       ],
       "enabled": false
     }

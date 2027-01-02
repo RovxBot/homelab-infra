@@ -1,0 +1,78 @@
+# Only the reviewed Talos upgrade Jobs need the two missing upstream fields.
+# No PolicyException: all existing workload validation still runs.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tuppr-stage2-job-hardening
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: controller-created-reviewed-job
+      expression: >-
+        request.namespace == 'system-upgrade' &&
+        request.userInfo.username == 'system:serviceaccount:system-upgrade:tuppr' &&
+        object.metadata.?labels.orValue({})[?'app.kubernetes.io/name'].orValue('') == 'talos-upgrade' &&
+        object.metadata.?labels.orValue({})[?'app.kubernetes.io/part-of'].orValue('') == 'tuppr' &&
+        object.metadata.?ownerReferences.orValue([]).exists(o, o.apiVersion == 'tuppr.home-operations.com/v1alpha1' && o.kind == 'TalosUpgrade' && o.?controller.orValue(false) && o.name in ['stage2-canary', 'stage2-remaining']) &&
+        object.spec.template.metadata.?labels.orValue({})[?'homelab.cooked.beer/tuppr-role'].orValue('') == 'upgrade' &&
+        size(object.spec.template.spec.containers) == 1 &&
+        object.spec.template.spec.containers[0].name == 'upgrade' &&
+        object.spec.template.spec.containers[0].image == 'ghcr.io/siderolabs/talosctl:v1.13.14' &&
+        has(object.spec.template.spec.containers[0].resources.limits)
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: 'replace', path: '/spec/template/spec/containers/0/image', value: 'ghcr.io/siderolabs/talosctl:v1.13.14@sha256:b5dcfbb7c52fc889298863e7c4808ea480990b9efd3f09e0901d1da7ec3823c2'},
+           JSONPatch{op: 'add', path: '/spec/template/spec/containers/0/resources/limits/cpu', value: '1'},
+           JSONPatch{op: 'add', path: '/spec/template/spec/automountServiceAccountToken', value: false}]
+---
+# Separate, version-scoped hardening for the upstream 0.5.18 Kubernetes Job.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tuppr-kubernetes135-job-hardening
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: controller-created-reviewed-kubernetes-job
+      expression: >-
+        request.namespace == 'system-upgrade' &&
+        request.userInfo.username == 'system:serviceaccount:system-upgrade:tuppr' &&
+        object.metadata.?labels.orValue({})[?'app.kubernetes.io/name'].orValue('') == 'kubernetes-upgrade' &&
+        object.metadata.?labels.orValue({})[?'app.kubernetes.io/part-of'].orValue('') == 'tuppr' &&
+        object.metadata.?labels.orValue({})[?'app.kubernetes.io/instance'].orValue('') == 'stage3-kubernetes-135' &&
+        object.metadata.?ownerReferences.orValue([]).exists(o, o.apiVersion == 'tuppr.home-operations.com/v1alpha1' && o.kind == 'KubernetesUpgrade' && o.?controller.orValue(false) && o.name == 'stage3-kubernetes-135') &&
+        object.spec.template.metadata.?labels.orValue({})[?'homelab.cooked.beer/tuppr-role'].orValue('') == 'upgrade' &&
+        object.spec.template.metadata.?labels.orValue({})[?'app.kubernetes.io/name'].orValue('') == 'kubernetes-upgrade' &&
+        object.spec.template.metadata.?labels.orValue({})[?'app.kubernetes.io/part-of'].orValue('') == 'tuppr' &&
+        object.spec.template.metadata.?labels.orValue({})[?'app.kubernetes.io/instance'].orValue('') == 'stage3-kubernetes-135' &&
+        object.spec.template.spec.?serviceAccountName.orValue('default') in ['', 'default'] &&
+        size(object.spec.template.spec.containers) == 1 &&
+        object.spec.template.spec.containers[0].name == 'upgrade-k8s' &&
+        object.spec.template.spec.containers[0].image == 'ghcr.io/siderolabs/talosctl:v1.13.14' &&
+        has(object.spec.template.spec.containers[0].resources.limits) &&
+        has(object.spec.template.spec.containers[0].args) &&
+        size(object.spec.template.spec.containers[0].args) == 5 &&
+        object.spec.template.spec.containers[0].args[0] == 'upgrade-k8s' &&
+        ['10.70.60.10', '10.70.60.12', '10.70.60.13'].exists(ip, object.spec.template.spec.containers[0].args[1] == '--endpoints=' + ip && object.spec.template.spec.containers[0].args[2] == '--nodes=' + ip) &&
+        object.spec.template.spec.containers[0].args[3] == '--to=v1.35.12' &&
+        object.spec.template.spec.containers[0].args[4] == '--endpoint=https://10.96.0.1:443'
+  mutations:
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: 'replace', path: '/spec/template/spec/containers/0/image', value: 'ghcr.io/siderolabs/talosctl:v1.13.14@sha256:b5dcfbb7c52fc889298863e7c4808ea480990b9efd3f09e0901d1da7ec3823c2'},
+           JSONPatch{op: 'add', path: '/spec/template/spec/containers/0/resources/limits/cpu', value: '1'},
+           JSONPatch{op: 'add', path: '/spec/template/spec/automountServiceAccountToken', value: false},
+           JSONPatch{op: 'add', path: '/spec/template/metadata/labels/homelab.cooked.beer~1tuppr-kubernetes-api', value: 'v1.35.12'}]

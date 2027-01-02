@@ -1,0 +1,71 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-postgres-ingress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-postgres}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: immich-server}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+      toPorts:
+        - ports:
+            - {port: '5432', protocol: TCP}
+    # The kubelet TCP probes originate from the backend's local node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '5432', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-redis-ingress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-redis}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: immich-server}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+      toPorts:
+        - ports:
+            - {port: '6379', protocol: TCP}
+    # The kubelet TCP probes originate from the backend's local node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '6379', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: immich-machine-learning-ingress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels: {app: immich-machine-learning}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: immich-server}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+      toPorts:
+        - ports:
+            - {port: '3003', protocol: TCP}
+    # The kubelet TCP probes originate from the backend's local node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '3003', protocol: TCP}

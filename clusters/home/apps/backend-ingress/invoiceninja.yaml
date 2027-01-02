@@ -1,0 +1,47 @@
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: invoiceninja-mysql-ingress
+  namespace: invoiceninja
+spec:
+  endpointSelector:
+    matchLabels: {app: invoiceninja-mysql}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: invoiceninja}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+      toPorts:
+        - ports:
+            - {port: '3306', protocol: TCP}
+    # The kubelet TCP probes originate from the backend's local node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '3306', protocol: TCP}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: invoiceninja-redis-ingress
+  namespace: invoiceninja
+spec:
+  endpointSelector:
+    matchLabels: {app: invoiceninja-redis}
+  ingress:
+    - fromEndpoints:
+        - matchLabels: {app: invoiceninja}
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/instance: gatus
+            app.kubernetes.io/name: gatus
+      toPorts:
+        - ports:
+            - {port: '6379', protocol: TCP}
+    # The kubelet TCP probes originate from the backend's local node.
+    - fromEntities: [host]
+      toPorts:
+        - ports:
+            - {port: '6379', protocol: TCP}

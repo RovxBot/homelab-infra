@@ -1,5 +1,5 @@
 # The Collector fingerprints are qualified offline against the pinned operator
-# render and Kubernetes 1.34 admission shape by scripts/ci/stackrox/qualify.py.
+# render and Kubernetes 1.35 admission shape by scripts/ci/stackrox/qualify.py.
 apiVersion: policies.kyverno.io/v1
 kind: NamespacedValidatingPolicy
 metadata:
@@ -62,7 +62,7 @@ spec:
            caHash.matches('^[a-f0-9]{64}$') &&
            hash.sha256(json.marshal(object.spec).replace(
              '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)) ==
-             '08cd2a750dc64e0b8434b3e6baab58b28c5ad40d7a0154cb9bc783a94461feb2'))
+             '212da3b4775d94a9b56c1e04a4e387a0014e8a3fdb748385e805e43ba1dee258'))
     - message: Collector uses the pinned configuration and its operator-managed inputs.
       expression: >-
         request.resource.resource != 'configmaps' ||
@@ -86,7 +86,7 @@ spec:
            variables.labels.?app.orValue('') == oldObject.metadata.?labels.?app.orValue('')))
     # Allow the upstream CA rollout annotation and controller-generated
     # target node, revision and template generation labels, and token volume name.
-    - message: Collector Pods must match the approved 5.0.1 runtime and controller-generated fields.
+    - message: Collector Pods must match the approved 5.0.2 runtime and controller-generated fields.
       expression: >-
         !variables.collector ||
         (request.?subResource.orValue('') == '' &&
@@ -116,7 +116,7 @@ spec:
            ]).replace(
              '"app.stackrox.io/config-hash":"' + caHash + '"', '"app.stackrox.io/config-hash":"#ca-hash#"', 1)
              .replace(variables.tokenVolume, '#projected-token#')) ==
-             'da6165861b85781cfa58032ad369761e4a09e55f1677dbd928fe848ff5f6c076'))
+             'd31bedf4e7d7dff828f905c485ae8603ffa5c4fb99bf0fffd08431bca3d65112'))
     - message: Ordinary StackRox Pods must retain restricted Pod Security controls.
       expression: >-
         !variables.isPod || variables.collector ||
@@ -138,10 +138,10 @@ spec:
          variables.podSecurity.?sysctls.orValue([]).size() == 0 &&
          variables.containers.all(c,
            c.image in [
-             'quay.io/stackrox-io/main@sha256:253e366fe3f24d3c6ae8376590d4bfafa9ef6fcbecc0913e0266505b7655fa05',
-             'quay.io/stackrox-io/central-db@sha256:65bd68a02e0553a9b176d5c5c50e45ca85dead7c74320b32249e7ee9efc6ffcc',
-             'quay.io/stackrox-io/scanner-v4@sha256:97261890e9804848e7aa128b883fccef8db50dcd4a9da28204e22ebb9f46cb99',
-             'quay.io/stackrox-io/scanner-v4-db@sha256:9ad8699604e29c2fd2f8fa05b8098efa666cf849661768df1080f248db832906'] &&
+             'quay.io/stackrox-io/main@sha256:364e8cfa5d6215f2b458138ecd2ea7b9e66844cfc2bb7e04af2c31bf2aa1a824',
+             'quay.io/stackrox-io/central-db@sha256:eae561c26255f3cdad4248aa674d91477dc17738ab928c6fb42a37d2d9b33d98',
+             'quay.io/stackrox-io/scanner-v4@sha256:fd474c30aa4b1eb20d7a0596a5f81cb838cc4086f81a927ad6ca4a1d9cebad27',
+             'quay.io/stackrox-io/scanner-v4-db@sha256:7dc981dcc5ca68ebeb4c4cb978451cefefe9bfd432a946a3da14f3534b0816b6'] &&
            c.?ports.orValue([]).all(p, p.?hostPort.orValue(0) == 0) &&
            !c.securityContext.?privileged.orValue(false) && !c.securityContext.allowPrivilegeEscalation &&
            c.securityContext.?runAsNonRoot.orValue(true) && c.securityContext.?runAsUser.orValue(-1) != 0 &&

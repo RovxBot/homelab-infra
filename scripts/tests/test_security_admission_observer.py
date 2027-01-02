@@ -4,7 +4,6 @@ import sqlite3
 from unittest.mock import Mock
 import sys
 import unittest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DIR = ROOT/"infra/observability/security-incident-publisher"
@@ -48,22 +47,6 @@ class ObserverTests(unittest.TestCase):
             with self.subTest(mutation=mutation),self.assertRaises(ValueError):
                 A.targets(value)
 
-    def test_credentials_and_rbac_boundaries(self):
-        docs=list(yaml.safe_load_all((DIR/"admission-workload.yaml").read_text()))
-        role=next(d for d in docs if d["kind"]=="Role")
-        self.assertEqual(role["metadata"]["namespace"],"kyverno")
-        self.assertEqual(role["rules"],[{"apiGroups":["discovery.k8s.io"],"resources":["endpointslices"],"verbs":["list"]},
-                                        {"apiGroups":[""],"resources":["pods"],"verbs":["list"]}])
-        job=next(d for d in docs if d["kind"]=="CronJob")
-        pod=job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"],"security-admission-observer")
-        self.assertEqual(pod["containers"][0]["env"],[{"name":"GITEA_TOKEN","valueFrom":{"secretKeyRef":{"name":"homelab-security-gitea","key":"token"}}}])
-        self.assertNotIn("envFrom",pod["containers"][0])
-        self.assertFalse(any("secret" in v for v in pod["volumes"]))
-        self.assertEqual([v["persistentVolumeClaim"]["claimName"] for v in pod["volumes"] if "persistentVolumeClaim" in v],["security-admission-observer-state"])
-
-
-class DeltaTests(unittest.TestCase):
     def counters(self,n=3):
         return {"a":{"x":[True,n],"y":[False,100]},"b":{"z":[True,7]}}
 

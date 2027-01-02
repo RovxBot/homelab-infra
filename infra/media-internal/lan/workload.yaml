@@ -1,0 +1,162 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jellyfin-lan-https
+  namespace: media
+automountServiceAccountToken: false
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: jellyfin-lan-https
+  namespace: media
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: jellyfin-lan-https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jellyfin-lan-https
+  namespace: media
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: jellyfin-lan-https
+  template:
+    metadata:
+      labels:
+        app: jellyfin-lan-https
+    spec:
+      serviceAccountName: jellyfin-lan-https
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: jellyfin-lan-https
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: kubernetes.io/hostname
+                operator: In
+                values:
+                - metal4
+                - metal5
+                - metal6
+                - metal7
+                - metal8
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: nginx
+        image: nginx/nginx-unprivileged:1.31-alpine@sha256:91ef99031c8597c197829080207d8c44cf057ec0f9bbd3b1bfe5824281b4900c
+        command:
+        - /usr/sbin/nginx
+        args:
+        - -c
+        - /etc/media-proxy/nginx.conf
+        - -g
+        - daemon off;
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        ports:
+        - name: jellyfin-tls
+          containerPort: 8447
+          protocol: TCP
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - /etc/media-proxy/readiness.sh
+          periodSeconds: 15
+          timeoutSeconds: 12
+          failureThreshold: 3
+        livenessProbe:
+          exec:
+            command:
+            - /usr/bin/nc
+            - -z
+            - -w
+            - '2'
+            - 127.0.0.1
+            - '8447'
+          periodSeconds: 20
+          timeoutSeconds: 3
+        volumeMounts:
+        - name: config
+          mountPath: /etc/media-proxy
+          readOnly: true
+        - name: tmp
+          mountPath: /tmp
+        - name: jellyfin-tls
+          mountPath: /etc/media-tls/jellyfin
+          readOnly: true
+      volumes:
+      - name: config
+        configMap:
+          name: jellyfin-lan-https
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: jellyfin-tls
+        secret:
+          secretName: jellyfin-origin-tls
+          defaultMode: 288
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jellyfin-lan-https
+  namespace: media
+  labels:
+    homelab.cooked.beer/lan-vip: jellyfin
+  annotations:
+    metallb.io/address-pool: vlan60-jellyfin
+    metallb.io/loadBalancerIPs: 10.70.60.21
+spec:
+  type: LoadBalancer
+  loadBalancerClass: metallb.io/metallb
+  allocateLoadBalancerNodePorts: false
+  externalTrafficPolicy: Local
+  loadBalancerSourceRanges:
+  - 10.70.10.0/26
+  - 10.70.30.0/27
+  - 10.70.50.0/27
+  - 10.70.90.0/28
+  selector:
+    app: jellyfin-lan-https
+  ports:
+  - name: https
+    port: 443
+    targetPort: jellyfin-tls
+    protocol: TCP

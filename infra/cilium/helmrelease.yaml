@@ -27,6 +27,8 @@ spec:
       retryInterval: 5m
     timeout: 15m
   values:
+    # Preserve the datapath defaults of the original primary-CNI release.
+    upgradeCompatibility: "1.19"
     # Cilium owns the primary CNI. The temporary migration wrapper was removed
     # after the completed cutover.
     kubeProxyReplacement: false
@@ -53,6 +55,9 @@ spec:
         clusterPoolIPv4MaskSize: 24
     # The first enforcing phase retains only the policy-check bootstrap policy.
     policyEnforcementMode: default
+    # Identify control-plane router addresses for scoped webhook ingress.
+    nodeSelectorLabels: true
+    nodeLabels: '^node-role[.]kubernetes[.]io/control-plane$'
     extraConfig:
       allow-localhost: policy
     bpf:

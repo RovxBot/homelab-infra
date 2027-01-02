@@ -35,6 +35,9 @@ def tcp_rule(direction, port, *peers):
     return {direction: list(peers), 'ports': [{'port': port, 'protocol': 'TCP'}]}
 
 
+WORKLOAD_POLICY_ROOT = Path('clusters/home/apps/workload-policies')
+
+
 GATUS = pod_peer({'app.kubernetes.io/instance': 'gatus', 'app.kubernetes.io/name': 'gatus'}, 'monitoring')
 DNS = tcp_rule('to', 53, pod_peer({'k8s-app': 'kube-dns'}, 'kube-system'))
 DNS['ports'].append({'port': 53, 'protocol': 'UDP'})
@@ -42,13 +45,94 @@ CLOUDFLARED = pod_peer({'app': 'cloudflared'}, 'cloudflared')
 HOMEPAGE = pod_peer({'app': 'homepage'}, 'homepage')
 
 
+def cilium_peer(peer):
+    labels = dict(peer['podSelector']['matchLabels'])
+    if 'namespaceSelector' in peer:
+        labels['io.kubernetes.pod.namespace'] = peer['namespaceSelector']['matchLabels']['kubernetes.io/metadata.name']
+    return {'matchLabels': labels}
+
+
+def cilium_ports(*ports):
+    return [{'ports': [{'port': str(port), 'protocol': protocol} for port, protocol in ports]}]
+
+
+def cilium_tcp_rule(direction, port, *peers):
+    return {direction: [cilium_peer(peer) for peer in peers], 'toPorts': cilium_ports((port, 'TCP'))}
+
+
+def assert_public_egress(test, rule, ports):
+    test.assertEqual(set(rule), {'toCIDRSet', 'toPorts'})
+    test.assertEqual(rule['toPorts'], cilium_ports(*[(port, 'TCP') for port in ports]))
+    peer, = rule['toCIDRSet']
+    test.assertEqual(peer['cidr'], '0.0.0.0/0')
+    excluded = [ip_network(cidr) for cidr in peer['except']]
+    for cidr in ('0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+                 '172.16.0.0/12', '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15',
+                 '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4'):
+        test.assertTrue(any(ip_network(cidr).subnet_of(block) for block in excluded), cidr)
+
+
+COREDNS_EGRESS = {
+    'toEndpoints': [cilium_peer(DNS['to'][0])],
+    'toPorts': cilium_ports((53, 'UDP'), (53, 'TCP')),
+}
+PRIVATE_DNS_EGRESS = {
+    'toEndpoints': [cilium_peer(pod_peer({
+        'app.kubernetes.io/name': 'internal-dns', 'io.cilium.k8s.policy.serviceaccount': 'internal-dns',
+    }, 'internal-dns'))],
+    'toPorts': cilium_ports((53, 'UDP'), (53, 'TCP')),
+}
+
+
+
+def assert_frontend_ingress(test, policy, app, namespace, port, peers):
+    test.assertEqual(policy['apiVersion'], 'cilium.io/v2')
+    test.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
+    test.assertEqual(policy['metadata']['namespace'], namespace)
+    spec = policy['spec']
+    test.assertEqual(set(spec), {'endpointSelector', 'enableDefaultDeny', 'ingressDeny'})
+    test.assertEqual(spec['endpointSelector'], {'matchLabels': {'app': app}})
+    test.assertEqual(spec['enableDefaultDeny'], {'ingress': False})
+    deny, = spec['ingressDeny']
+    test.assertEqual(set(deny), {'fromEndpoints', 'toPorts'})
+    test.assertEqual(deny['toPorts'], [{'ports': [{'port': str(port), 'protocol': 'TCP'}]}])
+    for selector in deny['fromEndpoints']:
+        test.assertLessEqual(set(selector), {'matchLabels', 'matchExpressions'})
+        for expr in selector['matchExpressions']:
+            test.assertIn(expr['operator'], ('Exists', 'NotIn'))
+
+    def denied(labels):
+        return any(
+            all(labels.get(key) == value for key, value in selector.get('matchLabels', {}).items())
+            and all(expr['key'] in labels if expr['operator'] == 'Exists'
+                    else labels.get(expr['key']) not in expr['values']
+                    for expr in selector['matchExpressions'])
+            for selector in deny['fromEndpoints']
+        )
+
+    namespace_key = 'io.kubernetes.pod.namespace'
+    for peer in peers:
+        labels = cilium_peer(peer)['matchLabels']
+        labels.setdefault(namespace_key, namespace)
+        test.assertFalse(denied(labels), labels)
+        test.assertTrue(denied({**labels, namespace_key: 'policy-check'}), labels)
+        for key in labels.keys() - {namespace_key}:
+            incomplete = labels.copy()
+            del incomplete[key]
+            test.assertTrue(denied(incomplete), incomplete)
+
+    test.assertTrue(denied({namespace_key: namespace, 'app': 'unapproved'}))
+    for identity in ('world', 'host', 'remote-node'):
+        test.assertFalse(denied({f'reserved:{identity}': ''}), identity)
+
+
 class ApplicationNetworkPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.policies = {
-            app: {doc['metadata']['name']: doc['spec']
-                  for doc in documents(f'apps/{app}/networkpolicies.yaml')}
-            for app in FRONTENDS
+            doc['metadata']['name']: doc['spec']
+            for file in ('immich-egress.yaml', 'invoiceninja.yaml')
+            for doc in documents(WORKLOAD_POLICY_ROOT / file)
         }
         values = documents('infra/observability/gatus-helmrelease.yaml')[0]['spec']['values']
         cls.endpoints = {endpoint['name']: urlsplit(endpoint['url'])
@@ -78,23 +162,61 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                          (f'{app}.{namespace}.svc.cluster.local', service_port))
         return service
 
-    def test_backends_accept_only_local_app_and_gatus_on_service_port(self):
+    def test_backends_accept_only_local_app_gatus_and_kubelet_on_service_port(self):
+        root = 'clusters/home/apps/backend-ingress'
+        rendered = subprocess.check_output(
+            ['kustomize', 'build', root], cwd=ROOT, text=True,
+        )
+        policies = {(doc['metadata']['namespace'], doc['metadata']['name']): doc
+                    for doc in yaml.safe_load_all(rendered)}
+        self.assertEqual(set(policies), {
+            (namespace, f'{name}-ingress')
+            for namespace, backends in BACKENDS.items() for name in backends
+        })
+        gatus = {'matchLabels': {
+            'io.kubernetes.pod.namespace': 'monitoring',
+            **GATUS['podSelector']['matchLabels'],
+        }}
         for namespace, backends in BACKENDS.items():
             app = FRONTENDS[namespace][0]
             for backend, port in backends.items():
                 with self.subTest(backend=backend):
                     component = backend.removeprefix(f'{namespace}-')
                     self.assert_service_contract(namespace, f'{component}.yaml', backend, backend, port, port)
-                    spec = self.policies[namespace][f'{backend}-ingress']
-                    expected = {
-                        'podSelector': {'matchLabels': {'app': backend}},
-                        'policyTypes': ['Ingress'],
-                        'ingress': [tcp_rule('from', port, pod_peer({'app': app}), GATUS)],
-                    }
-                    if backend != 'immich-machine-learning':
-                        expected['policyTypes'].append('Egress')
-                        expected['egress'] = []
-                    self.assertEqual(spec, expected)
+                    policy = policies[namespace, f'{backend}-ingress']
+                    self.assertEqual(policy['apiVersion'], 'cilium.io/v2')
+                    self.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
+                    to_ports = [{'ports': [{'port': str(port), 'protocol': 'TCP'}]}]
+                    self.assertEqual(policy['spec'], {
+                        'endpointSelector': {'matchLabels': {'app': backend}},
+                        'ingress': [
+                            {'fromEndpoints': [{'matchLabels': {'app': app}}, gatus],
+                             'toPorts': to_ports},
+                            {'fromEntities': ['host'], 'toPorts': to_ports},
+                        ],
+                    })
+
+    def test_backend_ingress_is_owned_separately_from_application_roots(self):
+        entrypoint, = documents('clusters/home/kustomization.yaml')
+        owner_path = 'apps/backend-ingress-kustomization.yaml'
+        self.assertIn(owner_path, entrypoint['resources'])
+        owner, = documents(f'clusters/home/{owner_path}')
+        self.assertEqual(owner['spec']['path'], './clusters/home/apps/backend-ingress')
+        self.assertTrue(owner['spec']['prune'])
+        self.assertCountEqual(owner['spec']['dependsOn'], [
+            {'name': 'cilium'}, {'name': 'apps-media'}, {'name': 'apps-invoiceninja'},
+        ])
+        for root, namespace in (('clusters/home/apps/media', 'immich'), ('apps/invoiceninja', 'invoiceninja')):
+            with self.subTest(root=root):
+                rendered = subprocess.check_output(
+                    ['kustomize', 'build', root, '--load-restrictor', 'LoadRestrictionsNone'],
+                    cwd=ROOT, text=True,
+                )
+                self.assertFalse(any(
+                    doc['kind'] in ('NetworkPolicy', 'CiliumNetworkPolicy')
+                    and doc['metadata'].get('namespace') == namespace
+                    for doc in yaml.safe_load_all(rendered)
+                ))
 
     def test_frontends_only_allow_documented_sources_to_http_target(self):
         for namespace, (app, filename, check, service_port, pod_port) in FRONTENDS.items():
@@ -103,65 +225,56 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
                 if namespace == 'immich':
                     self.assertEqual(service['type'], 'NodePort')
                     self.assertEqual(service['ports'][0]['nodePort'], 30283)
-                    spec = self.policies[namespace]['immich-server']
-                    peers = [GATUS, pod_peer({'app': 'wireguard-client'}, 'wireguard'),
-                             {'ipBlock': {'cidr': '192.168.1.0/24'}}]
+                    policy, = documents('apps/immich/policies/ingress.yaml')
+                    assert_frontend_ingress(
+                        self, policy, app, namespace, pod_port,
+                        [GATUS, HOMEPAGE, pod_peer({'app': 'wireguard-client'}, 'wireguard')],
+                    )
                 else:
                     self.assertEqual(service.get('type', 'ClusterIP'), 'ClusterIP')
-                    spec = self.policies[namespace]['invoiceninja-app']
-                    peers = [pod_peer({'app': 'cloudflared'}, 'cloudflared'), GATUS]
-                self.assertEqual(spec['podSelector'], {'matchLabels': {'app': app}})
-                self.assertCountEqual(spec['policyTypes'], ['Ingress', 'Egress'])
-                self.assertEqual(spec['ingress'], [tcp_rule('from', pod_port, *peers)])
+                    spec = self.policies['invoiceninja-frontend-ingress']
+                    self.assertEqual(spec, {
+                        'endpointSelector': {'matchLabels': {'app': app}},
+                        'ingress': [
+                            cilium_tcp_rule('fromEndpoints', pod_port, CLOUDFLARED, GATUS),
+                            {'fromEntities': ['host'], 'toPorts': cilium_ports((8080, 'TCP'), (9000, 'TCP'))},
+                        ],
+                    })
+                    deploy, = documents('apps/invoiceninja/deployment.yaml')
+                    probes_by_name = {
+                        probe['tcpSocket']['port']: container['ports'][0]['containerPort']
+                        for container in deploy['spec']['template']['spec']['containers']
+                        for key, probe in container.items() if key.endswith('Probe') and 'tcpSocket' in probe
+                    }
+                    self.assertEqual(probes_by_name, {'http': 8080, 'fastcgi': 9000})
 
-    def test_frontend_egress_pairs_each_local_backend_with_its_own_port(self):
-        for namespace, policy in (('immich', 'immich-server'), ('invoiceninja', 'invoiceninja-app')):
-            with self.subTest(policy=policy):
-                spec = self.policies[namespace][policy]
-                expected = [tcp_rule('to', port, pod_peer({'app': backend}))
-                            for backend, port in BACKENDS[namespace].items()]
-                actual = spec['egress'][:-2] if namespace == 'invoiceninja' else spec['egress']
-                self.assertCountEqual(actual, expected)
+    def test_frontend_egress_matches_backend_dns_and_public_dependencies(self):
+        for app, backends in (
+            ('immich-server', BACKENDS['immich']),
+            ('immich-machine-learning', {}),
+            ('invoiceninja', BACKENDS['invoiceninja']),
+        ):
+            with self.subTest(app=app):
+                spec = self.policies[f'{app}-egress']
+                self.assertEqual(set(spec), {'endpointSelector', 'egress'})
+                self.assertEqual(spec['endpointSelector'], {'matchLabels': {'app': app}})
+                *internal, dns, https = spec['egress']
+                self.assertCountEqual(internal, [
+                    cilium_tcp_rule('toEndpoints', port, pod_peer({'app': backend}))
+                    for backend, port in backends.items()
+                ])
+                self.assertEqual(dns, COREDNS_EGRESS)
+                assert_public_egress(self, https, (443,))
 
-    def test_external_egress_uses_coredns_and_public_ipv4_https(self):
-        immich = self.policies['immich']['immich-external-egress']
-        self.assertEqual(immich['policyTypes'], ['Egress'])
-        self.assertEqual(immich['podSelector'], {'matchExpressions': [
-            {'key': 'app', 'operator': 'In', 'values': ['immich-server', 'immich-machine-learning']},
-        ]})
-        invoice = self.policies['invoiceninja']['invoiceninja-app']
-        for egress in (immich['egress'], invoice['egress'][-2:]):
-            dns, https = egress
-            self.assertEqual(dns['to'], DNS['to'])
-            self.assertCountEqual(dns['ports'], DNS['ports'])
-            self.assertEqual(https['ports'], [{'port': 443, 'protocol': 'TCP'}])
-            peer, = https['to']
-            self.assertEqual(set(peer), {'ipBlock'})
-            self.assertEqual(peer['ipBlock']['cidr'], '0.0.0.0/0')
-            excluded = [ip_network(cidr) for cidr in peer['ipBlock']['except']]
-            for cidr in ('10.245.0.0/16', '10.96.0.0/12', '10.77.0.0/24', '192.168.0.0/16',
-                         '172.16.0.0/12', '100.64.0.0/10', '169.254.0.0/16', '127.0.0.0/8'):
-                with self.subTest(cidr=cidr):
-                    self.assertTrue(any(ip_network(cidr).subnet_of(block) for block in excluded))
-
-    def test_immich_remote_node_exception_is_only_for_frontend_http(self):
-        policy, = documents('apps/immich/policies/nodeport-forwarding.yaml')
-        self.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
-        self.assertEqual(policy['spec'], {
-            'endpointSelector': {'matchLabels': {'app': 'immich-server'}},
-            'ingress': [{'fromEntities': ['remote-node'],
-                         'toPorts': [{'ports': [{'port': '2283', 'protocol': 'TCP'}]}]}],
-        })
-
-    def test_staged_cilium_policy_retains_media_and_cilium_dependencies(self):
+    def test_immich_frontend_owner_retains_media_and_cilium_dependencies(self):
         entrypoint = documents('clusters/home/kustomization.yaml')[0]
-        self.assertNotIn('apps/immich-policies-kustomization.yaml', entrypoint['resources'])
+        self.assertIn('apps/immich-policies-kustomization.yaml', entrypoint['resources'])
         owner = documents('clusters/home/apps/immich-policies-kustomization.yaml')[0]
         self.assertEqual(owner['spec']['path'], './apps/immich/policies')
         self.assertCountEqual(owner['spec']['dependsOn'], [{'name': 'apps-media'}, {'name': 'cilium'}])
         policy_root = documents('apps/immich/policies/kustomization.yaml')[0]
         self.assertEqual(policy_root['namespace'], 'immich')
-        self.assertEqual(policy_root['resources'], ['nodeport-forwarding.yaml'])
+        self.assertEqual(policy_root['resources'], ['ingress.yaml'])
         media = documents('clusters/home/apps/apps-kustomization.yaml')[0]
         self.assertFalse(media['spec'].get('dependsOn'))
         self.assertNotIn('policies', documents('apps/immich/kustomization.yaml')[0]['resources'])
@@ -186,15 +299,28 @@ class ApplicationNetworkPolicyTests(unittest.TestCase):
         self.assertIn({'name': 'photos', 'mountPath': '/data', 'readOnly': True},
                       template['spec']['containers'][0]['volumeMounts'])
 
-    def test_only_reviewed_policies_are_included(self):
-        self.assertEqual(set(self.policies['immich']),
-                         {f'{name}-ingress' for name in BACKENDS['immich']} |
-                         {'immich-server', 'immich-external-egress'})
-        self.assertEqual(set(self.policies['invoiceninja']),
-                         {f'{name}-ingress' for name in BACKENDS['invoiceninja']} | {'invoiceninja-app'})
-        for app in FRONTENDS:
-            self.assertIn('networkpolicies.yaml',
-                          documents(f'apps/{app}/kustomization.yaml')[0]['resources'])
+    def test_workload_policy_owner_renders_only_the_reviewed_ingress_and_egress(self):
+        entrypoint, = documents('clusters/home/kustomization.yaml')
+        owner_path = 'apps/workload-policies-kustomization.yaml'
+        self.assertIn(owner_path, entrypoint['resources'])
+        owner, = documents('clusters/home/' + owner_path)
+        self.assertEqual(owner['spec']['path'], f'./{WORKLOAD_POLICY_ROOT}')
+        self.assertTrue(owner['spec']['prune'])
+        self.assertCountEqual(owner['spec']['dependsOn'], [
+            {'name': 'app-backend-ingress'}, {'name': 'cilium'}, {'name': 'immich-policies'},
+            {'name': 'internal-dns'}, {'name': 'media-frontend-ingress'},
+        ])
+        rendered = subprocess.check_output(['kustomize', 'build', str(WORKLOAD_POLICY_ROOT)],
+                                           cwd=ROOT, text=True)
+        policies = list(yaml.safe_load_all(rendered))
+        self.assertCountEqual(
+            [(p['apiVersion'], p['kind'], p['metadata']['namespace'], p['metadata']['name']) for p in policies],
+            [('cilium.io/v2', 'CiliumNetworkPolicy', namespace, name) for namespace, name in [
+                ('immich', 'immich-server-egress'), ('immich', 'immich-machine-learning-egress'),
+                ('invoiceninja', 'invoiceninja-frontend-ingress'), ('invoiceninja', 'invoiceninja-egress'),
+                *(('media', f'{app}-egress') for app in MEDIA_SERVICES),
+            ]],
+        )
         self.assertIn('restic-immich-photos.yaml',
                       documents('infra/backups/kustomization.yaml')[0]['resources'])
 
@@ -313,7 +439,6 @@ class KoitoMemosStirlingWgerPolicyTests(unittest.TestCase):
                 self.assertNotIn('homelab.cooked.beer/bootstrap', ns['metadata'].get('labels', {}))
 
 
-MEDIA_POLICY_ROOT = Path('clusters/home/apps/media/policies')
 MEDIA_SERVICES = {
     'jellyfin': (8096, 32096, 'jellyfin'),
     'jellyseerr': (5055, 30055, 'jellyseerr-login'),
@@ -330,35 +455,53 @@ MEDIA_API_CLIENTS = {
     'sabnzbd': ('prowlarr', 'radarr', 'sonarr'),
     'sonarr': ('jellyseerr', 'prowlarr'),
 }
-MEDIA_SELECTOR = {'matchExpressions': [
-    {'key': 'app', 'operator': 'In', 'values': list(MEDIA_SERVICES)},
-]}
-
-
 class MediaNetworkPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.policies = {doc['metadata']['name']: doc['spec']
-                        for doc in documents(MEDIA_POLICY_ROOT / 'networkpolicies.yaml')}
+                        for doc in documents(WORKLOAD_POLICY_ROOT / 'media-egress.yaml')}
 
-    def test_ingress_and_egress_pair_only_documented_application_apis(self):
+    def test_ingress_allows_only_monitoring_proxies_and_documented_application_apis(self):
+        policies = {doc['metadata']['name']: doc for doc in
+                    documents('clusters/home/apps/media/frontend-ingress/ingress.yaml')}
+        self.assertEqual(set(policies), {f'{app}-frontend-ingress' for app in MEDIA_SERVICES})
+        private_proxy = pod_peer({
+            'app': 'media-private-https', 'io.cilium.k8s.policy.serviceaccount': 'media-private-https',
+        }, 'media')
         for app, (port, _, _) in MEDIA_SERVICES.items():
             with self.subTest(app=app):
-                edge = (pod_peer({'app': 'wireguard-client'}, 'wireguard')
-                        if app == 'jellyfin' else CLOUDFLARED)
-                ingress, = self.policies[app]['ingress']
-                self.assertCountEqual(ingress['from'], [
-                    {'ipBlock': {'cidr': '192.168.1.0/24'}},
-                    GATUS, HOMEPAGE, edge,
-                    *(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app]),
-                ])
-                self.assertEqual(ingress['ports'], [{'port': port, 'protocol': 'TCP'}])
-                self.assertEqual(self.policies[app]['podSelector'], {'matchLabels': {'app': app}})
-                self.assertCountEqual(self.policies[app]['policyTypes'], ['Ingress', 'Egress'])
-                self.assertCountEqual(self.policies[app]['egress'], [
-                    tcp_rule('to', MEDIA_SERVICES[target][0], pod_peer({'app': target}))
+                peers = [GATUS, HOMEPAGE, private_proxy]
+                peers.extend(pod_peer({'app': client}) for client in MEDIA_API_CLIENTS[app])
+                if app == 'jellyfin':
+                    peers.extend([
+                        pod_peer({'app': 'wireguard-client'}, 'wireguard'),
+                        pod_peer({'app': 'jellyfin-lan-https',
+                                  'io.cilium.k8s.policy.serviceaccount': 'jellyfin-lan-https'}, 'media'),
+                    ])
+                else:
+                    peers.append(CLOUDFLARED)
+                assert_frontend_ingress(self, policies[f'{app}-frontend-ingress'], app, 'media', port, peers)
+
+    def test_egress_preserves_direct_apis_and_scopes_dns_and_public_ports(self):
+        consumers = {'jellyseerr', 'prowlarr', 'radarr', 'sonarr'}
+        for app in MEDIA_SERVICES:
+            with self.subTest(app=app):
+                spec = self.policies[f'{app}-egress']
+                self.assertEqual(set(spec), {'endpointSelector', 'egress'})
+                self.assertEqual(spec['endpointSelector'], {'matchLabels': {'app': app}})
+                internal = [rule for rule in spec['egress'] if 'toEndpoints' in rule]
+                direct = [rule for rule in internal if all(
+                    'io.kubernetes.pod.namespace' not in peer['matchLabels'] for peer in rule['toEndpoints']
+                )]
+                self.assertCountEqual(direct, [
+                    cilium_tcp_rule('toEndpoints', MEDIA_SERVICES[target][0], pod_peer({'app': target}))
                     for target, clients in MEDIA_API_CLIENTS.items() if app in clients
                 ])
+                self.assertEqual(len(internal), len(direct) + (2 if app in consumers else 1))
+                self.assertIn(PRIVATE_DNS_EGRESS if app in consumers else COREDNS_EGRESS, internal)
+                public, = [rule for rule in spec['egress'] if rule not in internal]
+                ports = {'jellyfin': (443, 9001), 'sabnzbd': (443, 563)}.get(app, (443,))
+                assert_public_egress(self, public, ports)
 
     def test_service_ports_monitoring_and_tunnel_routes_match_policy(self):
         gatus, = documents('infra/observability/gatus-helmrelease.yaml')
@@ -406,46 +549,19 @@ class MediaNetworkPolicyTests(unittest.TestCase):
                 else:
                     self.assertNotIn(destination, [(url.hostname, url.port) for url in origins])
 
-    def test_only_dns_and_scoped_public_ports_are_additive_egress(self):
-        public_ports = {
-            'media-public-https': (MEDIA_SELECTOR, 443),
-            'jellyfin-anidb': ({'matchLabels': {'app': 'jellyfin'}}, 9001),
-            'sabnzbd-nntps': ({'matchLabels': {'app': 'sabnzbd'}}, 563),
-        }
-        self.assertEqual(set(self.policies), MEDIA_SERVICES.keys() | public_ports.keys() | {'media-dns'})
-        self.assertEqual(self.policies['media-dns'], {
-            'podSelector': MEDIA_SELECTOR,
-            'policyTypes': ['Egress'],
-            'egress': [DNS],
-        })
-        for policy, (selector, port) in public_ports.items():
-            with self.subTest(policy=policy):
-                egress, = self.policies[policy]['egress']
-                self.assertEqual(self.policies[policy], {
-                    'podSelector': selector, 'policyTypes': ['Egress'], 'egress': [egress],
-                })
-                peer, = egress['to']
-                self.assertEqual(set(peer), {'ipBlock'})
-                self.assertEqual(peer['ipBlock']['cidr'], '0.0.0.0/0')
-                self.assertEqual(egress['ports'], [{'port': port, 'protocol': 'TCP'}])
-                excluded = [ip_network(cidr) for cidr in peer['ipBlock']['except']]
-                for cidr in ('10.0.0.0/8', '192.168.0.0/16', '172.16.0.0/12', '100.64.0.0/10',
-                             '127.0.0.0/8', '169.254.0.0/16', '198.18.0.0/15', '224.0.0.0/4', '240.0.0.0/4'):
-                    self.assertTrue(any(ip_network(cidr).subnet_of(block) for block in excluded), cidr)
-
-    def test_nodeport_exception_matches_only_remote_nodes_and_named_http_ports(self):
-        policy, = documents(MEDIA_POLICY_ROOT / 'nodeport-forwarding.yaml')
-        self.assertEqual(policy['kind'], 'CiliumNetworkPolicy')
-        self.assertEqual(policy['spec'], {
-            'endpointSelector': MEDIA_SELECTOR,
-            'ingress': [{'fromEntities': ['remote-node'],
-                         'toPorts': [{'ports': [{'port': 'http', 'protocol': 'TCP'}]}]}],
-        })
-
-    def test_candidate_targets_only_media(self):
-        candidate, = documents(MEDIA_POLICY_ROOT / 'kustomization.yaml')
-        self.assertEqual(candidate['namespace'], 'media')
-        self.assertCountEqual(candidate['resources'], ['networkpolicies.yaml', 'nodeport-forwarding.yaml'])
+    def test_media_owner_enrolls_only_frontend_ingress(self):
+        entrypoint, = documents('clusters/home/kustomization.yaml')
+        owner_path = 'apps/media-frontend-ingress-kustomization.yaml'
+        self.assertIn(owner_path, entrypoint['resources'])
+        owner, = documents('clusters/home/' + owner_path)
+        self.assertEqual(owner['spec']['path'], './clusters/home/apps/media/frontend-ingress')
+        self.assertTrue(owner['spec']['prune'])
+        self.assertCountEqual(owner['spec']['dependsOn'], [
+            {'name': 'cilium'}, {'name': 'apps-media'}, {'name': 'apps-arr'},
+            {'name': 'media-private-https'}, {'name': 'jellyfin-lan-https'},
+        ])
+        ingress, = documents('clusters/home/apps/media/frontend-ingress/kustomization.yaml')
+        self.assertEqual(ingress['resources'], ['ingress.yaml'])
 
 
 class HomeAutomationNetworkPolicyTests(unittest.TestCase):
@@ -566,26 +682,6 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
     root = Path('clusters/home/apps/wotlk/policies')
     label = 'homelab.cooked.beer/wotlk-job'
 
-    def test_job_selectors_match_actual_templates_and_preserve_schedules(self):
-        for filename, value, suspended in (
-                ('db-bootstrap', 'db-bootstrap', True),
-                ('ahbot-cleanup', 'ahbot-cleanup', True),
-                ('realm-upsert', 'realm-upsert', True),
-                ('client-extract', 'client-extract', True),
-                ('client-extract-mmaps', 'client-extract-mmaps', True),
-                ('restart', 'weekly-restart', True)):
-            job, = documents(f'apps/wotlk/{filename}-cronjob.yaml')
-            spec = job['spec']
-            self.assertIs(spec['suspend'], suspended)
-            pod = spec['jobTemplate']['spec']['template']
-            self.assertEqual(pod['metadata']['labels'][self.label], value)
-            if filename == 'restart':
-                self.assertEqual(pod['spec']['serviceAccountName'], 'wotlk-restart')
-                self.assertEqual(spec['schedule'], '30 23 * * 2')
-                self.assertEqual(spec['timeZone'], 'Australia/Adelaide')
-            else:
-                self.assertIs(pod['spec']['automountServiceAccountToken'], False)
-
     def test_game_ports_and_soap_remain_separate(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
@@ -593,8 +689,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
                 {'ipBlock': {'cidr': '10.77.0.0/24'}},
                 pod_peer({'app': 'wireguard-client'}, 'wireguard'), GATUS]
         for app, port, host in (
-                ('wotlk-authserver', 3724, '192.168.1.197'),
-                ('wotlk-worldserver', 8085, '192.168.1.47')):
+                ('wotlk-authserver', 3724, '10.70.60.17'),
+                ('wotlk-worldserver', 8085, '10.70.60.14')):
             deploy, = documents(f'apps/wotlk/{app.removeprefix("wotlk-")}-deployment.yaml')
             pod = deploy['spec']['template']['spec']
             self.assertFalse(pod.get('hostNetwork', False))
@@ -605,7 +701,8 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             expected = [tcp_rule('from', port, *game)]
             if app == 'wotlk-worldserver':
                 expected.append(tcp_rule('from', 7878,
-                                         pod_peer({'app': 'grimguzzler-registration'}), GATUS))
+                                         pod_peer({'app': 'grimguzzler-registration'}),
+                                         pod_peer({self.label: 'weekly-restart'}), GATUS))
             self.assertEqual(policies[f'{app}-candidate']['ingress'], expected)
         soap, = documents('apps/wotlk/worldserver-soap-service.yaml')
         self.assertEqual(soap['spec'].get('type', 'ClusterIP'), 'ClusterIP')
@@ -643,30 +740,34 @@ class WotlkNetworkPolicyTests(unittest.TestCase):
             pod_peer({'app': 'wotlk-authserver'}),
             pod_peer({'app': 'wotlk-worldserver'}),
             pod_peer({'app': 'grimguzzler-registration'}),
-            {'podSelector': {'matchExpressions': [{
-                'key': self.label, 'operator': 'In',
-                'values': ['db-bootstrap', 'ahbot-cleanup', 'realm-upsert'],
-            }]}}, GATUS)])
+            GATUS)])
 
-    def test_registration_extraction_and_restart_candidates_are_scoped(self):
+    def test_registration_and_restart_candidates_are_scoped(self):
         policies = {d['metadata']['name']: d['spec']
                     for d in documents(self.root / 'networkpolicies.yaml')}
         self.assertEqual(policies['wotlk-registration-candidate']['ingress'],
                          [tcp_rule('from', 80, CLOUDFLARED, GATUS, HOMEPAGE)])
-        self.assertEqual(policies['wotlk-extraction-candidate']['egress'], [])
-        restart_dns, = policies['wotlk-restart-candidate']['egress']
+        job, = documents('apps/wotlk/restart-cronjob.yaml')
+        pod = job['spec']['jobTemplate']['spec']['template']
+        restart = policies['wotlk-restart-candidate']
+        self.assertEqual(restart['podSelector'], {'matchExpressions': [{
+            'key': self.label, 'operator': 'In', 'values': [pod['metadata']['labels'][self.label]],
+        }]})
+        self.assertEqual(restart['ingress'], [])
+        restart_dns, restart_soap = restart['egress']
+        self.assertEqual(restart_soap, tcp_rule('to', 7878, pod_peer({'app': 'wotlk-worldserver'})))
         self.assertEqual(set(restart_dns), {'to', 'ports'})
         self.assertEqual(restart_dns['to'], DNS['to'])
         self.assertCountEqual(restart_dns['ports'], DNS['ports'])
         self.assertEqual(policies['wotlk-restart-apiserver-candidate'], {
             'endpointSelector': {'matchLabels': {
                 self.label: 'weekly-restart',
-                'io.cilium.k8s.policy.serviceaccount': 'wotlk-restart',
+                'io.cilium.k8s.policy.serviceaccount': pod['spec']['serviceAccountName'],
             }},
             'egress': [{'toEntities': ['kube-apiserver'],
                         'toPorts': [{'ports': [{'port': '6443', 'protocol': 'TCP'}]}]}],
         })
-        self.assertEqual(len(policies), 8)
+        self.assertEqual(len(policies), 5)
 
 class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
     @classmethod
@@ -750,7 +851,8 @@ class DashboardSecurityNetworkPolicyTests(unittest.TestCase):
         for key in ('startupProbe', 'readinessProbe'):
             self.assertEqual(nginx[key]['httpGet'], {'path': '/assets/998981.jpg', 'port': 'http'})
         inventory, = documents('apps/homepage/kustomization.yaml')
-        self.assertIn('assets-pvc.yaml', inventory['resources'])
+        self.assertNotIn('assets-pvc.yaml', inventory['resources'])
+        self.assertFalse((ROOT / 'apps/homepage/assets-pvc.yaml').exists())
 
     def test_nodeports_and_vaultwarden_egress_gate(self):
         for path, port, nodeport in (('apps/homepage/service.yaml', 3000, 30300),
