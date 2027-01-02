@@ -120,6 +120,21 @@ jobs:
             done < "${modules_file}"
           fi
 
+          # The progression event scripts use the movement manager on newer
+          # cores. Older cores still expose teleport directly on Player.
+          progression_dir=.work/acore/modules/mod-progression-system
+          movement_header=.work/acore/src/server/game/Entities/Player/PlayerMovementMgr.h
+          if [[ ! -f "${movement_header}" ]]; then
+            teleport_patch="${GITHUB_WORKSPACE}/apps/wotlk/patches/mod-progression-system-player-teleport.patch"
+            if git -C "${progression_dir}" apply --reverse --check "${teleport_patch}" 2>/dev/null; then
+              echo "Progression event teleport compatibility patch already applied"
+            else
+              git -C "${progression_dir}" apply --check "${teleport_patch}"
+              git -C "${progression_dir}" apply "${teleport_patch}"
+              echo "Applied progression event teleport compatibility patch"
+            fi
+          fi
+
           # SoloCollections is maintained as one RovxBot source tree. Its
           # AddOn/catalog and embedded C++ module must always be taken from
           # the same checkout so SC2 catalog mismatches fail in CI instead of

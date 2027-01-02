@@ -42,6 +42,22 @@ Important:
   libsidecar-enabled image and follow `apps/wotlk/CLUSTERING.md`; clustered
   worldservers must only accept traffic from the ToCloud9 gateway.
 
+### Progression event script compatibility
+
+The image workflow checks the checked-out core for `PlayerMovementMgr.h`
+before starting Docker compilation. If it is absent, it applies the narrowly
+scoped `apps/wotlk/patches/mod-progression-system-player-teleport.patch`
+to the Brewfest and Love is in the Air scripts, restoring the
+`Player::TeleportTo(WorldLocation)` calls available on the older core.
+Current progression SQL and event destinations remain unchanged.
+
+If the patch no longer applies, the build-context step fails early rather than
+starting an incompatible image build. When the core provides the movement
+manager header, the module is built unmodified. Remove this temporary
+compatibility patch once the selected core and module revisions provide the
+same teleport API. A successful worldserver and db-import image build is
+required before updating deployment tags.
+
 ## Scheduled worldserver restart
 
 **Implemented in Git · Scheduled runtime acceptance pending** · [Tracking issue](https://github.com/RovxBot/homelab-infra/issues/2830) · [Intended Wiki page](https://github.com/RovxBot/homelab-infra/wiki/AzerothCore-WotLK)
